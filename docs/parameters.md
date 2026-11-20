@@ -384,7 +384,12 @@ Lyrics overlay view preferences (`PLAYER_LYRICS_VIEW`), all `immediate`
 API keys are plain strings via `api-keys-store.js` (`API_CLAUDE`,
 `API_OPENAI`). The working playlist + current index persist in
 `PLAYER_PLAYLIST` as Songs + membership (never lyric runtime); favorites
-in `PLAYER_FAVORITES`. Per-song lyric state lives in the
+in `PLAYER_FAVORITES`, with unstar tombstones (`videoId -> timestamp`) in
+`PLAYER_FAVORITES_TOMBSTONES` so cross-device sync propagates explicit
+unstars without resurrecting deleted stars. Optional encrypted sync settings
+(`{ syncKey, autoSync, lastSyncedAt, lastEtag }`) live in `PLAYER_SYNC`. On
+load, the Lyrics page requests `navigator.storage.persist()` when available
+and displays the storage status in Settings. Per-song lyric state lives in the
 `voice-wei-music` IndexedDB (`lyricStates`, keyed by videoId), alongside
 the unbounded history (see "The Song primitive" and "Music player
 durable history" in [architecture.md](architecture.md)). Optional field

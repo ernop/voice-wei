@@ -223,6 +223,7 @@ class PlayerController {
         PlayerHistoryUI.install(this);
         PlayerListening.install(this);
         PlayerYouTubeLists.install(this);
+        PlayerLibrarySync.install(this);
         PlayerLifecycle.start(this, text => {
             this.addMessage('claude', 'Playback diagnostic', text);
         });
@@ -317,6 +318,10 @@ class PlayerController {
             );
             if (linkedPageEntry) {
                 void this.runLinkedPageEntry(linkedPageEntry);
+            }
+            void this.requestPersistentStorage();
+            if (this.syncSettings?.key && this.syncSettings.autoSync) {
+                void this.syncLibraryNow({ reason: 'startup', quiet: true });
             }
         } catch (error) {
             this.logError('Initialization error', error);
@@ -659,14 +664,37 @@ class PlayerController {
 
         // Check if we still have at least one key
         const hasAnyKey = this.config?.claudeApiKey || this.config?.openaiApiKey;
+        const providerName = provider === 'claude' ? 'Claude' : 'OpenAI';
         if (!hasAnyKey) {
-            this.updateStatus('API key required');
-            this.showApiKeyOverlay();
+            this.updateStatus(`Removed ${providerName} API key - search and lyrics still work without a key`);
         } else {
             // Switch to the other provider
             this.settings.aiProvider = provider === 'claude' ? 'openai' : 'claude';
             this.saveSettings();
             this.updateProviderVisibility();
+            PracticeControls.syncSingleSelect('data-ai-provider', this.settings.aiProvider);
+            this.updateStatus(`Removed ${providerName} API key`);
+        }
+    }
+
+    async requestPersistentStorage() {
+        const statusEl = document.getElementById('storagePersistStatus');
+        if (!navigator.storage || typeof navigator.storage.persist !== 'function') {
+            if (statusEl) statusEl.textContent = 'Browser storage persistence check unavailable';
+            return;
+        }
+        try {
+            const already = typeof navigator.storage.persisted === 'function'
+                ? await navigator.storage.persisted()
+                : false;
+            const persisted = already || await navigator.storage.persist();
+            if (statusEl) {
+                statusEl.textContent = persisted
+                    ? 'Persistent browser storage granted (browser will not auto-evict favorites)'
+                    : 'Browser-managed storage (export or enable Sync to back up favorites)';
+            }
+        } catch (_ignored) {
+            if (statusEl) statusEl.textContent = 'Browser-managed storage (export or enable Sync to back up favorites)';
         }
     }
 
@@ -792,10 +820,24 @@ class PlayerController {
         }
 
         if (removeBtn) {
+            let confirmArmed = false;
+            /** @type {ReturnType<typeof setTimeout> | null} */
+            let confirmTimer = null;
             removeBtn.addEventListener('click', () => {
-                if (confirm(`Remove your ${provider === 'claude' ? 'Claude' : 'OpenAI'} API key from localStorage?`)) {
-                    this.removeApiKeyForProvider(provider);
+                if (!confirmArmed) {
+                    confirmArmed = true;
+                    removeBtn.textContent = 'Confirm remove';
+                    if (confirmTimer) clearTimeout(confirmTimer);
+                    confirmTimer = setTimeout(() => {
+                        confirmArmed = false;
+                        removeBtn.textContent = 'Remove';
+                    }, 5000);
+                    return;
                 }
+                confirmArmed = false;
+                if (confirmTimer) clearTimeout(confirmTimer);
+                removeBtn.textContent = 'Remove';
+                this.removeApiKeyForProvider(provider);
             });
         }
     }
@@ -803,6 +845,7 @@ class PlayerController {
     setupUI() {
         // Setup API key management UI
         this.setupApiKeyUI();
+        this.setupLibrarySyncUI();
 
         // Settings panel
         const settingsBtn = document.getElementById('settingsBtn');
@@ -1554,24 +1597,39 @@ class PlayerController {
     }
 
     toggleFavorite(videoId, songData = null) {
+        const now = Date.now();
         if (this.favorites[videoId]) {
-            // Already favorited - remove it
+            // Already favorited - remove it and record a tombstone so sync
+            // propagates explicit unstars across devices.
             const oldFavorite = this.favorites[videoId];
             delete this.favorites[videoId];
             this.saveFavorites();
+            if (this.favoriteTombstones) {
+                this.favoriteTombstones[videoId] = now;
+                PlayerStorage.saveFavoriteTombstones(this.favoriteTombstones);
+            }
             if (window.PlayerHistoryDB) {
                 window.PlayerHistoryDB.recordFavorite(oldFavorite, false);
             }
+            this.markLibraryDirty?.();
+            this.updateSyncUI?.();
             return false;
         } else if (songData) {
             // Add to favorites: the Song plus when it was favorited
             const favorite = PlayerSongs.createFavorite(songData);
             if (!favorite) return false;
+            favorite.updatedAt = now;
             this.favorites[videoId] = favorite;
             this.saveFavorites();
+            if (this.favoriteTombstones && videoId in this.favoriteTombstones) {
+                delete this.favoriteTombstones[videoId];
+                PlayerStorage.saveFavoriteTombstones(this.favoriteTombstones);
+            }
             if (window.PlayerHistoryDB) {
                 window.PlayerHistoryDB.recordFavorite(favorite, true);
             }
+            this.markLibraryDirty?.();
+            this.updateSyncUI?.();
             return true;
         }
         return false;

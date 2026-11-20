@@ -65,7 +65,10 @@ requirement not written here does not exist.
    - **releases** (atomic): the served path is a symlink the deploy
      swaps, in a parent directory the deploy account owns (for
      `releases/` and `shared/` beside it), with PHP set to follow the
-     swapped symlink (`deploy/voicewei-fpm.conf`).
+     swapped symlink (`deploy/voicewei-fpm.conf`). `shared/` holds
+     host-owned state outside the served webroot: `deploy-telemetry.json`
+     and, when the host opts in, `sync-auth.json` + `sync-library.bin`
+     for the Lyrics page's client-side encrypted library sync slot.
 
 ## What voice-wei promises the host
 

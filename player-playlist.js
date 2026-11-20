@@ -106,9 +106,9 @@ const PlayerPlaylist = (function () {
                     if (!playlistItem) continue;
                     existingVideoIds.add(playlistItem.videoId);
                     addedItems.push(playlistItem);
-                    if (window.PlayerHistoryDB) {
-                        window.PlayerHistoryDB.recordSong(playlistItem, 'favorite-load');
-                    }
+                }
+                if (addedItems.length > 0 && window.PlayerHistoryDB) {
+                    window.PlayerHistoryDB.recordSongs(addedItems, 'favorite-load');
                 }
                 this.appendPlaylistItems(addedItems);
 
@@ -146,9 +146,20 @@ const PlayerPlaylist = (function () {
 
                 const removedIds = new Set(removed.map(item => item.id));
                 const selected = this.currentPlaylistItem();
+                const playlistBody = document.getElementById('playlistBody');
+                /** @type {Map<string, HTMLElement>} */
+                const rowsByItemId = new Map();
+                if (playlistBody) {
+                    for (const child of Array.from(playlistBody.children)) {
+                        const id = child.getAttribute('data-item-id');
+                        if (id) rowsByItemId.set(id, /** @type {HTMLElement} */ (child));
+                    }
+                }
                 for (const item of removed) {
                     this.youtubeAlternateResults.delete(item.id);
-                    document.querySelector(`.playlist-row[data-item-id="${item.id}"]`)?.remove();
+                    const row = rowsByItemId.get(String(item.id))
+                        || document.querySelector(`.playlist-row[data-item-id="${item.id}"]`);
+                    row?.remove();
                 }
                 this.playlist = this.playlist.filter(item => !removedIds.has(item.id));
                 if (selected && !removedIds.has(selected.id)) {
@@ -580,10 +591,22 @@ const PlayerPlaylist = (function () {
                 const query = this.playlistFilterQuery || '';
                 const timedOnly = !!this.settings.playlistTimedOnly;
                 const favoritesOnly = !!this.settings.playlistFavoritesOnly;
+                const playlistBody = document.getElementById('playlistBody');
+                // Index rows once so filtering hundreds of songs is O(N) instead
+                // of N full-document selector scans on every keystroke or lyric update.
+                /** @type {Map<string, HTMLElement>} */
+                const rowsByItemId = new Map();
+                if (playlistBody) {
+                    for (const child of Array.from(playlistBody.children)) {
+                        const id = child.getAttribute('data-item-id');
+                        if (id) rowsByItemId.set(id, /** @type {HTMLElement} */ (child));
+                    }
+                }
                 let shownCount = 0;
                 let waitingForLyricsCount = 0;
                 for (const item of this.playlist) {
-                    const row = /** @type {HTMLElement | null} */ (document.querySelector(`.playlist-row[data-item-id="${item.id}"]`));
+                    const row = rowsByItemId.get(String(item.id))
+                        || /** @type {HTMLElement | null} */ (document.querySelector(`.playlist-row[data-item-id="${item.id}"]`));
                     if (!row) continue;
                     if (timedOnly && PlayerSongs.songMatchesQuery(item, query)
                         && (item.lyricsStatus === 'idle' || item.lyricsStatus === 'loading')) {
@@ -1102,7 +1125,6 @@ const PlayerPlaylist = (function () {
                             },
                             events: {
                                 onReady: (event) => {
-                                    console.log('Player ready for:', item.videoId);
                                     // Every tab defaults to the same output level.
                                     event.target.setVolume(AudioVolume.MEDIA_PERCENT);
                                     this.playback.markPlayerReady(event.target);
@@ -1230,7 +1252,11 @@ const PlayerPlaylist = (function () {
                 const oldFavorite = this.favorites?.[oldVideoId];
                 let replacement = null;
                 if (oldFavorite) {
+                    const existingTarget = replacement === null && videoData.videoId !== oldVideoId
+                        ? this.favorites?.[videoData.videoId]
+                        : null;
                     replacement = PlayerSongs.createFavorite({
+                        ...(existingTarget || {}),
                         ...oldFavorite,
                         videoId: videoData.videoId,
                         title: videoData.title,
@@ -1241,10 +1267,21 @@ const PlayerPlaylist = (function () {
                     if (!replacement) {
                         throw new Error('Could not construct replacement favorite');
                     }
-                    replacement.favoritedAt = oldFavorite.favoritedAt;
+                    const earliestTimes = [
+                        Number(oldFavorite.favoritedAt) || 0,
+                        Number(existingTarget?.favoritedAt) || 0
+                    ].filter(t => t > 0);
+                    replacement.favoritedAt = earliestTimes.length > 0 ? Math.min(...earliestTimes) : oldFavorite.favoritedAt;
+                    replacement.updatedAt = Date.now();
                     delete this.favorites[oldVideoId];
                     this.favorites[replacement.videoId] = replacement;
                     this.saveFavorites();
+                    if (this.favoriteTombstones && oldVideoId !== replacement.videoId) {
+                        this.favoriteTombstones[oldVideoId] = replacement.updatedAt;
+                        delete this.favoriteTombstones[replacement.videoId];
+                        PlayerStorage.saveFavoriteTombstones(this.favoriteTombstones);
+                    }
+                    this.markLibraryDirty?.();
                 }
 
                 for (const item of affectedItems) {
@@ -2458,7 +2495,6 @@ const PlayerPlaylist = (function () {
             },
 
             playerReady() {
-                console.log('YouTube API ready');
                 if (this.resolveYouTubeApiReady) {
                     this.resolveYouTubeApiReady();
                     this.resolveYouTubeApiReady = null;

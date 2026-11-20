@@ -19,6 +19,8 @@ const StorageKeys = Object.freeze({
     PLAYER_PLAYLIST: 'voice-wei:player-playlist',
     PLAYER_LIFECYCLE: 'voice-wei:player-lifecycle',
     PLAYER_FAVORITES: 'voice-wei:player-favorites',
+    PLAYER_FAVORITES_TOMBSTONES: 'voice-wei:player-favorites-tombstones',
+    PLAYER_SYNC: 'voice-wei:player-sync',
     PLAYER_SONG_LIBRARY: 'voice-wei:player-song-library',
     // Retired: per-song lyric state moved to IndexedDB (voice-wei-music
     // `lyricStates`, keyed by videoId). The key remains registered so the

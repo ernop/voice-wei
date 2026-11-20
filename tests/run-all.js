@@ -35,6 +35,7 @@ const PARALLEL_SUITES = [
     'test-pitch-page.js',
     'test-player-search.js',
     'test-player-youtube.js',
+    'test-player-sync.js',
     'test-player-report.js',
     'test-player-lifecycle.js',
     'test-proxy.js',

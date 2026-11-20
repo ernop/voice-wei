@@ -322,8 +322,10 @@ const PlayerYouTubeLists = (function () {
         setButton('youtubeListPickNoneBtn', 'Pick none', !videos || videos.picked.size === 0);
         setVisible('youtubeListPlayBtn', Boolean(videos));
         setVisible('youtubeListAddBtn', Boolean(videos));
+        setVisible('youtubeListStarBtn', Boolean(videos));
         setButton('youtubeListPlayBtn', `Play ${count}${suffix}`, !target || target.videos.length === 0);
         setButton('youtubeListAddBtn', `Add ${count}${suffix}`, !target || target.videos.length === 0);
+        setButton('youtubeListStarBtn', `Star ${count}${suffix}`, !target || target.videos.length === 0);
         setVisible('youtubeListMoreBtn', Boolean(list?.loaded && list.continuation));
         setButton('youtubeListMoreBtn', videos ? 'Load 100 more' : 'Load more', Boolean(list?.loading));
         setVisible('youtubeListAllBtn', Boolean(videos && (videos.continuation || videos.loadingAll)));
@@ -584,6 +586,70 @@ const PlayerYouTubeLists = (function () {
         controller.updateStatus(summary);
     }
 
+    /**
+     * Star: add the shown (or picked) videos directly to favorites; videos
+     * already starred are skipped.
+     * @param {PlayerController} controller
+     */
+    function starShown(controller) {
+        const state = controller.youtubeList;
+        const list = state && shownList(state);
+        if (!state || list?.kind !== 'videos') return;
+        const chosen = actionVideos(state, list).videos;
+        const items = playlistItemsFor(controller, state, list, chosen);
+        let added = 0;
+        let already = 0;
+        const now = Date.now();
+        /** @type {FavoriteData[]} */
+        const addedFavorites = [];
+        for (const item of items) {
+            if (controller.isFavorite(item.videoId)) {
+                already++;
+                continue;
+            }
+            const fav = PlayerSongs.createFavorite(item);
+            if (!fav) continue;
+            fav.favoritedAt = now;
+            fav.updatedAt = now;
+            controller.favorites[fav.videoId] = fav;
+            if (controller.favoriteTombstones && fav.videoId in controller.favoriteTombstones) {
+                delete controller.favoriteTombstones[fav.videoId];
+            }
+            addedFavorites.push(fav);
+            added++;
+        }
+        if (added > 0) {
+            controller.saveFavorites();
+            if (controller.favoriteTombstones) {
+                PlayerStorage.saveFavoriteTombstones(controller.favoriteTombstones);
+            }
+            if (window.PlayerHistoryDB) {
+                window.PlayerHistoryDB.recordSongs(addedFavorites, 'youtube-list-star');
+            }
+            for (const rowItem of controller.playlist) {
+                controller.refreshPlaylistRowFavorite(rowItem);
+            }
+            controller.updateNowPlayingStar();
+            controller.updatePlaylistLabel();
+            if (controller.settings.playlistFavoritesOnly) {
+                controller.applyPlaylistFilter();
+            }
+            controller.markLibraryDirty?.();
+            controller.updateSyncUI?.();
+        }
+        list.picked.clear();
+        document.querySelectorAll('#youtubeListRows [data-youtube-pick]:checked').forEach(input => {
+            /** @type {HTMLInputElement} */ (input).checked = false;
+        });
+        refresh(controller);
+        const summary = added > 0
+            ? `Starred ${formatCount(added)} video${added === 1 ? '' : 's'} from ${listName(state, list)}`
+                + (already > 0 ? ` (${formatCount(already)} already starred)` : '')
+            : `All ${formatCount(already)} shown video${already === 1 ? '' : 's'} are already starred`;
+        controller.addMessage('claude', 'YouTube list', summary);
+        controller.updateStatus(summary);
+    }
+
     /** @param {PlayerController} controller */
     function install(controller) {
         controller.youtubeList = null;
@@ -650,6 +716,7 @@ const PlayerYouTubeLists = (function () {
                 });
                 document.getElementById('youtubeListPlayBtn')?.addEventListener('click', () => playShown(this));
                 document.getElementById('youtubeListAddBtn')?.addEventListener('click', () => addShown(this));
+                document.getElementById('youtubeListStarBtn')?.addEventListener('click', () => starShown(this));
                 document.getElementById('youtubeListMoreBtn')?.addEventListener('click', () => {
                     const state = this.youtubeList;
                     const list = state && shownList(state);

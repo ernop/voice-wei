@@ -549,7 +549,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 async searchAndAddToPlaylist(songList) { this.searchedTerms.push(...songList.map(song => song.searchTerm)); },
                 async processMusicSearch(requestText) { this.rerunRequest = requestText; },
                 async runMusicSearch(request) { this.rerunScopedRequest = request; },
-                appendPlaylistItem(item) { this.playlist.push(item); },
+                appendPlaylistItems(items) { for (const item of items) this.playlist.push(item); },
                 updatePlaylistLabel() {},
                 persistPlaylist() {}
             };
@@ -610,7 +610,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 addMessage(kind, label, text) { this.messages.push({ kind, label, text }); },
                 updateStatus(message) { this.statuses.push(message); },
                 hydrateItemLyricsFromCache() {},
-                appendPlaylistItem(item) { this.playlist.push(item); },
+                appendPlaylistItems(items) { for (const item of items) this.playlist.push(item); },
                 updatePlaylistLabel() {},
                 persistPlaylist() {}
             };

@@ -679,6 +679,7 @@ const PlayerLyrics = (function () {
                 this.updateLyricOffsetControls();
                 this.updateListeningTextPosition(this.currentPlaybackTime());
                 this.resyncProgressClock();
+                this.markLibraryDirty?.();
             },
 
             /** The displayed lyrics are ahead of the audio: show earlier lines. */

@@ -312,6 +312,17 @@ checked against this list, and new standing intent gets added here.
    - The link's parameters leave the address bar once it has run, so a
      reload keeps the built playlist; a reload mid-run, or after entering a
      missing key, runs the link again. History reruns keep the page scope.
+13. **Your library belongs to you everywhere.** The Lyrics page can export and
+   import its favorites, working playlist, listening totals, lyric offsets,
+   and song reports as a portable `voice-wei-library` JSON file or plain
+   YouTube URLs without any server account. On hosts that provide
+   `shared/sync-auth.json`, an optional client-side encrypted sync slot
+   (`proxy.php?sync=status|library`, AES-256-GCM with HKDF-SHA256 keys derived
+   from one shared sync key) lets multiple browsers and local tools such as
+   `yt-playlist-maker` keep favorites and library metadata in sync without the
+   server ever seeing plaintext or holding the encryption key. YouTube
+   playlists and channels opened in the YouTube list card can also be starred
+   in one tap (`Star`). (Owner decision, 2026-11-20.)
 
    The owner's request (2026-09-27), verbatim:
 

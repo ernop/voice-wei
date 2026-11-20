@@ -8,7 +8,16 @@ header('Content-Type: application/json');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
-if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+$requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$isSyncRequest = isset($_GET['sync']);
+if ($isSyncRequest) {
+    if ($requestMethod !== 'GET' && $requestMethod !== 'POST') {
+        http_response_code(405);
+        header('Allow: GET, POST');
+        echo json_encode(['error' => 'Only GET and POST requests are accepted for sync']);
+        exit;
+    }
+} elseif ($requestMethod !== 'GET') {
     http_response_code(405);
     header('Allow: GET');
     echo json_encode(['error' => 'Only GET requests are accepted']);
@@ -1153,6 +1162,287 @@ if (isset($_GET['youtube'])) {
             $body['retryAfterSeconds'] = $error->retryAfterSeconds;
         }
         echo json_encode($body);
+    }
+    exit;
+}
+
+// Encrypted personal library sync: proxy.php?sync=status|library
+// Stores one client-side AES-256-GCM encrypted blob outside the served
+// webroot (in the host's releases/shared/ directory), gated by a SHA-256 hash
+// of the derived auth token in shared/sync-auth.json. Without sync-auth.json
+// the endpoint stays disabled (503), so unauthenticated visitors cannot read
+// or write anything.
+const SYNC_BLOB_MAX_BYTES = 5242880; // 5 MiB
+const SYNC_BLOB_MIN_BYTES = 32;      // 4-byte magic + 12-byte IV + 16-byte GCM tag
+const SYNC_BLOB_MAGIC = 'VWS1';
+
+function syncSharedDirectory($scriptDir = __DIR__) {
+    $real = realpath($scriptDir);
+    if ($real === false) {
+        return null;
+    }
+    $parent = dirname($real);
+    if (basename($parent) !== 'releases') {
+        return null;
+    }
+    $shared = dirname($parent) . DIRECTORY_SEPARATOR . 'shared';
+    return is_dir($shared) ? $shared : null;
+}
+
+function syncReadAuthHash($sharedDir) {
+    if (!is_string($sharedDir) || $sharedDir === '') {
+        return null;
+    }
+    $authPath = $sharedDir . DIRECTORY_SEPARATOR . 'sync-auth.json';
+    if (!is_file($authPath) || !is_readable($authPath)) {
+        return null;
+    }
+    $raw = @file_get_contents($authPath);
+    if ($raw === false) {
+        return null;
+    }
+    $parsed = json_decode($raw, true);
+    if (!is_array($parsed) || !isset($parsed['tokenSha256']) || !is_string($parsed['tokenSha256'])) {
+        return null;
+    }
+    $hash = strtolower(trim($parsed['tokenSha256']));
+    if (!preg_match('/^[0-9a-f]{64}$/', $hash)) {
+        return null;
+    }
+    return $hash;
+}
+
+function syncNormalizeEtag($value) {
+    if (!is_string($value)) {
+        return '';
+    }
+    $trimmed = trim($value);
+    if (strpos($trimmed, 'W/') === 0) {
+        $trimmed = trim(substr($trimmed, 2));
+    }
+    return trim($trimmed, "\" \t\r\n");
+}
+
+function syncEtagMatches($headerValue, $currentEtag) {
+    if (!is_string($headerValue) || trim($headerValue) === '') {
+        return false;
+    }
+    foreach (explode(',', $headerValue) as $part) {
+        $candidate = syncNormalizeEtag($part);
+        if ($candidate === '*' || ($candidate !== '' && hash_equals($currentEtag, $candidate))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function syncHandleRequest($op, $method, $headers, $rawBody, $scriptDir = __DIR__) {
+    if (!is_string($op) || ($op !== 'status' && $op !== 'library')) {
+        return [
+            'status' => 400,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Unknown sync operation'])
+        ];
+    }
+    if ($op === 'status' && $method !== 'GET') {
+        return [
+            'status' => 405,
+            'headers' => ['Content-Type' => 'application/json', 'Allow' => 'GET'],
+            'body' => json_encode(['error' => 'Sync status accepts GET only'])
+        ];
+    }
+
+    $sharedDir = syncSharedDirectory($scriptDir);
+    $expectedHash = syncReadAuthHash($sharedDir);
+    if ($expectedHash === null) {
+        return [
+            'status' => 503,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Sync is not configured on this server'])
+        ];
+    }
+
+    $token = is_string($headers['token'] ?? null) ? trim($headers['token']) : '';
+    if ($token === '' || !hash_equals($expectedHash, hash('sha256', $token))) {
+        return [
+            'status' => 401,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Invalid sync key'])
+        ];
+    }
+
+    $blobPath = $sharedDir . DIRECTORY_SEPARATOR . 'sync-library.bin';
+    $lockPath = $sharedDir . DIRECTORY_SEPARATOR . 'sync-library.lock';
+    $lock = @fopen($lockPath, 'c+');
+    if ($lock === false) {
+        return [
+            'status' => 500,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Could not open sync storage lock'])
+        ];
+    }
+
+    $lockMode = ($method === 'POST') ? LOCK_EX : LOCK_SH;
+    if (!flock($lock, $lockMode)) {
+        fclose($lock);
+        return [
+            'status' => 500,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Could not acquire sync storage lock'])
+        ];
+    }
+
+    try {
+        $exists = is_file($blobPath);
+        $currentBytes = $exists ? @file_get_contents($blobPath) : false;
+        if ($exists && $currentBytes === false) {
+            return [
+                'status' => 500,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Could not read sync storage'])
+            ];
+        }
+        $hasBlob = ($exists && is_string($currentBytes) && strlen($currentBytes) >= SYNC_BLOB_MIN_BYTES);
+        $currentEtag = $hasBlob ? hash('sha256', $currentBytes) : 'empty';
+        $updatedAt = $hasBlob ? ((int) @filemtime($blobPath) * 1000) : null;
+
+        if ($op === 'status') {
+            return [
+                'status' => 200,
+                'headers' => [
+                    'Content-Type' => 'application/json',
+                    'ETag' => '"' . $currentEtag . '"'
+                ],
+                'body' => json_encode([
+                    'configured' => true,
+                    'hasBlob' => $hasBlob,
+                    'etag' => $currentEtag,
+                    'bytes' => $hasBlob ? strlen($currentBytes) : 0,
+                    'updatedAt' => $updatedAt
+                ])
+            ];
+        }
+
+        if ($method === 'GET') {
+            if (!$hasBlob) {
+                return [
+                    'status' => 204,
+                    'headers' => ['ETag' => '"empty"'],
+                    'body' => ''
+                ];
+            }
+            $ifNoneMatch = is_string($headers['ifNoneMatch'] ?? null) ? $headers['ifNoneMatch'] : '';
+            if (syncEtagMatches($ifNoneMatch, $currentEtag)) {
+                return [
+                    'status' => 304,
+                    'headers' => ['ETag' => '"' . $currentEtag . '"'],
+                    'body' => ''
+                ];
+            }
+            return [
+                'status' => 200,
+                'headers' => [
+                    'Content-Type' => 'application/octet-stream',
+                    'ETag' => '"' . $currentEtag . '"',
+                    'X-Voice-Wei-Updated-At' => (string) $updatedAt
+                ],
+                'body' => $currentBytes
+            ];
+        }
+
+        // POST proxy.php?sync=library
+        if (!is_string($rawBody)) {
+            $rawBody = '';
+        }
+        if (strlen($rawBody) > SYNC_BLOB_MAX_BYTES) {
+            return [
+                'status' => 413,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Encrypted library exceeds 5 MiB limit'])
+            ];
+        }
+        if (strlen($rawBody) < SYNC_BLOB_MIN_BYTES || substr($rawBody, 0, 4) !== SYNC_BLOB_MAGIC) {
+            return [
+                'status' => 400,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Malformed encrypted library payload'])
+            ];
+        }
+
+        $ifMatch = is_string($headers['ifMatch'] ?? null) ? trim($headers['ifMatch']) : '';
+        if ($ifMatch !== '' && !syncEtagMatches($ifMatch, $currentEtag)) {
+            return [
+                'status' => 409,
+                'headers' => [
+                    'Content-Type' => 'application/json',
+                    'ETag' => '"' . $currentEtag . '"'
+                ],
+                'body' => json_encode([
+                    'error' => 'Sync state changed on another device',
+                    'etag' => $currentEtag
+                ])
+            ];
+        }
+
+        $tmpPath = $sharedDir . DIRECTORY_SEPARATOR . 'sync-library.bin.tmp.' . getmypid() . '.' . bin2hex(random_bytes(6));
+        if (@file_put_contents($tmpPath, $rawBody, LOCK_EX) !== strlen($rawBody)) {
+            @unlink($tmpPath);
+            return [
+                'status' => 500,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Could not write sync storage'])
+            ];
+        }
+        @chmod($tmpPath, 0600);
+        if (!@rename($tmpPath, $blobPath)) {
+            @unlink($tmpPath);
+            return [
+                'status' => 500,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Could not commit sync storage'])
+            ];
+        }
+        $newEtag = hash('sha256', $rawBody);
+        $newUpdatedAt = (int) @filemtime($blobPath) * 1000;
+        return [
+            'status' => 200,
+            'headers' => [
+                'Content-Type' => 'application/json',
+                'ETag' => '"' . $newEtag . '"'
+            ],
+            'body' => json_encode([
+                'ok' => true,
+                'etag' => $newEtag,
+                'bytes' => strlen($rawBody),
+                'updatedAt' => $newUpdatedAt
+            ])
+        ];
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+if (isset($_GET['sync'])) {
+    $rawBody = $requestMethod === 'POST'
+        ? file_get_contents('php://input', false, null, 0, SYNC_BLOB_MAX_BYTES + 1)
+        : '';
+    $syncResponse = syncHandleRequest(
+        $_GET['sync'],
+        $requestMethod,
+        [
+            'token' => $_SERVER['HTTP_X_VOICE_WEI_SYNC_TOKEN'] ?? '',
+            'ifNoneMatch' => $_SERVER['HTTP_IF_NONE_MATCH'] ?? '',
+            'ifMatch' => $_SERVER['HTTP_IF_MATCH'] ?? ''
+        ],
+        $rawBody === false ? '' : $rawBody
+    );
+    http_response_code($syncResponse['status']);
+    foreach ($syncResponse['headers'] as $name => $value) {
+        header($name . ': ' . $value);
+    }
+    if ($syncResponse['body'] !== '') {
+        echo $syncResponse['body'];
     }
     exit;
 }

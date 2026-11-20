@@ -78,6 +78,7 @@ interface Window {
     PlayerHistoryUI?: typeof PlayerHistoryUI;
     PlayerListening?: typeof PlayerListening;
     PlayerYouTubeLists?: typeof PlayerYouTubeLists;
+    PlayerLibrarySync?: typeof PlayerLibrarySync;
     PlayerLifecycle?: PlayerLifecycleApi;
     MediaSessionCore?: MediaSessionCoreApi;
     UsageStats?: { engaged: () => boolean };

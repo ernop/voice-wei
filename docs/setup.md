@@ -217,7 +217,10 @@ fallback chain:
      fail).
 
   Host-owned state lives in `shared/` beside the releases
-  (`shared/deploy-telemetry.json`).
+  (`shared/deploy-telemetry.json`, plus optional `shared/sync-auth.json` and
+  `shared/sync-library.bin` for the Lyrics page's client-side encrypted sync
+  slot; neither sync file is created by deploys or exposed under the served
+  webroot).
 
 Both layouts publish by checksum without copying mtimes. `git archive`
 stamps every file with the commit time, so a size-and-mtime comparison could

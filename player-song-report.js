@@ -467,6 +467,7 @@ vi. Break any of these rules sooner than say anything outright barbarous.
                     await window.PlayerHistoryDB.putSongReport(record);
                     if (item.videoId !== requestVideoId) return;
                     this.songReports.set(requestVideoId, record);
+                    this.markLibraryDirty?.();
                     this.addMessage(
                         'claude',
                         'Song report saved',

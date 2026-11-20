@@ -24,11 +24,11 @@ if ! [[ $expected =~ $number_pattern ]]; then
     echo "EXPECTED_VERSION must be a number (got '$expected')" >&2
     exit 2
 fi
-# release.json holds the full hash; a short one would report a live
-# deploy as NOT LIVE.
-full_commit_pattern='^[0-9a-f]{40}$'
-if [ -n "$expected_commit" ] && ! [[ $expected_commit =~ $full_commit_pattern ]]; then
-    echo "EXPECTED_COMMIT must be a full 40-character hash (got '$expected_commit'); pass \$(git rev-parse HEAD)" >&2
+# release.json holds the full hash; accept a full hash or a prefix of at
+# least 7 hex characters so short hashes work without false NOT LIVE reports.
+commit_pattern='^[0-9a-f]{7,40}$'
+if [ -n "$expected_commit" ] && ! [[ $expected_commit =~ $commit_pattern ]]; then
+    echo "EXPECTED_COMMIT must be a 7-40 character hex commit hash (got '$expected_commit')" >&2
     exit 2
 fi
 
@@ -51,5 +51,5 @@ if [ -n "$expected_commit" ]; then
     release=$(curl -fsS "${app_url}release.json?$cache_bust")
     echo "release.json: $release"
     live_commit=$(printf '%s' "$release" | jq -r '.commit // empty')
-    [ "$live_commit" = "$expected_commit" ] || not_live "live commit is '$live_commit', expected $expected_commit"
+    [[ -n "$live_commit" && "$live_commit" == "$expected_commit"* ]] || not_live "live commit is '$live_commit', expected $expected_commit"
 fi

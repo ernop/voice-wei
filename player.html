@@ -9,9 +9,9 @@
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Lyrics - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=385">
-    <link rel="stylesheet" href="practice-controls.css?v=385">
-    <link rel="stylesheet" href="player.css?v=385">
+    <link rel="stylesheet" href="style.css?v=386">
+    <link rel="stylesheet" href="practice-controls.css?v=386">
+    <link rel="stylesheet" href="player.css?v=386">
 </head>
 
 <body data-page="music" data-settings-button="true" data-lyric-heading="true">
@@ -92,6 +92,31 @@
                     <button class="vf-btn" type="button" data-openai-model="gpt-5.4">GPT-5.4</button>
                     <button class="vf-btn" type="button" data-openai-model="gpt-4.1">GPT-4.1</button>
                 </div>
+            </div>
+            <div class="setting-item sync-section" id="librarySyncSection">
+                <label for="syncKeyInput">Encrypted Library Sync:</label>
+                <div class="api-key-status" id="syncKeyDisplay">No sync key set</div>
+                <div class="api-key-input-row" id="syncKeyInputRow">
+                    <input type="password" id="syncKeyInput" placeholder="Paste or generate a sync key (16+ chars)"
+                        class="text-input api-key-input" />
+                    <button id="saveSyncKeyBtn" class="panel-action-btn" type="button">Save</button>
+                    <button id="generateSyncKeyBtn" class="panel-action-btn" type="button">Generate</button>
+                </div>
+                <div class="api-key-actions" id="syncKeyActions" style="display: none;">
+                    <button id="showSyncKeyBtn" class="panel-action-btn" type="button">Show</button>
+                    <button id="changeSyncKeyBtn" class="panel-action-btn" type="button">Change</button>
+                    <button id="copySyncServerAuthBtn" class="panel-action-btn" type="button">Copy server auth</button>
+                    <button id="settingsSyncNowBtn" class="panel-action-btn" type="button">Sync now</button>
+                    <button id="removeSyncKeyBtn" class="panel-action-btn danger" type="button">Remove</button>
+                </div>
+                <label class="display-toggle sync-auto-toggle">
+                    <input type="checkbox" id="autoSyncLibraryToggle" checked />
+                    <span>Auto-sync library</span>
+                </label>
+                <div class="sync-status-line" id="syncStatusText" role="status"></div>
+                <div class="sync-status-line" id="storagePersistStatus"></div>
+                <p class="setting-description">Encrypted in your browser with AES-256-GCM before leaving this device.
+                    Only a one-way token hash is placed in the server's shared sync-auth.json.</p>
             </div>
             <button id="closeSettingsBtn" class="panel-action-btn" type="button">Close</button>
         </div>
@@ -242,6 +267,7 @@
                         <div class="youtube-list-actions">
                             <button id="youtubeListPlayBtn" class="primary-btn" type="button" hidden>Play</button>
                             <button id="youtubeListAddBtn" class="secondary-btn" type="button" hidden>Add</button>
+                            <button id="youtubeListStarBtn" class="secondary-btn" type="button" hidden>Star</button>
                             <button id="youtubeListMoreBtn" class="secondary-btn" type="button" hidden>Load 100 more</button>
                             <button id="youtubeListAllBtn" class="secondary-btn" type="button" hidden>Load all</button>
                         </div>
@@ -283,6 +309,15 @@
                                 <input type="checkbox" id="playlistNotesToggle">
                                 <span>Notes</span>
                             </label>
+                        </div>
+                        <div class="playlist-transfer">
+                            <span class="playlist-order-label">Library</span>
+                            <button id="exportFavoritesBtn" class="panel-action-btn" type="button">Export favorites</button>
+                            <button id="exportPlaylistBtn" class="panel-action-btn" type="button">Export shown</button>
+                            <button id="copyPlaylistUrlsBtn" class="panel-action-btn" type="button">Copy links</button>
+                            <button id="importLibraryBtn" class="panel-action-btn" type="button">Import</button>
+                            <input id="importLibraryInput" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+                            <button id="syncLibraryBtn" class="panel-action-btn" type="button" hidden>Sync</button>
                         </div>
                         <div class="playlist-filter-status" id="playlistFilterStatus" style="display: none;">
                             <span id="playlistFilterStatusText"></span>
@@ -485,38 +520,39 @@
     </div>
 
     <script async src="https://www.youtube.com/iframe_api"></script>
-    <script src="dev-error-monitor.js?v=385"></script>
-    <script src="fuseki-stats.js?v=385"></script>
-    <script src="usage-stats.js?v=385"></script>
-    <script src="app-version.js?v=385"></script>
-    <script src="storage-keys.js?v=385"></script>
-    <script src="audio-volume.js?v=385"></script>
-    <script src="shared-header.js?v=385"></script>
-    <script src="settings-store.js?v=385"></script>
-    <script src="music-constants.js?v=385"></script>
-    <script src="piano-core.js?v=385"></script>
-    <script src="api-keys-store.js?v=385"></script>
-    <script src="render-throttle.js?v=385"></script>
-    <script src="practice-controls.js?v=385"></script>
-    <script src="voice-output.js?v=385"></script>
-    <script src="media-session-core.js?v=385"></script>
-    <script src="player-songs.js?v=385"></script>
-    <script src="player-storage.js?v=385"></script>
-    <script src="player-playback-state.js?v=385"></script>
-    <script src="player-lifecycle.js?v=385"></script>
-    <script src="player-history-db.js?v=385"></script>
-    <script src="player-api-keys.js?v=385"></script>
-    <script src="player-ai.js?v=385"></script>
-    <script src="html-escape.js?v=385"></script>
-    <script src="player-playlist.js?v=385"></script>
-    <script src="player-prebuffer-probe.js?v=385"></script>
-    <script src="player-lyrics.js?v=385"></script>
-    <script src="player-song-report.js?v=385"></script>
-    <script src="player-song-library.js?v=385"></script>
-    <script src="player-history-ui.js?v=385"></script>
-    <script src="player-listening.js?v=385"></script>
-    <script src="player-youtube-lists.js?v=385"></script>
-    <script src="player.js?v=385"></script>
+    <script src="dev-error-monitor.js?v=386"></script>
+    <script src="fuseki-stats.js?v=386"></script>
+    <script src="usage-stats.js?v=386"></script>
+    <script src="app-version.js?v=386"></script>
+    <script src="storage-keys.js?v=386"></script>
+    <script src="audio-volume.js?v=386"></script>
+    <script src="shared-header.js?v=386"></script>
+    <script src="settings-store.js?v=386"></script>
+    <script src="music-constants.js?v=386"></script>
+    <script src="piano-core.js?v=386"></script>
+    <script src="api-keys-store.js?v=386"></script>
+    <script src="render-throttle.js?v=386"></script>
+    <script src="practice-controls.js?v=386"></script>
+    <script src="voice-output.js?v=386"></script>
+    <script src="media-session-core.js?v=386"></script>
+    <script src="player-songs.js?v=386"></script>
+    <script src="player-storage.js?v=386"></script>
+    <script src="player-playback-state.js?v=386"></script>
+    <script src="player-lifecycle.js?v=386"></script>
+    <script src="player-history-db.js?v=386"></script>
+    <script src="player-api-keys.js?v=386"></script>
+    <script src="player-ai.js?v=386"></script>
+    <script src="html-escape.js?v=386"></script>
+    <script src="player-playlist.js?v=386"></script>
+    <script src="player-prebuffer-probe.js?v=386"></script>
+    <script src="player-lyrics.js?v=386"></script>
+    <script src="player-song-report.js?v=386"></script>
+    <script src="player-song-library.js?v=386"></script>
+    <script src="player-history-ui.js?v=386"></script>
+    <script src="player-listening.js?v=386"></script>
+    <script src="player-youtube-lists.js?v=386"></script>
+    <script src="player-library-sync.js?v=386"></script>
+    <script src="player.js?v=386"></script>
 </body>
 
 </html>

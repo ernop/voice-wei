@@ -271,11 +271,28 @@ const PlayerHistoryDB = (function () {
         putCapped(STORES.SONGS, record);
     }
 
-    /** @param {PlaylistItem[] | FavoriteData[]} songs @param {string} sourceKind */
+    /** @param {PlaylistItem[] | FavoriteData[] | any[]} songs @param {string} sourceKind */
     function recordSongs(songs, sourceKind) {
-        for (const song of songs || []) {
-            recordSong(song, sourceKind);
+        if (!Array.isArray(songs) || songs.length === 0) return;
+        const at = nowIso();
+        const records = [];
+        for (const song of songs) {
+            const record = PlayerSongs.historySongRecord(song, sourceKind, at);
+            if (record) records.push(record);
         }
+        if (records.length === 0) return;
+        // Batch into a single readwrite transaction so restoring or loading
+        // hundreds of favorites does one disk sync instead of hundreds.
+        capture(openDb().then(db => new Promise((resolve, reject) => {
+            const tx = db.transaction(STORES.SONGS, 'readwrite');
+            const objectStore = tx.objectStore(STORES.SONGS);
+            for (const record of records) {
+                objectStore.put(record);
+            }
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || new Error('Batch song write failed'));
+            tx.onabort = () => reject(tx.error || new Error('Batch song write aborted'));
+        })));
     }
 
     /** @param {string} query @param {any[]} results @param {Record<string, any>} meta */
@@ -390,6 +407,148 @@ const PlayerHistoryDB = (function () {
         await requestPromise(objectStore.put(record));
     }
 
+    /** @returns {Promise<LyricStateRecord[]>} */
+    async function listLyricStates() {
+        return /** @type {LyricStateRecord[]} */ (await getAll(STORES.LYRIC_STATES));
+    }
+
+    /**
+     * Merge per-song lyric timing offsets into lyricStates in one readwrite
+     * transaction. Songs without a lyricState row receive a placeholder row
+     * with checkedAt: 0 so resolveLyricState still fetches lyrics while
+     * preserving the imported offset.
+     * @param {Record<string, number>} offsets
+     * @returns {Promise<number>}
+     */
+    async function mergeLyricOffsets(offsets) {
+        const entries = Object.entries(offsets || {}).filter(
+            ([videoId, value]) => Boolean(videoId) && typeof value === 'number' && Number.isFinite(value)
+        );
+        if (entries.length === 0) return 0;
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORES.LYRIC_STATES, 'readwrite');
+            const objectStore = tx.objectStore(STORES.LYRIC_STATES);
+            let changed = 0;
+            for (const [videoId, rawOffset] of entries) {
+                const offset = Math.round(rawOffset * 100) / 100;
+                const getReq = objectStore.get(videoId);
+                getReq.onsuccess = () => {
+                    const existing = /** @type {LyricStateRecord | undefined} */ (getReq.result);
+                    if (existing && existing.lyricOffsetSeconds === offset) return;
+                    /** @type {LyricStateRecord} */
+                    const next = existing
+                        ? { ...existing, lyricOffsetSeconds: offset }
+                        : { videoId, status: 'none', checkedAt: 0, lyricOffsetSeconds: offset };
+                    objectStore.put(next);
+                    changed++;
+                };
+            }
+            tx.oncomplete = () => resolve(changed);
+            tx.onerror = () => reject(tx.error || new Error('Batch lyric offset merge failed'));
+            tx.onabort = () => reject(tx.error || new Error('Batch lyric offset merge aborted'));
+        });
+    }
+
+    /** @returns {Promise<SongReportRecord[]>} */
+    async function listSongReports() {
+        return /** @type {SongReportRecord[]} */ (await getAll(STORES.SONG_REPORTS));
+    }
+
+    /**
+     * Merge imported/synced song reports, keeping whichever record has the
+     * newer generatedAt per videoId.
+     * @param {SongReportRecord[]} reports
+     * @returns {Promise<number>}
+     */
+    async function mergeSongReports(reports) {
+        const valid = (reports || []).filter(
+            record => record && typeof record.videoId === 'string' && record.videoId
+                && Array.isArray(record.entries) && record.entries.length > 0
+        );
+        if (valid.length === 0) return 0;
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORES.SONG_REPORTS, 'readwrite');
+            const objectStore = tx.objectStore(STORES.SONG_REPORTS);
+            let changed = 0;
+            for (const incoming of valid) {
+                const getReq = objectStore.get(incoming.videoId);
+                getReq.onsuccess = () => {
+                    const existing = /** @type {SongReportRecord | undefined} */ (getReq.result);
+                    const existingAt = existing ? Number(existing.generatedAt) || 0 : 0;
+                    const incomingAt = Number(incoming.generatedAt) || 0;
+                    if (existing && existingAt >= incomingAt) return;
+                    objectStore.put(incoming);
+                    changed++;
+                };
+            }
+            tx.oncomplete = () => resolve(changed);
+            tx.onerror = () => reject(tx.error || new Error('Batch song report merge failed'));
+            tx.onabort = () => reject(tx.error || new Error('Batch song report merge aborted'));
+        });
+    }
+
+    /**
+     * Merge imported/synced listening totals monotonically per videoId
+     * (max playCount, max listenedSeconds, earliest firstPlayedAt, latest
+     * lastPlayedAt) in one readwrite transaction.
+     * @param {SongListeningRecord[]} records
+     * @returns {Promise<number>}
+     */
+    async function mergeSongListening(records) {
+        const valid = (records || []).filter(
+            record => record && typeof record.videoId === 'string' && record.videoId
+        );
+        if (valid.length === 0) return 0;
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORES.SONG_LISTENING, 'readwrite');
+            const objectStore = tx.objectStore(STORES.SONG_LISTENING);
+            let changed = 0;
+            for (const incoming of valid) {
+                const getReq = objectStore.get(incoming.videoId);
+                getReq.onsuccess = () => {
+                    const existing = /** @type {SongListeningRecord | undefined} */ (getReq.result);
+                    const playCount = Math.max(
+                        existing ? Number(existing.playCount) || 0 : 0,
+                        Number(incoming.playCount) || 0
+                    );
+                    const listenedSeconds = Math.round(Math.max(
+                        existing ? Number(existing.listenedSeconds) || 0 : 0,
+                        Number(incoming.listenedSeconds) || 0
+                    ) * 1000) / 1000;
+                    const firstCandidates = [existing?.firstPlayedAt, incoming.firstPlayedAt].filter(Boolean);
+                    firstCandidates.sort();
+                    const lastCandidates = [existing?.lastPlayedAt, incoming.lastPlayedAt].filter(Boolean);
+                    lastCandidates.sort();
+                    const firstPlayedAt = firstCandidates[0] || nowIso();
+                    const lastPlayedAt = lastCandidates[lastCandidates.length - 1] || firstPlayedAt;
+                    if (existing
+                        && existing.playCount === playCount
+                        && existing.listenedSeconds === listenedSeconds
+                        && existing.firstPlayedAt === firstPlayedAt
+                        && existing.lastPlayedAt === lastPlayedAt) {
+                        return;
+                    }
+                    /** @type {SongListeningRecord} */
+                    const merged = {
+                        videoId: incoming.videoId,
+                        playCount,
+                        listenedSeconds,
+                        firstPlayedAt,
+                        lastPlayedAt
+                    };
+                    objectStore.put(merged);
+                    changed++;
+                };
+            }
+            tx.oncomplete = () => resolve(changed);
+            tx.onerror = () => reject(tx.error || new Error('Batch listening merge failed'));
+            tx.onabort = () => reject(tx.error || new Error('Batch listening merge aborted'));
+        });
+    }
+
     /** @returns {Promise<SongListeningRecord[]>} every song that has played */
     async function listSongListening() {
         return /** @type {SongListeningRecord[]} */ (await getAll(STORES.SONG_LISTENING));
@@ -443,9 +602,14 @@ const PlayerHistoryDB = (function () {
         recordFavorite,
         putLyricState,
         getLyricState,
+        listLyricStates,
+        mergeLyricOffsets,
         putSongReport,
         getSongReport,
+        listSongReports,
+        mergeSongReports,
         addSongListening,
+        mergeSongListening,
         listSongListening,
         putLibrarySong,
         listLibrarySongs

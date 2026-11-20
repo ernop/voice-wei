@@ -1120,11 +1120,28 @@ library itself is their natural bound. IndexedDB quota is GB-scale;
 record counts are not the risk.
 
 The Music Log DOM is a current-session projection, not an automatic replay of
-the store. Opening the panel performs no database read. **Show Previous**
+the store. Opening the panel performs no database read. **Load Old Logs**
 explicitly reads the whole capped `logs` store, filters out records from the
 current page session, and prepends the remaining records once. This keeps the
 ordinary diagnostic view relevant while preserving access to all retained
 history.
+
+**Library export, import, and encrypted sync** live in `player-library-sync.js`
+and `proxy.php?sync=status|library`. A portable `voice-wei-library` (v1)
+snapshot carries favorites, unstar tombstones (`PLAYER_FAVORITES_TOMBSTONES`),
+listening totals, lyric timing offsets, song reports, and ordered songs.
+Manual imports merge additively without applying tombstones. Encrypted sync
+derives two independent 32-byte keys from the user's sync key with HKDF-SHA256
+(`salt = "voice-wei-sync-v1"`): `info = "auth"` produces a 64-hex token sent in
+`X-Voice-Wei-Sync-Token` (compared against `SHA-256(token)` in
+`shared/sync-auth.json` beside `releases/`), while `info = "encrypt"` stays on
+the client to encrypt the UTF-8 JSON snapshot as
+`VWS1 || iv(12B) || AES-256-GCM(json, aad="VWS1")`. `proxy.php` enforces
+`If-None-Match` (`304`), `If-Match` (`409` optimistic concurrency), a 5 MiB
+blob cap, and exclusive `flock` atomic renames on `shared/sync-library.bin`.
+`PlayerHistoryDB.recordSongs` batches bulk catalog writes into a single
+IndexedDB transaction, and playlist filtering / unloading index DOM rows once
+in O(N).
 
 Song-report generation has one provider-independent boundary:
 `requestSongReportResearch(prompt)` returns `{ text, provider, model }`.

@@ -486,5 +486,62 @@ function readFixturePage(body, options = {}) {
         && !/voice.?wei/i.test((source.match(/'userAgent' => '[^']*'/g) || []).join(' ')));
     fs.rmSync(youtubeTemp, { recursive: true, force: true });
 
+    // Encrypted personal library sync slot (proxy.php?sync=status|library).
+    const syncRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-wei-sync-test-'));
+    const syncReleaseDir = path.join(syncRoot, 'releases', '20261120T000000Z-test');
+    const syncSharedDir = path.join(syncRoot, 'shared');
+    fs.mkdirSync(syncReleaseDir, { recursive: true });
+    fs.mkdirSync(syncSharedDir, { recursive: true });
+    const cryptoNode = require('crypto');
+    const syncToken = '0123456789abcdef'.repeat(4);
+    const syncTokenHash = cryptoNode.createHash('sha256').update(syncToken).digest('hex');
+    const syncCall = (op, method, headers, body = '') => {
+        const res = callProxyFunction('syncHandleRequest', [op, method, headers, body, syncReleaseDir]);
+        if (res.failure) report.errors.push(res.failure);
+        return res.value;
+    };
+
+    const unconfigured = syncCall('library', 'GET', { token: syncToken });
+    report.check('sync refuses all requests with 503 until shared/sync-auth.json is configured',
+        unconfigured?.status === 503 && JSON.parse(unconfigured.body).error.includes('not configured'));
+
+    fs.writeFileSync(path.join(syncSharedDir, 'sync-auth.json'), JSON.stringify({ tokenSha256: syncTokenHash }));
+    const wrongKey = syncCall('library', 'GET', { token: 'wrong' });
+    const missingKey = syncCall('library', 'GET', {});
+    const badOp = syncCall('drop', 'GET', { token: syncToken });
+    const statusPost = syncCall('status', 'POST', { token: syncToken });
+    const emptyGet = syncCall('library', 'GET', { token: syncToken });
+    report.check('sync rejects wrong/missing keys (401), unknown ops (400), POST status (405), and returns 204 when empty',
+        wrongKey?.status === 401
+        && missingKey?.status === 401
+        && badOp?.status === 400
+        && statusPost?.status === 405
+        && emptyGet?.status === 204 && emptyGet.headers?.ETag === '"empty"');
+
+    const badMagic = syncCall('library', 'POST', { token: syncToken, ifMatch: '"empty"' }, 'XXXX' + 'a'.repeat(40));
+    const tooShort = syncCall('library', 'POST', { token: syncToken, ifMatch: '"empty"' }, 'VWS1short');
+    const validBlob1 = 'VWS1' + '1'.repeat(12) + 'ciphertext-one-1234567890';
+    const validBlob2 = 'VWS1' + '2'.repeat(12) + 'ciphertext-two-0987654321';
+    const firstPost = syncCall('library', 'POST', { token: syncToken, ifMatch: '"empty"' }, validBlob1);
+    const firstPostJson = firstPost ? JSON.parse(firstPost.body) : {};
+    const firstEtag = firstPostJson.etag || '';
+    const fetchBack = syncCall('library', 'GET', { token: syncToken });
+    const notModified = syncCall('library', 'GET', { token: syncToken, ifNoneMatch: `"${firstEtag}"` });
+    const staleConflict = syncCall('library', 'POST', { token: syncToken, ifMatch: '"empty"' }, validBlob2);
+    const cleanUpdate = syncCall('library', 'POST', { token: syncToken, ifMatch: `"${firstEtag}"` }, validBlob2);
+    const statusAfter = syncCall('status', 'GET', { token: syncToken });
+    const statusJson = statusAfter ? JSON.parse(statusAfter.body) : {};
+    report.check('sync validates VWS1 blobs, serves ETag/304, enforces If-Match 409 conflicts, and commits atomically',
+        badMagic?.status === 400
+        && tooShort?.status === 400
+        && firstPost?.status === 200 && firstPostJson.ok === true && firstEtag.length === 64
+        && fetchBack?.status === 200 && fetchBack.body === validBlob1 && fetchBack.headers?.ETag === `"${firstEtag}"`
+        && notModified?.status === 304 && notModified.body === ''
+        && staleConflict?.status === 409 && JSON.parse(staleConflict.body).etag === firstEtag
+        && cleanUpdate?.status === 200 && JSON.parse(cleanUpdate.body).bytes === validBlob2.length
+        && statusAfter?.status === 200 && statusJson.configured === true && statusJson.hasBlob === true && statusJson.bytes === validBlob2.length);
+
+    fs.rmSync(syncRoot, { recursive: true, force: true });
+
     report.finish();
 })();

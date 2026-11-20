@@ -355,6 +355,15 @@ header {
     font-size: 1.5rem;
 }
 
+.settings-panel .display-toggle {
+    white-space: normal;
+    max-width: 100%;
+}
+
+.settings-panel .segment-row {
+    flex-wrap: wrap;
+}
+
 .setting-item {
     margin-bottom: 20px;
 }
@@ -672,13 +681,15 @@ h1 {
 
 .api-key-input-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     margin-bottom: 12px;
 }
 
 /* Sizing only; the look comes from the shared .text-input */
 .api-key-input {
-    flex: 1;
+    flex: 1 1 180px;
+    min-width: 0;
     font-family: 'SF Mono', 'Consolas', monospace;
 }
 

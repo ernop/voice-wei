@@ -196,6 +196,37 @@ interface PersistedPlaylistEntry extends Song {
 
 interface FavoriteData extends Song {
     favoritedAt: number;
+    updatedAt?: number;
+}
+
+interface LibrarySyncSettings {
+    key: string;
+    autoSync: boolean;
+    lastEtag: string;
+    lastSyncedAt: number;
+}
+
+interface LibrarySnapshot {
+    format: 'voice-wei-library';
+    version: 1;
+    exportedAt: number;
+    scope: 'favorites' | 'playlist';
+    title: string;
+    favorites: Record<string, FavoriteData>;
+    removedFavorites: Record<string, number>;
+    listening: Record<string, SongListeningRecord>;
+    lyricOffsets: Record<string, number>;
+    songReports: Record<string, SongReportRecord>;
+    songs: Song[];
+}
+
+interface LibraryMergeSummary {
+    addedFavorites: number;
+    removedFavorites: number;
+    updatedFavorites: number;
+    mergedListening: number;
+    mergedOffsets: number;
+    mergedReports: number;
 }
 
 interface SyncedLyricLine {
@@ -391,9 +422,14 @@ interface PlayerHistoryDBApi {
     recordFavorite(favorite: any, active: boolean): void;
     putLyricState(record: LyricStateRecord): Promise<void>;
     getLyricState(videoId: string): Promise<LyricStateRecord | null>;
+    listLyricStates(): Promise<LyricStateRecord[]>;
+    mergeLyricOffsets(offsets: Record<string, number>): Promise<number>;
     putSongReport(record: SongReportRecord): Promise<void>;
     getSongReport(videoId: string): Promise<SongReportRecord | null>;
+    listSongReports(): Promise<SongReportRecord[]>;
+    mergeSongReports(reports: SongReportRecord[]): Promise<number>;
     addSongListening(addition: { videoId: string; playStarts: number; listenedSeconds: number }): Promise<void>;
+    mergeSongListening(records: SongListeningRecord[]): Promise<number>;
     listSongListening(): Promise<SongListeningRecord[]>;
 }
 
@@ -820,4 +856,25 @@ interface PlayerController {
     playLibrarySong(songId: string): Promise<void>;
     stopLibrarySong(): void;
     toggleLibrarySongFavorite(songId: string): void;
+
+    favoriteTombstones: Record<string, number>;
+    syncSettings: LibrarySyncSettings;
+    syncInFlight: boolean;
+    syncDirtyLocal: boolean;
+    syncAutoTimer: ReturnType<typeof setTimeout> | null;
+    syncLastError: string;
+    setupLibrarySyncUI(): void;
+    updateSyncUI(): void;
+    markLibraryDirty(): void;
+    scheduleAutoSync(): void;
+    buildLibrarySnapshot(scope?: 'favorites' | 'playlist'): Promise<LibrarySnapshot>;
+    exportLibraryFile(scope: 'favorites' | 'playlist'): Promise<void>;
+    copyShownOrFavoriteLinks(): Promise<void>;
+    importLibraryFromText(rawText: string, sourceLabel?: string): Promise<LibraryMergeSummary>;
+    importLibraryFile(file: File): Promise<void>;
+    applyMergedLibrarySnapshot(merged: LibrarySnapshot, options?: { sourceKind?: string }): Promise<void>;
+    saveSyncKey(rawKey: string): Promise<boolean>;
+    removeSyncKey(): void;
+    copySyncServerAuthJson(): Promise<void>;
+    syncLibraryNow(options?: { reason?: string; quiet?: boolean }): Promise<boolean>;
 }

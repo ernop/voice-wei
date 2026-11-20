@@ -884,17 +884,35 @@ body[data-page="music"] .header-lyric-line {
     min-height: 40px;
 }
 
-.playlist-order {
+.playlist-order,
+.playlist-transfer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
 }
 
-.playlist-order .panel-action-btn {
+.playlist-order .panel-action-btn,
+.playlist-transfer .panel-action-btn {
     min-height: 40px;
     min-width: 64px;
     font-size: 0.85rem;
+}
+
+.sync-auto-toggle {
+    margin-top: 8px;
+}
+
+.sync-status-line {
+    margin-top: 6px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #fff;
+    overflow-wrap: anywhere;
+}
+
+.sync-status-line.is-error {
+    color: #fca5a5;
 }
 
 .playlist-order-label {

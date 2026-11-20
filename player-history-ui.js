@@ -263,18 +263,26 @@ const PlayerHistoryUI = (function () {
             },
 
             addKnownSongsToPlaylist(songs) {
+                const existingVideoIds = new Set(this.playlist.map(item => item.videoId));
+                const addedItems = [];
                 for (const song of songs) {
-                    if (this.playlist.some(item => item.videoId === song.videoId)) continue;
+                    if (existingVideoIds.has(song.videoId)) continue;
                     const item = PlayerSongs.createPlaylistItem(song, {
                         sourceKind: 'history',
                         sourceLabel: 'Known songs'
                     });
                     if (!item) continue;
-                    this.appendPlaylistItem(item);
+                    existingVideoIds.add(item.videoId);
+                    addedItems.push(item);
                 }
+                this.appendPlaylistItems(addedItems);
                 this.updatePlaylistLabel();
                 this.persistPlaylist();
-                this.updateStatus(`Loaded ${songs.length} known song${songs.length === 1 ? '' : 's'}`);
+                const addedCount = addedItems.length;
+                const skippedCount = songs.length - addedCount;
+                this.updateStatus(addedCount > 0
+                    ? `Loaded ${addedCount} known song${addedCount === 1 ? '' : 's'}${skippedCount > 0 ? ` (${skippedCount} already in the playlist)` : ''}`
+                    : `All ${songs.length} known song${songs.length === 1 ? '' : 's'} are already in the playlist`);
             },
 
             async loadCachedSearchFirstResult(query) {

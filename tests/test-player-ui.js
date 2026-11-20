@@ -738,6 +738,95 @@ async function playTransition(browser, viewport, errors) {
             && cluster.positionButtons.every(button => button.height >= 48 && button.width >= 44 && !button.disabled));
     }
 
+    // ---- Phone-width (390px) overflow guard across every panel with rows
+    // (Playlist, YouTube list, History & Cache, Song Library, Settings).
+    const overflow390 = await (async () => {
+        const ctx390 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+        await ctx390.route('https://www.youtube.com/iframe_api', route => route.fulfill({
+            contentType: 'text/javascript', body: FAKE_YOUTUBE_API
+        }));
+        await ctx390.route('https://i.ytimg.com/**', route => route.fulfill({ status: 204, body: '' }));
+        await ctx390.route(/\/proxy\.php\?.*lyrics=search/, route => route.fulfill({
+            contentType: 'application/json', body: '[]'
+        }));
+        const page390 = await ctx390.newPage();
+        collectErrors(page390, 'player-ui-390', report.errors);
+        await page390.goto(`${BASE_URL}/player.html`, { waitUntil: 'networkidle' });
+        await page390.waitForFunction(() => window.__voiceWeiStartup?.ready === true, undefined, { timeout: 10000 });
+        const result = await page390.evaluate(async () => {
+            const c = window.musicController;
+            const longTitle = 'A Very Long Unbroken Song Title With Featured Artists Remastered Anniversary Edition 1999';
+            const longArtist = 'An Extraordinarily Long Orchestra And Vocal Ensemble Name';
+            const item = PlayerSongs.createPlaylistItem({
+                videoId: 'ovf390vid01',
+                name: longTitle,
+                artist: longArtist,
+                year: '1999',
+                album: 'Long Album Name',
+                comment: 'Long note',
+                searchTerm: longTitle,
+                title: `${longArtist} - ${longTitle}`,
+                channelTitle: longArtist,
+                duration: '4:12',
+                durationSeconds: 252
+            }, { sourceKind: 'favorite', sourceLabel: 'Test' });
+            c.appendPlaylistItems([item]);
+            c.toggleFavorite(item.videoId, item);
+            c.updatePlaylistLabel();
+            // Open Settings, History, and Song Library panels with long rows.
+            document.getElementById('settingsPanel').style.display = 'block';
+            c.setMusicHistoryPanelVisible(true);
+            c.renderLookupHistory([{
+                id: 1,
+                createdAt: new Date().toISOString(),
+                requestText: `${longArtist} ${longTitle} live studio album collection`,
+                songCount: 42,
+                songList: [{ name: longTitle, artist: longArtist }]
+            }]);
+            c.renderKnownSongsHistory([{
+                videoId: 'ovf390vid01',
+                name: longTitle,
+                artist: longArtist,
+                year: '1999',
+                duration: '4:12'
+            }]);
+            c.renderSearchCacheHistory([{
+                query: `${longArtist} ${longTitle}`,
+                resultCount: 15,
+                updatedAt: new Date().toISOString(),
+                results: [{ videoId: 'ovf390vid01', title: longTitle, channelTitle: longArtist, duration: 252 }]
+            }]);
+            document.getElementById('songLibraryPanel').style.display = 'block';
+            c.songLibrary.songs = [{
+                id: 'midi-long-1',
+                title: longTitle,
+                sourceType: 'midi',
+                sourceName: 'very_long_filename_without_breaks_for_phone_width_check.mid',
+                importedAt: Date.now(),
+                favorite: true,
+                tempoBpm: 120,
+                durationMs: 185000,
+                noteCount: 420,
+                lyricsText: 'Some lyrics text',
+                lyricLines: [],
+                notes: []
+            }];
+            c.renderSongLibrary();
+            const panels = ['settingsPanel', 'playlistContainer', 'musicHistoryPanel', 'songLibraryPanel'];
+            return {
+                docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                panels: panels.map(id => {
+                    const el = document.getElementById(id);
+                    return { id, overflow: el ? el.scrollWidth - el.clientWidth : -1 };
+                })
+            };
+        });
+        await ctx390.close();
+        return result;
+    })();
+    report.check(`390px phone width: no panel overflows horizontally (doc=${overflow390.docOverflow}px, ${overflow390.panels.map(p => `${p.id}=${p.overflow}px`).join(', ')})`,
+        overflow390.docOverflow <= 1 && overflow390.panels.every(p => p.overflow >= 0 && p.overflow <= 1));
+
     await ctx.close();
     await browser.close();
     report.finish();

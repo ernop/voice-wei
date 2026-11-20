@@ -57,6 +57,24 @@ function isPlaylistEnvelope(value) {
     return isPlainObject(value) && Array.isArray(/** @type {{ items?: unknown }} */ (value).items);
 }
 
+/** @type {LibrarySyncSettings} */
+const LIBRARY_SYNC_DEFAULTS = Object.freeze({
+    key: '',
+    autoSync: true,
+    lastEtag: '',
+    lastSyncedAt: 0
+});
+
+/** @param {unknown} value @returns {value is Record<string, number>} */
+function isFavoriteTombstonesRecord(value) {
+    return isPlainObject(value);
+}
+
+/** @param {unknown} value @returns {value is Partial<LibrarySyncSettings>} */
+function isLibrarySyncSettings(value) {
+    return isPlainObject(value);
+}
+
 const PlayerStorage = (function () {
     'use strict';
 
@@ -67,6 +85,50 @@ const PlayerStorage = (function () {
     /** @param {Record<string, FavoriteData>} favorites */
     function saveFavorites(favorites) {
         SettingsStore.saveJson(StorageKeys.PLAYER_FAVORITES, favorites);
+    }
+
+    /** @returns {Record<string, number>} */
+    function loadFavoriteTombstones() {
+        const raw = SettingsStore.loadJson(
+            StorageKeys.PLAYER_FAVORITES_TOMBSTONES,
+            {},
+            isFavoriteTombstonesRecord
+        );
+        /** @type {Record<string, number>} */
+        const clean = {};
+        for (const [videoId, removedAt] of Object.entries(raw)) {
+            if (videoId && typeof removedAt === 'number' && Number.isFinite(removedAt) && removedAt > 0) {
+                clean[videoId] = removedAt;
+            }
+        }
+        return clean;
+    }
+
+    /** @param {Record<string, number>} tombstones */
+    function saveFavoriteTombstones(tombstones) {
+        SettingsStore.saveJson(StorageKeys.PLAYER_FAVORITES_TOMBSTONES, tombstones);
+    }
+
+    /** @returns {LibrarySyncSettings} */
+    function loadSyncSettings() {
+        const saved = SettingsStore.loadJson(
+            StorageKeys.PLAYER_SYNC,
+            LIBRARY_SYNC_DEFAULTS,
+            isLibrarySyncSettings
+        );
+        return {
+            key: typeof saved.key === 'string' ? saved.key : '',
+            autoSync: typeof saved.autoSync === 'boolean' ? saved.autoSync : true,
+            lastEtag: typeof saved.lastEtag === 'string' ? saved.lastEtag : '',
+            lastSyncedAt: typeof saved.lastSyncedAt === 'number' && Number.isFinite(saved.lastSyncedAt)
+                ? saved.lastSyncedAt
+                : 0
+        };
+    }
+
+    /** @param {LibrarySyncSettings} sync */
+    function saveSyncSettings(sync) {
+        SettingsStore.saveJson(StorageKeys.PLAYER_SYNC, sync);
     }
 
     function loadSongLibrary() {
@@ -128,6 +190,10 @@ const PlayerStorage = (function () {
     return {
         loadFavorites,
         saveFavorites,
+        loadFavoriteTombstones,
+        saveFavoriteTombstones,
+        loadSyncSettings,
+        saveSyncSettings,
         loadSongLibrary,
         saveSongLibrary,
         loadLyricsViewSettings,

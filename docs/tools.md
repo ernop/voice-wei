@@ -834,6 +834,25 @@ Other surfaces on the page:
   playlist in one step (they stay in Known Songs history). The song that is
   playing or paused stays even when unstarred - list upkeep never cuts off
   the music - and the status says so. **Clear** empties the whole list.
+- **Export, import, and sync**: the Library row inside the playlist card
+  exports all starred favorites (**Export favorites**) or the currently shown
+  playlist rows (**Export shown**) as a `voice-wei-library` JSON file, copies
+  plain YouTube watch URLs for those songs (**Copy links**), imports a
+  `voice-wei-library` JSON file or plain YouTube URLs/IDs additively into
+  favorites (**Import**), and triggers **Sync** when encrypted sync is
+  configured in Settings.
+- **YouTube list Star**: when viewing a YouTube playlist or channel in the
+  YouTube list card, **Star** stars all picked videos (or all shown videos
+  when none are picked) in one tap.
+- **Encrypted Library Sync** (in Settings): optional sync key stored only in
+  this browser (`PLAYER_SYNC`). Clicking **Save key & sync** or **Sync now**
+  merges favorites (with unstar tombstones), listening totals, lyric timing
+  offsets, and song reports against `proxy.php?sync=library` using client-side
+  AES-256-GCM encryption. With **Auto-sync library** enabled, edits sync after
+  a short quiet debounce and new opens pull updates quietly. Settings also
+  reports whether the browser granted persistent storage (`navigator.storage.persist()`).
+  Removing an AI API key uses an inline two-click confirmation and keeps the
+  page in keyless mode without reopening the API-key dialog.
 - **History / Cache** (in the Find music card) toggles a panel with past lookups, the known-songs
   catalog, and the YouTube search cache (all from the `voice-wei-music`
   IndexedDB); selected lookups or songs can be loaded back into the
