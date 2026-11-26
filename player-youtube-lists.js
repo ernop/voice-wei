@@ -221,39 +221,37 @@ const PlayerYouTubeLists = (function () {
         button.disabled = disabled;
     }
 
-    /** @param {PlayerController} controller @param {YouTubeListVideo} video @param {YouTubeVideoList} list */
-    function videoRowHtml(controller, video, list) {
-        const esc = (/** @type {string} */ text) => escapeHtml(text);
+    /** @param {YouTubeListVideo} video @param {YouTubeVideoList} list */
+    function videoRowHtml(video, list) {
         const channel = videoChannel(video, list);
-        return `<label class="youtube-list-row" data-video-id="${esc(video.videoId)}">`
-            + `<input type="checkbox" data-youtube-pick="${esc(video.videoId)}"${list.picked.has(video.videoId) ? ' checked' : ''} aria-label="Pick ${esc(video.title)}">`
-            + `<span class="youtube-list-row-title">${esc(rowTitle(video.title, channel))}</span>`
-            + (channel !== list.ownerTitle ? `<span class="youtube-list-row-channel">${esc(channel)}</span>` : '')
-            + `<span class="youtube-list-row-age">${esc(compactAge(video.published))}</span>`
-            + `<span class="youtube-list-row-duration">${esc(video.duration)}</span>`
+        return `<label class="youtube-list-row" data-video-id="${escapeHtml(video.videoId)}">`
+            + `<input type="checkbox" data-youtube-pick="${escapeHtml(video.videoId)}"${list.picked.has(video.videoId) ? ' checked' : ''} aria-label="Pick ${escapeHtml(video.title)}">`
+            + `<span class="youtube-list-row-title">${escapeHtml(rowTitle(video.title, channel))}</span>`
+            + (channel !== list.ownerTitle ? `<span class="youtube-list-row-channel">${escapeHtml(channel)}</span>` : '')
+            + `<span class="youtube-list-row-age">${escapeHtml(compactAge(video.published))}</span>`
+            + `<span class="youtube-list-row-duration">${escapeHtml(video.duration)}</span>`
             + '</label>';
     }
 
-    /** @param {PlayerController} controller @param {YouTubeListPlaylist} playlist @param {string} owner */
-    function playlistRowHtml(controller, playlist, owner) {
-        const esc = (/** @type {string} */ text) => escapeHtml(text);
+    /** @param {YouTubeListPlaylist} playlist @param {string} owner */
+    function playlistRowHtml(playlist, owner) {
         const count = playlist.videoCount === null ? ''
             : `<span class="youtube-list-row-count"><span class="youtube-list-value">${formatCount(playlist.videoCount)}</span> video${playlist.videoCount === 1 ? '' : 's'}</span>`;
-        return `<div class="youtube-list-row youtube-list-playlist-row" data-playlist-id="${esc(playlist.playlistId)}">`
-            + `<span class="youtube-list-row-title">${esc(rowTitle(playlist.title, owner))}</span>`
+        return `<div class="youtube-list-row youtube-list-playlist-row" data-playlist-id="${escapeHtml(playlist.playlistId)}">`
+            + `<span class="youtube-list-row-title">${escapeHtml(rowTitle(playlist.title, owner))}</span>`
             + count
-            + `<button class="panel-action-btn" type="button" data-youtube-open="${esc(playlist.playlistId)}">Open</button>`
+            + `<button class="panel-action-btn" type="button" data-youtube-open="${escapeHtml(playlist.playlistId)}">Open</button>`
             + '</div>';
     }
 
     /**
-     * @param {PlayerController} controller @param {YouTubeListState} state @param {YouTubeList} list
+     * @param {YouTubeListState} state @param {YouTubeList} list
      * @param {Array<YouTubeListVideo | YouTubeListPlaylist>} entries
      */
-    function rowsHtml(controller, state, list, entries) {
+    function rowsHtml(state, list, entries) {
         return list.kind === 'videos'
-            ? /** @type {YouTubeListVideo[]} */ (entries).map(video => videoRowHtml(controller, video, list)).join('')
-            : /** @type {YouTubeListPlaylist[]} */ (entries).map(playlist => playlistRowHtml(controller, playlist, state.channel?.title || '')).join('');
+            ? /** @type {YouTubeListVideo[]} */ (entries).map(video => videoRowHtml(video, list)).join('')
+            : /** @type {YouTubeListPlaylist[]} */ (entries).map(playlist => playlistRowHtml(playlist, state.channel?.title || '')).join('');
     }
 
     /** Hide the rows the filter excludes. @param {YouTubeListState} state */
@@ -276,8 +274,8 @@ const PlayerYouTubeLists = (function () {
         }
     }
 
-    /** The one-line status: counts as the most legible values, then any activity or problem. @param {PlayerController} controller @param {YouTubeListState} state */
-    function statusHtml(controller, state) {
+    /** The one-line status: counts as the most legible values, then any activity or problem. @param {YouTubeListState} state */
+    function statusHtml(state) {
         const value = (/** @type {number} */ count) => `<span class="youtube-list-value">${formatCount(count)}</span>`;
         const problem = (/** @type {string} */ text) => `<span class="youtube-list-error">${escapeHtml(text)}</span>`;
         if (state.error) return problem(state.error);
@@ -310,7 +308,7 @@ const PlayerYouTubeLists = (function () {
         if (!state) return;
         const list = shownList(state);
         const status = document.getElementById('youtubeListStatus');
-        if (status) status.innerHTML = statusHtml(controller, state);
+        if (status) status.innerHTML = statusHtml(state);
 
         const videos = list?.kind === 'videos' && list.loaded ? list : null;
         const target = videos ? actionVideos(state, videos) : null;
@@ -355,7 +353,7 @@ const PlayerYouTubeLists = (function () {
         const rows = document.getElementById('youtubeListRows');
         if (rows) {
             rows.innerHTML = list?.loaded
-                ? rowsHtml(controller, state, list, list.kind === 'videos' ? list.videos : list.playlists)
+                ? rowsHtml(state, list, list.kind === 'videos' ? list.videos : list.playlists)
                 : '';
             rows.scrollTop = 0;
         }
@@ -427,7 +425,7 @@ const PlayerYouTubeLists = (function () {
         }
         const rows = document.getElementById('youtubeListRows');
         if (state.shownKey === list.key && rows) {
-            rows.insertAdjacentHTML('beforeend', rowsHtml(controller, state, list, fresh));
+            rows.insertAdjacentHTML('beforeend', rowsHtml(state, list, fresh));
             applyFilter(state);
         }
         if (state.shownKey === list.key) refresh(controller);

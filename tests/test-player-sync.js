@@ -50,13 +50,27 @@ const YOUTUBE_PLAYLIST_ANSWER = {
 
     // In-memory mock for proxy.php?sync=library with real ETag & If-Match semantics.
     const cryptoNode = require('crypto');
-    /** @type {{ bytes: Buffer | null, etag: string, calls: Array<{ method: string, status: number }>, injectConflictOnce: boolean }} */
-    const syncServer = { bytes: null, etag: 'empty', calls: [], injectConflictOnce: false };
+    /**
+     * @type {{
+     *   bytes: Buffer | null,
+     *   etag: string,
+     *   calls: Array<{ method: string, status: number }>,
+     *   injectConflictOnce: boolean,
+     *   beforePost: (() => Promise<void>) | null,
+     *   beforeGet: (() => Promise<void>) | null
+     * }}
+     */
+    const syncServer = { bytes: null, etag: 'empty', calls: [], injectConflictOnce: false, beforePost: null, beforeGet: null };
     await ctx.route(/\/proxy\.php\?.*sync=library/, async route => {
         const req = route.request();
         const method = req.method();
         const headers = req.headers();
         if (method === 'GET') {
+            if (syncServer.beforeGet) {
+                const hook = syncServer.beforeGet;
+                syncServer.beforeGet = null;
+                await hook();
+            }
             if (!syncServer.bytes) {
                 syncServer.calls.push({ method, status: 204 });
                 await route.fulfill({ status: 204, headers: { ETag: '"empty"' }, body: '' });
@@ -78,6 +92,11 @@ const YOUTUBE_PLAYLIST_ANSWER = {
             return;
         }
         if (method === 'POST') {
+            if (syncServer.beforePost) {
+                const hook = syncServer.beforePost;
+                syncServer.beforePost = null;
+                await hook();
+            }
             const bodyBuf = req.postDataBuffer() || Buffer.alloc(0);
             const ifMatch = String(headers['if-match'] || '').replace(/^"+|"+$/g, '');
             if (syncServer.injectConflictOnce) {
@@ -272,6 +291,100 @@ const YOUTUBE_PLAYLIST_ANSWER = {
         && statuses.includes('GET:204')
         && statuses.includes('GET:304')
         && statuses.includes('POST:409'));
+
+    // 3b. Concurrent local edits while syncLibraryNow() is awaiting POST or GET 200 are never lost.
+    syncServer.beforePost = async () => {
+        await tab.evaluate(() => {
+            window.musicController.toggleFavorite('syncmid0001', {
+                videoId: 'syncmid0001', name: 'Wandering Star', artist: 'Portishead', year: '1994',
+                album: 'Dummy', comment: '', searchTerm: 'Portishead Wandering Star',
+                title: 'Portishead - Wandering Star', channelTitle: 'Portishead',
+                duration: '4:51', durationSeconds: 291
+            });
+        });
+    };
+    const midPostRace = await tab.evaluate(async () => {
+        const c = window.musicController;
+        c.syncSettings.autoSync = true;
+        c.toggleFavorite('syncloc0003', {
+            videoId: 'syncloc0003', name: 'Mysterons', artist: 'Portishead', year: '1994',
+            album: 'Dummy', comment: '', searchTerm: 'Portishead Mysterons',
+            title: 'Portishead - Mysterons', channelTitle: 'Portishead',
+            duration: '5:02', durationSeconds: 302
+        });
+        const firstOk = await c.syncLibraryNow({ reason: 'test-mid-post' });
+        const dirtyAfterFirst = c.syncDirtyLocal;
+        const autoScheduledAfterFirst = c.syncAutoTimer !== null;
+        if (c.syncAutoTimer !== null) {
+            clearTimeout(c.syncAutoTimer);
+            c.syncAutoTimer = null;
+        }
+        const followUpOk = await c.syncLibraryNow({ reason: 'test-mid-post-followup' });
+        return {
+            firstOk,
+            dirtyAfterFirst,
+            autoScheduledAfterFirst,
+            followUpOk,
+            dirtyAfterFollowUp: c.syncDirtyLocal
+        };
+    });
+    const uploadedAfterMidPost = await tab.evaluate(async ({ bytes, syncKey }) => {
+        const remote = await PlayerLibrarySync.decryptSnapshot(new Uint8Array(bytes), syncKey);
+        return {
+            hasBeforePost: Boolean(remote.favorites.syncloc0003),
+            hasMidPost: Boolean(remote.favorites.syncmid0001)
+        };
+    }, { bytes: Array.from(syncServer.bytes || []), syncKey: VECTOR_SYNC_KEY });
+
+    // Seed a remote-only favorite on the server so GET returns 200, then star another song during GET.
+    const remoteSeedBytes = await tab.evaluate(async ({ bytes, syncKey }) => {
+        const remote = await PlayerLibrarySync.decryptSnapshot(new Uint8Array(bytes), syncKey);
+        remote.favorites.syncrem0001 = {
+            videoId: 'syncrem0001', name: 'Numb', artist: 'Portishead', year: '1994',
+            album: 'Dummy', comment: '', searchTerm: 'Portishead Numb',
+            title: 'Portishead - Numb', channelTitle: 'Portishead',
+            duration: '3:54', durationSeconds: 234, favoritedAt: 1700000009000, updatedAt: 1700000009000
+        };
+        return Array.from(await PlayerLibrarySync.encryptSnapshot(remote, syncKey));
+    }, { bytes: Array.from(syncServer.bytes || []), syncKey: VECTOR_SYNC_KEY });
+    syncServer.bytes = Buffer.from(remoteSeedBytes);
+    syncServer.etag = cryptoNode.createHash('sha256').update(syncServer.bytes).digest('hex');
+    syncServer.beforeGet = async () => {
+        await tab.evaluate(() => {
+            window.musicController.toggleFavorite('syncmid0002', {
+                videoId: 'syncmid0002', name: 'Biscuit', artist: 'Portishead', year: '1994',
+                album: 'Dummy', comment: '', searchTerm: 'Portishead Biscuit',
+                title: 'Portishead - Biscuit', channelTitle: 'Portishead',
+                duration: '5:01', durationSeconds: 301
+            });
+        });
+    };
+    const midGetRace = await tab.evaluate(async () => {
+        const c = window.musicController;
+        const ok = await c.syncLibraryNow({ reason: 'test-mid-get' });
+        const autoTimerCleared = c.syncAutoTimer === null;
+        c.syncSettings.autoSync = false;
+        return {
+            ok,
+            autoTimerCleared,
+            hasRemote: c.isFavorite('syncrem0001'),
+            hasLocalDuringGet: c.isFavorite('syncmid0002'),
+            dirtyAfter: c.syncDirtyLocal
+        };
+    });
+    const uploadedAfterMidGet = await tab.evaluate(async ({ bytes, syncKey }) => {
+        const remote = await PlayerLibrarySync.decryptSnapshot(new Uint8Array(bytes), syncKey);
+        return {
+            hasRemote: Boolean(remote.favorites.syncrem0001),
+            hasLocalDuringGet: Boolean(remote.favorites.syncmid0002)
+        };
+    }, { bytes: Array.from(syncServer.bytes || []), syncKey: VECTOR_SYNC_KEY });
+    report.check('concurrent favorites made during in-flight POST or GET sync stay dirty, survive merge, and reach the server',
+        midPostRace.firstOk && midPostRace.dirtyAfterFirst && midPostRace.autoScheduledAfterFirst
+        && midPostRace.followUpOk && !midPostRace.dirtyAfterFollowUp
+        && uploadedAfterMidPost.hasBeforePost && uploadedAfterMidPost.hasMidPost
+        && midGetRace.ok && midGetRace.autoTimerCleared && midGetRace.hasRemote && midGetRace.hasLocalDuringGet && !midGetRace.dirtyAfter
+        && uploadedAfterMidGet.hasRemote && uploadedAfterMidGet.hasLocalDuringGet);
 
     // 4. YouTube List card: Star button stars shown videos without duplicates.
     const ytStar = await tab.evaluate(async () => {

@@ -101,13 +101,27 @@ const PlayerLibrarySync = (function () {
     }
 
     /**
-     * Encrypt a library snapshot into the VWS1 binary blob format.
+     * Validate VWS1 header and minimum AES-GCM length before deriving keys or decrypting.
+     * @param {Uint8Array} bytes
+     */
+    function validateEncryptedBlobHeader(bytes) {
+        if (bytes.length < 32) {
+            throw new Error('Encrypted library payload is too short');
+        }
+        for (let i = 0; i < BLOB_MAGIC.length; i++) {
+            if (bytes[i] !== BLOB_MAGIC[i]) {
+                throw new Error('Unrecognized encrypted library header');
+            }
+        }
+    }
+
+    /**
+     * Encrypt a library snapshot with an already-derived AES-256-GCM key.
      * @param {LibrarySnapshot} snapshot
-     * @param {string} rawSyncKey
+     * @param {CryptoKey} encKey
      * @returns {Promise<Uint8Array>}
      */
-    async function encryptSnapshot(snapshot, rawSyncKey) {
-        const { encKey } = await deriveSyncKeys(rawSyncKey);
+    async function encryptSnapshotWithKey(snapshot, encKey) {
         const iv = new Uint8Array(12);
         crypto.getRandomValues(iv);
         const plaintext = textEncoder.encode(JSON.stringify(snapshot));
@@ -124,22 +138,24 @@ const PlayerLibrarySync = (function () {
     }
 
     /**
-     * Decrypt a VWS1 binary blob back into a parsed JSON snapshot.
-     * @param {Uint8Array | ArrayBuffer} rawBytes
+     * Encrypt a library snapshot into the VWS1 binary blob format.
+     * @param {LibrarySnapshot} snapshot
      * @param {string} rawSyncKey
+     * @returns {Promise<Uint8Array>}
+     */
+    async function encryptSnapshot(snapshot, rawSyncKey) {
+        const { encKey } = await deriveSyncKeys(rawSyncKey);
+        return encryptSnapshotWithKey(snapshot, encKey);
+    }
+
+    /**
+     * Decrypt a VWS1 binary blob with an already-derived AES-256-GCM key.
+     * @param {Uint8Array} bytes
+     * @param {CryptoKey} encKey
      * @returns {Promise<LibrarySnapshot>}
      */
-    async function decryptSnapshot(rawBytes, rawSyncKey) {
-        const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
-        if (bytes.length < 32) {
-            throw new Error('Encrypted library payload is too short');
-        }
-        for (let i = 0; i < BLOB_MAGIC.length; i++) {
-            if (bytes[i] !== BLOB_MAGIC[i]) {
-                throw new Error('Unrecognized encrypted library header');
-            }
-        }
-        const { encKey } = await deriveSyncKeys(rawSyncKey);
+    async function decryptSnapshotWithKey(bytes, encKey) {
+        validateEncryptedBlobHeader(bytes);
         const iv = bytes.slice(4, 16);
         const ciphertext = bytes.slice(16);
         let plainBuffer;
@@ -154,6 +170,19 @@ const PlayerLibrarySync = (function () {
         }
         const parsed = JSON.parse(textDecoder.decode(new Uint8Array(plainBuffer)));
         return normalizeLibrarySnapshot(parsed);
+    }
+
+    /**
+     * Decrypt a VWS1 binary blob back into a parsed JSON snapshot.
+     * @param {Uint8Array | ArrayBuffer} rawBytes
+     * @param {string} rawSyncKey
+     * @returns {Promise<LibrarySnapshot>}
+     */
+    async function decryptSnapshot(rawBytes, rawSyncKey) {
+        const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+        validateEncryptedBlobHeader(bytes);
+        const { encKey } = await deriveSyncKeys(rawSyncKey);
+        return decryptSnapshotWithKey(bytes, encKey);
     }
 
     /**
@@ -686,6 +715,8 @@ const PlayerLibrarySync = (function () {
         controller.syncSettings = PlayerStorage.loadSyncSettings();
         controller.syncInFlight = false;
         controller.syncDirtyLocal = false;
+        controller.syncLocalRevision = 0;
+        controller.syncSyncedRevision = 0;
         controller.syncAutoTimer = null;
         controller.syncLastError = '';
 
@@ -854,6 +885,7 @@ const PlayerLibrarySync = (function () {
             },
 
             markLibraryDirty() {
+                this.syncLocalRevision += 1;
                 this.syncDirtyLocal = true;
                 this.scheduleAutoSync();
             },
@@ -1086,6 +1118,7 @@ const PlayerLibrarySync = (function () {
                     lastSyncedAt: 0
                 };
                 this.syncLastError = '';
+                this.syncLocalRevision += 1;
                 this.syncDirtyLocal = true;
                 PlayerStorage.saveSyncSettings(this.syncSettings);
                 this.updateSyncUI();
@@ -1105,6 +1138,7 @@ const PlayerLibrarySync = (function () {
                     lastSyncedAt: 0
                 };
                 this.syncLastError = '';
+                this.syncSyncedRevision = this.syncLocalRevision;
                 this.syncDirtyLocal = false;
                 PlayerStorage.saveSyncSettings(this.syncSettings);
                 this.updateSyncUI();
@@ -1140,7 +1174,8 @@ const PlayerLibrarySync = (function () {
              * @returns {Promise<boolean>}
              */
             async syncLibraryNow(options = {}) {
-                if (!this.syncSettings?.key) {
+                const syncKey = this.syncSettings?.key || '';
+                if (!syncKey) {
                     if (!options.quiet) this.updateStatus('Set a sync key in Settings first');
                     return false;
                 }
@@ -1150,21 +1185,29 @@ const PlayerLibrarySync = (function () {
                 this.updateSyncUI();
 
                 try {
-                    const { authTokenHex } = await deriveSyncKeys(this.syncSettings.key);
+                    const { authTokenHex, encKey } = await deriveSyncKeys(syncKey);
                     let attempt = 0;
+                    let forceRefresh = false;
                     while (attempt < MAX_CONFLICT_RETRIES) {
                         attempt++;
+                        const dirtyBeforeGet = this.syncLocalRevision !== this.syncSyncedRevision;
                         /** @type {Record<string, string>} */
                         const getHeaders = { 'X-Voice-Wei-Sync-Token': authTokenHex };
-                        if (!this.syncDirtyLocal && this.syncSettings.lastEtag) {
+                        if (!forceRefresh && !dirtyBeforeGet && this.syncSettings.lastEtag) {
                             getHeaders['If-None-Match'] = `"${this.syncSettings.lastEtag}"`;
                         }
+                        forceRefresh = false;
                         const getRes = await fetch('proxy.php?sync=library', {
                             method: 'GET',
                             headers: getHeaders
                         });
+                        if (this.syncSettings.key !== syncKey) return false;
 
                         if (getRes.status === 304) {
+                            if (this.syncLocalRevision !== this.syncSyncedRevision) {
+                                forceRefresh = true;
+                                continue;
+                            }
                             this.syncSettings.lastSyncedAt = Date.now();
                             PlayerStorage.saveSyncSettings(this.syncSettings);
                             if (!options.quiet) {
@@ -1181,9 +1224,26 @@ const PlayerLibrarySync = (function () {
                         const remoteEtag = getRes.status === 204
                             ? 'empty'
                             : cleanEtag(getRes.headers.get('ETag') || '');
-                        const localSnapshot = await this.buildLibrarySnapshot('favorites');
+                        /** @type {LibrarySnapshot | null} */
+                        let remoteSnapshot = null;
+                        if (getRes.status === 200) {
+                            const remoteBytes = new Uint8Array(await getRes.arrayBuffer());
+                            remoteSnapshot = await decryptSnapshotWithKey(remoteBytes, encKey);
+                            if (this.syncSettings.key !== syncKey) return false;
+                        }
+
+                        // Capture local state after remote I/O & decryption so edits made while
+                        // GET was in flight are included before merging or overwriting favorites.
+                        let capturedRevision = this.syncLocalRevision;
+                        let localSnapshot = await this.buildLibrarySnapshot('favorites');
+                        while (this.syncLocalRevision !== capturedRevision) {
+                            capturedRevision = this.syncLocalRevision;
+                            localSnapshot = await this.buildLibrarySnapshot('favorites');
+                        }
+                        if (this.syncSettings.key !== syncKey) return false;
+
                         let merged = localSnapshot;
-                        let needPush = getRes.status === 204 || this.syncDirtyLocal;
+                        let needPush = getRes.status === 204 || capturedRevision !== this.syncSyncedRevision;
                         /** @type {LibraryMergeSummary} */
                         let summary = {
                             addedFavorites: 0,
@@ -1194,9 +1254,7 @@ const PlayerLibrarySync = (function () {
                             mergedReports: 0
                         };
 
-                        if (getRes.status === 200) {
-                            const remoteBytes = new Uint8Array(await getRes.arrayBuffer());
-                            const remoteSnapshot = await decryptSnapshot(remoteBytes, this.syncSettings.key);
+                        if (remoteSnapshot) {
                             const result = mergeLibrarySnapshots(localSnapshot, remoteSnapshot, { applyTombstones: true });
                             merged = result.merged;
                             summary = result.summary;
@@ -1214,7 +1272,7 @@ const PlayerLibrarySync = (function () {
 
                         let finalEtag = remoteEtag === 'empty' ? '' : remoteEtag;
                         if (needPush) {
-                            const encrypted = await encryptSnapshot(merged, this.syncSettings.key);
+                            const encrypted = await encryptSnapshotWithKey(merged, encKey);
                             /** @type {Record<string, string>} */
                             const postHeaders = {
                                 'X-Voice-Wei-Sync-Token': authTokenHex,
@@ -1226,9 +1284,10 @@ const PlayerLibrarySync = (function () {
                                 headers: postHeaders,
                                 body: /** @type {BodyInit} */ (encrypted)
                             });
+                            if (this.syncSettings.key !== syncKey) return false;
                             if (postRes.status === 409) {
                                 // Another device updated the slot in the meantime: pull & merge again.
-                                this.syncDirtyLocal = true;
+                                forceRefresh = true;
                                 continue;
                             }
                             if (!postRes.ok) {
@@ -1239,7 +1298,12 @@ const PlayerLibrarySync = (function () {
                             finalEtag = cleanEtag(postJson.etag || postRes.headers.get('ETag') || '');
                         }
 
-                        this.syncDirtyLocal = false;
+                        this.syncSyncedRevision = Math.max(this.syncSyncedRevision, capturedRevision);
+                        this.syncDirtyLocal = this.syncLocalRevision !== this.syncSyncedRevision;
+                        if (!this.syncDirtyLocal && this.syncAutoTimer !== null) {
+                            clearTimeout(this.syncAutoTimer);
+                            this.syncAutoTimer = null;
+                        }
                         this.syncSettings.lastEtag = finalEtag;
                         this.syncSettings.lastSyncedAt = Date.now();
                         PlayerStorage.saveSyncSettings(this.syncSettings);
@@ -1267,6 +1331,9 @@ const PlayerLibrarySync = (function () {
                 } finally {
                     this.syncInFlight = false;
                     this.updateSyncUI();
+                    if (this.syncLocalRevision !== this.syncSyncedRevision && this.syncSettings?.key && this.syncSettings.autoSync) {
+                        this.scheduleAutoSync();
+                    }
                 }
             }
         }));

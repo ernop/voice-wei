@@ -861,6 +861,8 @@ interface PlayerController {
     syncSettings: LibrarySyncSettings;
     syncInFlight: boolean;
     syncDirtyLocal: boolean;
+    syncLocalRevision: number;
+    syncSyncedRevision: number;
     syncAutoTimer: ReturnType<typeof setTimeout> | null;
     syncLastError: string;
     setupLibrarySyncUI(): void;
