@@ -87,7 +87,7 @@ if [ -z "$dry_run" ]; then
     # A deploy that fails from here on still leaves only the live release.
     trap 'status=$?; if [ "$status" -ne 0 ]; then prune_to_live || true; fi; rm -rf "$work"' EXIT
 fi
-"${publish[@]}" --link-dest="../$live" "$work/tree/" "$user@$host:$base/releases/$release/"
+"${publish[@]}" --link-dest="$base/releases/$live" "$work/tree/" "$user@$host:$base/releases/$release/"
 if [ -n "$dry_run" ]; then
     exit 0
 fi
