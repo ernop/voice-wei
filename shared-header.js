@@ -1,5 +1,5 @@
 // @ts-check
-const APP_VERSION = (typeof AppVersion !== 'undefined' && AppVersion.current) ? AppVersion.current : '388';
+const APP_VERSION = (typeof AppVersion !== 'undefined' && AppVersion.current) ? AppVersion.current : '389';
 
 const HEADER_PAGES = [
     { id: "scales", href: "scales.html", label: "Scales" },

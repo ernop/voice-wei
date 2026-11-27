@@ -92,15 +92,25 @@ const BooksResearch = (function () {
      * @param {AbortSignal} signal
      */
     async function send(apiKey, body, signal) {
-        const response = await fetch('https://api.openai.com/v1/responses', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                'Content-Type': 'application/json'
-            },
-            signal,
-            body: JSON.stringify(body)
-        });
+        let response;
+        try {
+            response = await fetch('https://api.openai.com/v1/responses', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${apiKey}`,
+                    'Content-Type': 'application/json'
+                },
+                signal,
+                body: JSON.stringify(body)
+            });
+        } catch (error) {
+            throw await ApiKeysStore.diagnoseOpenAiPostError(apiKey, {
+                endpoint: '/v1/responses',
+                model: typeof body?.model === 'string' ? body.model : '',
+                signal,
+                error
+            });
+        }
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
             throw new Error(errorData.error?.message || `OpenAI API error: ${response.status}`);

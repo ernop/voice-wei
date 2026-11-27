@@ -172,12 +172,17 @@ class BooksController {
 
     /** @param {string} apiKey */
     saveApiKey(apiKey) {
-        if (!apiKey || apiKey.length < 10) {
+        const clean = typeof apiKey === 'string' ? apiKey.trim() : '';
+        if (!clean || clean.length < 10) {
             this.updateStatus('Invalid API key');
             return false;
         }
-        ApiKeysStore.set('openai', apiKey);
-        this.apiKey = apiKey;
+        if (/[\s\r\n]/.test(clean) || /[^\x21-\x7E]/.test(clean)) {
+            this.updateStatus('API key cannot contain spaces, line breaks, or special characters');
+            return false;
+        }
+        ApiKeysStore.set('openai', clean);
+        this.apiKey = clean;
         this.updateApiKeyUI(true);
         const pendingAction = this.pendingActionAfterApiKey;
         this.hideApiKeyOverlay(true);
@@ -3298,7 +3303,20 @@ class BooksController {
         if (errorBox) {
             const errorText = this.formatGenerationErrorBanner();
             errorBox.hidden = !errorText;
-            errorBox.textContent = errorText;
+            errorBox.replaceChildren();
+            if (errorText) {
+                const textEl = document.createElement('span');
+                textEl.textContent = errorText;
+                errorBox.appendChild(textEl);
+                if (this.isAuthSpeechError(errorText)) {
+                    const keyBtn = document.createElement('button');
+                    keyBtn.type = 'button';
+                    keyBtn.className = 'panel-action-btn';
+                    keyBtn.textContent = 'Update OpenAI key';
+                    keyBtn.addEventListener('click', () => this.showApiKeyOverlay());
+                    errorBox.appendChild(keyBtn);
+                }
+            }
         }
     }
 
@@ -3309,8 +3327,8 @@ class BooksController {
         if (lower.includes('2000 token') || lower.includes('maximum input') || lower.includes('4096')) {
             return `${raw} — Try Advanced audio parts -> Rebuild sentence-safe audio plan.`;
         }
-        if (lower.includes('api key') || lower.includes('http 401') || lower.includes('authentication')) {
-            return `${raw} — Check your OpenAI API key in Settings.`;
+        if (this.isAuthSpeechError(raw)) {
+            return `${raw} — Update your OpenAI API key.`;
         }
         return raw;
     }
@@ -3604,21 +3622,31 @@ class BooksController {
     }
 
     /** @param {string} message */
-    isFatalSpeechError(message) {
+    isAuthSpeechError(message) {
         const lower = message.toLowerCase();
         return lower.includes('invalid api key')
             || lower.includes('incorrect api key')
             || lower.includes('invalid_api_key')
             || lower.includes('authentication')
+            || lower.includes('http 401')
+            || lower.includes('api key is empty')
+            || lower.includes('contains spaces, line breaks');
+    }
+
+    /** @param {string} message */
+    isFatalSpeechError(message) {
+        const lower = message.toLowerCase();
+        return this.isAuthSpeechError(message)
             || lower.includes('insufficient_quota')
             || lower.includes('exceeded your current quota')
             || lower.includes('billing')
             || lower.includes('rate limit')
-            || lower.includes('http 401')
             || lower.includes('http 403')
             || lower.includes('http 404')
             || lower.includes('http 429')
             || lower.includes('model_not_found')
+            || lower.includes('not enabled on this key')
+            || lower.includes('omits cors headers')
             || lower.includes('does not exist')
             || lower.includes('account')
             || lower.includes('quotaexceeded');
@@ -3631,6 +3659,8 @@ class BooksController {
             || lower.includes('networkerror')
             || lower.includes('network request failed')
             || lower.includes('load failed')
+            || lower.includes('browser is offline')
+            || lower.includes('could not reach api.openai.com')
             || lower.includes('err_internet_disconnected');
     }
 

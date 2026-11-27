@@ -100,14 +100,23 @@ const PlayerAi = (function () {
                     };
                     this.addMessage('claude', `Song report request to OpenAI (${model})`, JSON.stringify(requestBody, null, 2));
 
-                    const response = await fetch('https://api.openai.com/v1/responses', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${this.config.openaiApiKey}`
-                        },
-                        body: JSON.stringify(requestBody)
-                    });
+                    let response;
+                    try {
+                        response = await fetch('https://api.openai.com/v1/responses', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${this.config.openaiApiKey}`
+                            },
+                            body: JSON.stringify(requestBody)
+                        });
+                    } catch (error) {
+                        throw await ApiKeysStore.diagnoseOpenAiPostError(this.config.openaiApiKey, {
+                            endpoint: '/v1/responses',
+                            model,
+                            error
+                        });
+                    }
                     if (!response.ok) {
                         const error = await response.json().catch(() => ({}));
                         this.addMessage('error', 'Song report response from OpenAI', JSON.stringify(error, null, 2));
@@ -260,14 +269,23 @@ const PlayerAi = (function () {
 
                     let truncated = false;
                     try {
-                        const response = await fetch(openaiRequest.url, {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'Authorization': `Bearer ${this.config.openaiApiKey}`
-                            },
-                            body: JSON.stringify(openaiRequest.body)
-                        });
+                        let response;
+                        try {
+                            response = await fetch(openaiRequest.url, {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Authorization': `Bearer ${this.config.openaiApiKey}`
+                                },
+                                body: JSON.stringify(openaiRequest.body)
+                            });
+                        } catch (fetchError) {
+                            throw await ApiKeysStore.diagnoseOpenAiPostError(this.config.openaiApiKey, {
+                                endpoint: '/v1/responses',
+                                model: this.settings.openaiModel,
+                                error: fetchError
+                            });
+                        }
 
                         if (!response.ok) {
                             const error = await response.json().catch(() => ({}));

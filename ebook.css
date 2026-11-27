@@ -632,7 +632,7 @@
     z-index: 3;
     padding: 6px;
     border-radius: 8px;
-    background: rgba(3, 18, 10, 0.96);
+    background: #03120a;
 }
 
 .reader-view {
@@ -1664,10 +1664,22 @@
     }
 
     .workspace-actions,
-    .storage-line,
-    .reader-toolbar {
+    .storage-line {
         flex-direction: column;
         align-items: stretch;
+    }
+
+    .reader-toolbar {
+        position: static;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        align-items: stretch;
+    }
+
+    .reader-toolbar .reader-search {
+        grid-column: 1 / -1;
+        width: 100%;
     }
 
     .generator-actions {

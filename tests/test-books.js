@@ -1574,11 +1574,17 @@ async function countBookRecords(page, bookId) {
             && mobileCheck.maxMathTokens <= 1500
             && !mobileCheck.hasControlBytes);
 
-        // Mock audio.play + OpenAI TTS so we can inspect Play-from-progress, overlay dismiss, player reveal, and errors.
+        const mobileToolbarPos = await page.evaluate(() => getComputedStyle(document.querySelector('.reader-toolbar')).position);
+        report.check(`books mobile reader toolbar is non-sticky at 412px (position=${mobileToolbarPos})`,
+            mobileToolbarPos === 'static');
+
+        // Mock audio.play + OpenAI TTS + /v1/models diagnostic probe.
         await page.evaluate(() => {
             window.__mobilePlayCalls = [];
             window.__mobileSpeechMode = 'ok';
+            window.__mobileModelsMode = 'network';
             window.__mobileSpeechHits = 0;
+            window.__mobileModelsHits = 0;
             window.__mobileSpeechReleases = [];
             HTMLMediaElement.prototype.play = function () {
                 window.__mobilePlayCalls.push(this.dataset.segmentId || 'none');
@@ -1588,6 +1594,22 @@ async function countBookRecords(page, bookId) {
             const originalFetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
                 const url = typeof input === 'string' ? input : input.url;
+                if (url === 'https://api.openai.com/v1/models') {
+                    window.__mobileModelsHits++;
+                    if (window.__mobileModelsMode === '401') {
+                        return new Response(JSON.stringify({ error: { message: 'Incorrect API key provided: sk-bad***key.' } }), {
+                            status: 401,
+                            headers: { 'Content-Type': 'application/json' }
+                        });
+                    }
+                    if (window.__mobileModelsMode === 'missing-model') {
+                        return new Response(JSON.stringify({ data: [{ id: 'tts-1' }] }), {
+                            status: 200,
+                            headers: { 'Content-Type': 'application/json' }
+                        });
+                    }
+                    throw new TypeError('Failed to fetch');
+                }
                 if (url === 'https://api.openai.com/v1/audio/speech') {
                     window.__mobileSpeechHits++;
                     if (window.__mobileSpeechMode === 'gated') {
@@ -1662,13 +1684,16 @@ async function countBookRecords(page, bookId) {
         // Network failure stops queue after 1 request instead of failing every part, and displays error box.
         await page.evaluate(() => {
             window.__mobileSpeechMode = 'network';
+            window.__mobileModelsMode = 'network';
             window.__mobileSpeechHits = 0;
+            window.__mobileModelsHits = 0;
         });
         await page.selectOption('#generationChapterSelect', 'sec-1');
         await page.click('#generateSelectedChapterBtn');
         await page.waitForFunction(() => document.querySelector('#generationStatus')?.textContent === 'Generation stopped');
         const networkFail = await page.evaluate(() => ({
             hits: window.__mobileSpeechHits,
+            modelsHits: window.__mobileModelsHits,
             status: document.querySelector('#generationStatus')?.textContent || '',
             errorVisible: !document.querySelector('#generationErrorBox')?.hidden,
             errorText: document.querySelector('#generationErrorBox')?.textContent || '',
@@ -1676,10 +1701,55 @@ async function countBookRecords(page, bookId) {
         }));
         report.check(`books pauses remaining parts on network error and shows visible error banner (hits=${networkFail.hits})`,
             networkFail.hits === 1
+            && networkFail.modelsHits === 1
             && networkFail.status === 'Generation stopped'
             && networkFail.errorVisible
             && networkFail.errorText.includes('Failed to fetch')
             && networkFail.cardHasError);
+
+        // CORS-masked OpenAI 401 ("Failed to fetch" on /v1/audio/speech, readable 401 on /v1/models)
+        // surfaces the actual invalid-key message and an inline Update OpenAI key button instead of "Network error".
+        await page.evaluate(() => {
+            window.__mobileSpeechMode = 'network';
+            window.__mobileModelsMode = '401';
+            window.__mobileSpeechHits = 0;
+            window.__mobileModelsHits = 0;
+        });
+        await page.selectOption('#generationChapterSelect', 'sec-1');
+        await page.click('#generateSelectedChapterBtn');
+        await page.waitForFunction(() => (document.querySelector('#generationErrorBox')?.textContent || '').includes('Incorrect API key'));
+        const corsAuthFail = await page.evaluate(() => ({
+            hits: window.__mobileSpeechHits,
+            modelsHits: window.__mobileModelsHits,
+            errorText: document.querySelector('#generationErrorBox')?.textContent || '',
+            hasUpdateKeyBtn: Array.from(document.querySelectorAll('#generationErrorBox button'))
+                .some(btn => (btn.textContent || '').includes('Update OpenAI key'))
+        }));
+        report.check('books unmasks CORS-blocked OpenAI 401 via /v1/models and offers inline key update',
+            corsAuthFail.hits === 1
+            && corsAuthFail.modelsHits === 1
+            && corsAuthFail.errorText.includes('Incorrect API key provided: sk-bad***key. (HTTP 401)')
+            && !corsAuthFail.errorText.includes('Network error')
+            && corsAuthFail.hasUpdateKeyBtn);
+
+        // Valid key on /v1/models without the chosen model diagnoses model-access block instead of generic network error.
+        await page.evaluate(() => {
+            window.__mobileSpeechMode = 'network';
+            window.__mobileModelsMode = 'missing-model';
+            window.__mobileSpeechHits = 0;
+            window.__mobileModelsHits = 0;
+        });
+        await page.selectOption('#generationChapterSelect', 'sec-1');
+        await page.click('#generateSelectedChapterBtn');
+        await page.waitForFunction(() => (document.querySelector('#generationErrorBox')?.textContent || '').includes('not enabled on this key'));
+        const missingModelFail = await page.evaluate(() => ({
+            hits: window.__mobileSpeechHits,
+            errorText: document.querySelector('#generationErrorBox')?.textContent || ''
+        }));
+        report.check('books reports missing model access when /v1/models succeeds after a CORS-blocked speech POST',
+            missingModelFail.hits === 1
+            && missingModelFail.errorText.includes('gpt-4o-mini-tts')
+            && missingModelFail.errorText.includes('not enabled on this key'));
 
         // HTTP 400 token error shows Generation failed/stopped (never Generation complete) with exact error + rebuild hint.
         await page.evaluate(() => {

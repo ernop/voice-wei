@@ -248,7 +248,7 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `practice-controls.js` | Steppers, segmented option groups, checkbox toggles, pressed-button toggles (`syncPressed`: selected look, `aria-pressed`, optional on/off label) | - |
 | `settings-store.js` | Versioned persistence (typed merge, legacy migration) | - |
 | `storage-keys.js` | Namespaced localStorage key registry | - |
-| `api-keys-store.js` | Claude/OpenAI API key read/write/remove | - |
+| `api-keys-store.js` | Claude/OpenAI API key read/write/remove + OpenAI CORS-stripped POST error diagnosis via `/v1/models` | - |
 | `html-escape.js` | `escapeHtml`, the one escape for text placed into markup; quotes included, so it is safe in quoted attributes (Books, Lyrics, Deploys) | - |
 | `app-version.js` | Runtime release version label | - |
 | `practice-audio.js` | Thin shared piano playback wrapper | - |

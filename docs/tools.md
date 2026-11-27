@@ -997,11 +997,16 @@ the overlay automatically resumes the action that requested it.
   many units are done and how many are still queued. Cancel stops the in-flight
   unit and clears the queue; switching books clears it too. Auth, quota,
   rate-limit, invalid-model, storage-quota, network, and 3-consecutive failures
-  stop the rest of the queue and leave remaining parts pending for retry. Every
-  failure shows the exact error inside the Convert to MP3 card (with red/amber
-  progress styling rather than reporting "Generation complete") and mirrors into
-  the Listen card when Play triggered generation. Reloading a book resets
-  interrupted generation back to pending.
+  stop the rest of the queue and leave remaining parts pending for retry. When
+  an OpenAI POST request fails with an opaque browser `Failed to fetch` (which
+  OpenAI triggers whenever its auth gateway rejects a key without CORS headers),
+  `ApiKeysStore.diagnoseOpenAiPostError` probes CORS-readable `GET /v1/models`
+  to distinguish an invalid/revoked key, missing model access, browser-blocked
+  POST error, or genuine offline state. Every failure shows the exact error
+  inside the Convert to MP3 card (with red/amber progress styling rather than
+  reporting "Generation complete", plus an inline **Update OpenAI key** button
+  for auth errors) and mirrors into the Listen card when Play triggered
+  generation. Reloading a book resets interrupted generation back to pending.
 - Narration options show OpenAI reference pricing for the selected model and
   include per-voice sample buttons. GPT-4o mini TTS exposes accent and
   narration-style presets as structured `instructions`; legacy TTS models
@@ -1071,9 +1076,10 @@ the overlay automatically resumes the action that requested it.
   totals, and rough read-speed estimates. It is hidden by default and visible
   from the player History button.
 - The reader never moves the whole browser window automatically as audio
-  changes. Its sticky toolbar provides explicit **Go to latest read** and
-  **Go to playing section** buttons. Manual reading and listening positions are
-  stored separately, so the destinations can differ.
+  changes. Its toolbar (sticky on wider screens, static in a compact 2-column
+  layout on narrow phones so it never floats over text) provides explicit
+  **Go to latest read** and **Go to playing section** buttons. Manual reading
+  and listening positions are stored separately, so the destinations can differ.
 - Downloads normally expose original, current chapter audio, and generated
   book audio. Individual audio-part files and deletion live under Advanced.
 - The library is a compact bookshelf: one row per book with title/author, read

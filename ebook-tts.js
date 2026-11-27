@@ -167,15 +167,25 @@ const BooksTts = (function () {
         if (instructions && supportsInstructions(settings.model)) {
             /** @type {any} */ (payload).instructions = instructions;
         }
-        const response = await fetch('https://api.openai.com/v1/audio/speech', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload),
-            signal: signal || undefined
-        });
+        let response;
+        try {
+            response = await fetch('https://api.openai.com/v1/audio/speech', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${apiKey}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload),
+                signal: signal || undefined
+            });
+        } catch (error) {
+            throw await ApiKeysStore.diagnoseOpenAiPostError(apiKey, {
+                endpoint: '/v1/audio/speech',
+                model: settings.model,
+                signal,
+                error
+            });
+        }
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
             const apiMessage = typeof errorData.error?.message === 'string' ? errorData.error.message.trim() : '';
