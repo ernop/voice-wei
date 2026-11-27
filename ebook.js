@@ -70,9 +70,16 @@ class BooksController {
         this.generationDone = 0;
         this.generationTotal = 0;
         this.generationFailed = 0;
+        this.generationConsecutiveErrors = 0;
+        this.generationLastError = '';
+        this.generationStoppedReason = '';
         /** @type {string | null} */
         this.generatingSegmentId = null;
         this.generationCancelled = false;
+        /** @type {string | null} */
+        this.playWhenSegmentReadyId = null;
+        /** @type {(() => void) | null} */
+        this.pendingActionAfterApiKey = null;
         this.voiceConfigOpen = false;
         this.rebuildAudioPlanArmed = false;
         this.deleteBookArmed = false;
@@ -85,6 +92,8 @@ class BooksController {
         this.urlImport = null;
         /** @type {string | null} */
         this.currentSegmentId = null;
+        /** @type {string | null} */
+        this.activeReadAlongSegmentId = null;
         /** @type {string | null} */
         this.currentAudioUrl = null;
         /** @type {MediaPlayerInstance | null} */
@@ -170,14 +179,19 @@ class BooksController {
         ApiKeysStore.set('openai', apiKey);
         this.apiKey = apiKey;
         this.updateApiKeyUI(true);
-        this.hideApiKeyOverlay();
+        const pendingAction = this.pendingActionAfterApiKey;
+        this.hideApiKeyOverlay(true);
         this.updateStatus('API key saved');
         this.log('info', 'OpenAI API key saved');
         const settingsInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
         const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyOverlayInput'));
         if (settingsInput) settingsInput.value = '';
         if (overlayInput) overlayInput.value = '';
-        void this.narrateIfMarked();
+        if (pendingAction) {
+            pendingAction();
+        } else {
+            void this.narrateIfMarked();
+        }
         return true;
     }
 
@@ -191,6 +205,8 @@ class BooksController {
 
     /** @param {boolean} hasKey */
     updateApiKeyUI(hasKey) {
+        const missingBanner = document.getElementById('apiKeyMissingBanner');
+        if (missingBanner) missingBanner.hidden = hasKey;
         const statusEl = document.getElementById('apiKeyStatus');
         const inputRow = document.getElementById('apiKeyInputRow');
         const actionsRow = document.getElementById('apiKeyActions');
@@ -209,12 +225,18 @@ class BooksController {
         }
     }
 
-    showApiKeyOverlay() {
+    /** @param {(() => void) | null} [afterSave] */
+    showApiKeyOverlay(afterSave = null) {
+        this.pendingActionAfterApiKey = afterSave;
         const overlay = document.getElementById('apiKeyOverlay');
         if (overlay) overlay.style.display = 'flex';
+        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyOverlayInput'));
+        if (overlayInput) overlayInput.focus();
     }
 
-    hideApiKeyOverlay() {
+    /** @param {boolean} [clearPending] */
+    hideApiKeyOverlay(clearPending = true) {
+        if (clearPending) this.pendingActionAfterApiKey = null;
         const overlay = document.getElementById('apiKeyOverlay');
         if (overlay) overlay.style.display = 'none';
     }
@@ -407,8 +429,11 @@ class BooksController {
         const changeBtn = document.getElementById('changeApiKeyBtn');
         const removeBtn = document.getElementById('removeApiKeyBtn');
         const inputEl = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
+        const overlay = document.getElementById('apiKeyOverlay');
         const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyOverlayInput'));
         const overlaySaveBtn = document.getElementById('saveApiKeyOverlayBtn');
+        const overlayCloseBtn = document.getElementById('closeApiKeyOverlayBtn');
+        const openOverlayBtn = document.getElementById('openApiKeyOverlayBtn');
         if (saveBtn && inputEl) {
             saveBtn.addEventListener('click', () => this.saveApiKey(inputEl.value.trim()));
             inputEl.addEventListener('keydown', e => {
@@ -419,6 +444,13 @@ class BooksController {
             overlaySaveBtn.addEventListener('click', () => this.saveApiKey(overlayInput.value.trim()));
             overlayInput.addEventListener('keydown', e => {
                 if (e.key === 'Enter') this.saveApiKey(overlayInput.value.trim());
+            });
+        }
+        if (overlayCloseBtn) overlayCloseBtn.addEventListener('click', () => this.hideApiKeyOverlay(true));
+        if (openOverlayBtn) openOverlayBtn.addEventListener('click', () => this.showApiKeyOverlay(null));
+        if (overlay) {
+            overlay.addEventListener('click', e => {
+                if (e.target === overlay) this.hideApiKeyOverlay(true);
             });
         }
         if (showBtn) {
@@ -556,6 +588,8 @@ class BooksController {
         this.bindButton('urlImportSelectAll', () => this.setAllUrlImportLinks(true));
         this.bindButton('urlImportSelectNone', () => this.setAllUrlImportLinks(false));
         this.bindButton('urlImportInvert', () => this.invertUrlImportLinks());
+        const linksWrap = document.getElementById('urlImportLinks');
+        if (linksWrap) linksWrap.addEventListener('change', () => this.updateUrlImportSubmitLabel());
         const filter = /** @type {HTMLInputElement | null} */ (document.getElementById('urlImportFilter'));
         if (filter) filter.addEventListener('input', () => this.filterUrlImportLinks(filter.value.trim().toLowerCase()));
     }
@@ -591,7 +625,13 @@ class BooksController {
             readerFullscreenBtn.addEventListener('click', () => this.toggleReaderFullscreen());
         }
         document.addEventListener('keydown', e => {
-            if (e.key === 'Escape' && document.body.classList.contains('reader-fullscreen-mode')) {
+            if (e.key !== 'Escape') return;
+            const apiOverlay = document.getElementById('apiKeyOverlay');
+            if (apiOverlay && apiOverlay.style.display !== 'none') {
+                this.hideApiKeyOverlay(true);
+                return;
+            }
+            if (document.body.classList.contains('reader-fullscreen-mode')) {
                 this.setReaderFullscreen(false);
             }
         });
@@ -608,7 +648,11 @@ class BooksController {
                 const segment = this.segments.find(item => item.sectionId === sectionId);
                 if (!segment) return;
                 this.currentSegmentId = segment.id;
-                this.renderWorkspace();
+                this.renderProgress();
+                this.renderChapterStatusList();
+                this.renderPlayerNow();
+                this.updatePlayerItems();
+                this.updateCurrentSegmentClass();
             });
         }
         this.bindButton('goToLatestReadBtn', () => this.goToLatestRead());
@@ -660,6 +704,7 @@ class BooksController {
             audio.addEventListener('loadedmetadata', () => this.handleAudioMetadataLoaded());
             audio.addEventListener('play', () => this.handleAudioPlay());
             audio.addEventListener('pause', () => this.handleAudioPause());
+            audio.addEventListener('error', () => this.handleAudioError());
             // Time skipped over is not time listened, whoever moved the playhead.
             audio.addEventListener('seeking', () => { this.lastAudioTimeForHistory = audio.currentTime || 0; });
         }
@@ -671,10 +716,27 @@ class BooksController {
         this.setupAiQuestionUI();
     }
 
-    /** @param {string} id @param {() => void} handler */
+    /** @param {string} id @param {() => (void | Promise<void>)} handler */
     bindButton(id, handler) {
         const button = document.getElementById(id);
-        if (button) button.addEventListener('click', handler);
+        if (!button) return;
+        button.addEventListener('click', () => {
+            try {
+                const result = handler();
+                if (result && typeof result.catch === 'function') {
+                    result.catch(error => this.reportActionFailure(id, error));
+                }
+            } catch (error) {
+                this.reportActionFailure(id, error);
+            }
+        });
+    }
+
+    /** @param {string} action @param {unknown} error */
+    reportActionFailure(action, error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log('error', `Action ${action} failed: ${message}`);
+        this.updateStatus(`Error: ${message}`);
     }
 
     setupAiQuestionUI() {
@@ -1182,7 +1244,7 @@ class BooksController {
     /** @param {string} voice */
     async playVoiceSample(voice) {
         if (!this.apiKey) {
-            this.showApiKeyOverlay();
+            this.showApiKeyOverlay(() => { void this.playVoiceSample(voice); });
             this.updateStatus('API key required for voice samples');
             return;
         }
@@ -1556,7 +1618,18 @@ class BooksController {
         }
         const filter = /** @type {HTMLInputElement | null} */ (document.getElementById('urlImportFilter'));
         if (filter) filter.value = '';
+        this.updateUrlImportSubmitLabel?.();
         this.showUrlImportMode('select');
+    }
+
+    updateUrlImportSubmitLabel() {
+        const submit = document.getElementById('urlImportSubmitBtn');
+        const linksWrap = document.getElementById('urlImportLinks');
+        if (!submit) return;
+        const count = linksWrap ? linksWrap.querySelectorAll('input[type="checkbox"]:checked').length : 0;
+        submit.textContent = count > 0
+            ? `Submit and build (${count} link${count === 1 ? '' : 's'})`
+            : 'Submit and build (page only)';
     }
 
     /** @param {boolean} checked */
@@ -1569,6 +1642,7 @@ class BooksController {
             const box = el.querySelector('input[type="checkbox"]');
             if (box instanceof HTMLInputElement) box.checked = checked;
         });
+        this.updateUrlImportSubmitLabel();
     }
 
     invertUrlImportLinks() {
@@ -1580,6 +1654,7 @@ class BooksController {
             const box = el.querySelector('input[type="checkbox"]');
             if (box instanceof HTMLInputElement) box.checked = !box.checked;
         });
+        this.updateUrlImportSubmitLabel();
     }
 
     /** @param {string} term */
@@ -1677,12 +1752,7 @@ class BooksController {
         this.urlImport = null;
         await this.refreshLibrary();
         await this.updateStorageEstimate();
-        this.showWorkspace(false);
-        this.currentBook = null;
-        this.sections = [];
-        this.segments = [];
-        this.currentSegmentId = null;
-        this.renderLibrary();
+        await this.openBook(book.id);
         const failNote = failed ? `, ${failed} link${failed === 1 ? '' : 's'} could not be read` : '';
         this.updateStatus(`Built ${book.title}: contents + ${succeeded} chapter${succeeded === 1 ? '' : 's'}${failNote}`);
         this.log('info', `Built web book ${book.title}: ${book.sectionCount} chapters (${succeeded} from links, ${failed} failed), ${book.segmentCount} internal audio parts planned`);
@@ -1982,12 +2052,7 @@ class BooksController {
 
     renderWorkspace() {
         if (!this.currentBook) return;
-        const title = document.getElementById('workspaceTitle');
-        const meta = document.getElementById('workspaceMeta');
-        if (title) title.textContent = this.currentBook.title;
-        if (meta) {
-            meta.textContent = `${this.currentBook.author || 'Unknown author'} · ${this.currentBook.sectionCount} chapters/sections · ${this.formatDuration(this.currentBook.generatedDurationSec)} / ${this.formatDuration(this.currentBook.estimatedDurationSec)} audio generated`;
-        }
+        this.renderWorkspaceMeta();
         this.renderProgress();
         this.renderChapterSelect();
         this.renderConversionSummary();
@@ -1998,7 +2063,34 @@ class BooksController {
         this.updatePlayerItems();
         this.renderAiResearchHistory();
         this.syncCurrentBookArchiveButton();
-        if (!this.isGenerating) this.updateGenerationProgress(0, 0, 'Idle');
+        this.renderGenerationProgress();
+    }
+
+    renderWorkspaceMeta() {
+        if (!this.currentBook) return;
+        const title = document.getElementById('workspaceTitle');
+        const meta = document.getElementById('workspaceMeta');
+        if (title) title.textContent = this.currentBook.title;
+        if (meta) {
+            meta.textContent = `${this.currentBook.author || 'Unknown author'} · ${this.currentBook.sectionCount} chapters/sections · ${this.formatDuration(this.currentBook.generatedDurationSec)} / ${this.formatDuration(this.currentBook.estimatedDurationSec)} audio generated`;
+        }
+    }
+
+    /**
+     * Lightweight update after a single audio part finishes or fails, keeping
+     * the reader DOM, scroll position, open chapter disclosures, and TOC pick intact.
+     * @param {AudioSegment} segment
+     */
+    renderWorkspaceAfterSegmentChange(segment) {
+        if (!this.currentBook) return;
+        this.renderWorkspaceMeta();
+        this.renderProgress();
+        this.renderChapterSelect(true);
+        this.renderConversionSummary();
+        this.renderChapterStatusList();
+        this.renderSegmentStatus(segment);
+        this.renderPlayerNow();
+        this.updatePlayerItems();
     }
 
     renderProgress() {
@@ -2035,6 +2127,7 @@ class BooksController {
     renderReader() {
         const reader = document.getElementById('readerView');
         if (!reader) return;
+        this.activeReadAlongSegmentId = null;
         const query = this.readerQuery;
         reader.innerHTML = this.sections.map(section => {
             const sectionSegments = this.segments.filter(segment => segment.sectionId === section.id);
@@ -2055,16 +2148,20 @@ class BooksController {
         }).join('');
     }
 
-    renderChapterSelect() {
+    /** @param {boolean} [preserveSelection] */
+    renderChapterSelect(preserveSelection = false) {
         const select = /** @type {HTMLSelectElement | null} */ (document.getElementById('generationChapterSelect'));
         if (!select) return;
+        const previousValue = preserveSelection ? select.value : '';
         select.innerHTML = this.sections.map(section => {
             const progress = this.getSectionAudioProgress(section.id);
             const label = `${this.getChapterLabel(section)} · ${this.formatDuration(progress.generatedSec)} / ${this.formatDuration(progress.totalSec)} generated`;
             return `<option value="${escapeHtml(section.id)}">${escapeHtml(label)}</option>`;
         }).join('');
-        const currentSectionId = this.getCurrentSectionId();
-        if (currentSectionId) select.value = currentSectionId;
+        const targetSectionId = (previousValue && this.sections.some(section => section.id === previousValue))
+            ? previousValue
+            : this.getCurrentSectionId();
+        if (targetSectionId) select.value = targetSectionId;
     }
 
     syncGenerationUnitControls() {
@@ -2084,6 +2181,11 @@ class BooksController {
     renderChapterStatusList() {
         const list = document.getElementById('chapterStatusList');
         if (!list) return;
+        const openSectionIds = new Set(
+            Array.from(list.querySelectorAll('details.chapter-audio-details[open]'))
+                .map(el => el.getAttribute('data-section-id') || '')
+                .filter(Boolean)
+        );
         if (this.sections.length === 0) {
             list.innerHTML = '<div class="chapter-status-empty">No chapters loaded.</div>';
             return;
@@ -2091,13 +2193,15 @@ class BooksController {
         list.innerHTML = this.sections.map(section => {
             const sectionSegments = this.segments.filter(segment => segment.sectionId === section.id);
             const progress = this.getSectionAudioProgress(section.id);
+            const openAttr = openSectionIds.has(section.id) ? ' open' : '';
             const chunks = sectionSegments.map(segment => {
                 const classes = [
                     'chunk-dot',
                     this.isSegmentPlayable(segment) ? 'done' : segment.status === 'generating' ? 'generating' : segment.status === 'error' ? 'error' : 'pending',
                     segment.id === this.currentSegmentId ? 'current' : ''
                 ].filter(Boolean).join(' ');
-                const label = `Audio part ${segment.sectionSegmentIndex + 1}: ${segment.status}`;
+                const errorSuffix = segment.status === 'error' && segment.error ? ` — ${segment.error}` : '';
+                const label = `Audio part ${segment.sectionSegmentIndex + 1}: ${segment.status}${errorSuffix}`;
                 return `<button class="${classes}" type="button" data-segment-id="${escapeHtml(segment.id)}" title="${escapeHtml(label)}">${segment.sectionSegmentIndex + 1}</button>`;
             }).join('');
             return `
@@ -2107,7 +2211,7 @@ class BooksController {
                         <span>${this.formatDuration(progress.generatedSec)} / ${this.formatDuration(progress.totalSec)} generated · ${progress.percent}%</span>
                     </div>
                     <div class="chapter-status-track"><span style="width: ${progress.percent}%"></span></div>
-                    <details class="chapter-audio-details">
+                    <details class="chapter-audio-details" data-section-id="${escapeHtml(section.id)}"${openAttr}>
                         <summary>Audio details</summary>
                         <div class="chunk-dot-row">${chunks}</div>
                     </details>
@@ -2146,8 +2250,21 @@ class BooksController {
         if (!segment) return;
         this.currentSegmentId = segment.id;
         if (options.markRead) this.markReadingProgress(segment);
-        this.renderWorkspace();
-        if (this.isSegmentPlayable(segment)) this.playSegment(segment.id, autoplay);
+        this.renderProgress();
+        this.renderChapterSelect();
+        this.renderChapterStatusList();
+        this.renderPlayerNow();
+        this.updatePlayerItems();
+        this.updateCurrentSegmentClass();
+        if (this.isSegmentPlayable(segment)) {
+            this.playSegment(segment.id, autoplay, false);
+        } else if (autoplay) {
+            const detail = segment.status === 'error' && segment.error
+                ? `That audio part failed: ${segment.error}`
+                : 'That audio part is not generated yet. Press Current chapter or Play from progress to generate it.';
+            this.setPlayerNotice(detail, segment.status === 'error' ? 'error' : 'info');
+            this.updateStatus(detail);
+        }
     }
 
     async generateCurrentChapter() {
@@ -2256,8 +2373,10 @@ class BooksController {
     async generateSegments(selected, automatic) {
         const terms = this.getAudioUnitTerms();
         if (!this.apiKey) {
-            this.showApiKeyOverlay();
-            this.updateStatus('API key required to generate audio');
+            if (!automatic) {
+                this.showApiKeyOverlay(() => { void this.generateSegments(selected, false); });
+                this.updateStatus('API key required to generate audio');
+            }
             return;
         }
         if (!this.storage || !this.currentBook) return;
@@ -2278,24 +2397,38 @@ class BooksController {
             return;
         }
 
-        if (!this.isGenerating && this.generationQueue.length === 0) {
+        const wasGenerating = this.isGenerating;
+        if (!wasGenerating && this.generationQueue.length === 0) {
             this.generationDone = 0;
             this.generationTotal = 0;
             this.generationFailed = 0;
+            this.generationConsecutiveErrors = 0;
+            this.generationLastError = '';
+            this.generationStoppedReason = '';
         }
         for (const segment of toAdd) this.generationQueue.push(segment.id);
         this.generationTotal += toAdd.length;
         if (!automatic) {
             const count = `${toAdd.length} ${toAdd.length === 1 ? terms.singular : terms.plural}`;
-            this.updateStatus(this.isGenerating ? `Queued ${count}` : `Generating ${count}...`);
+            this.updateStatus(wasGenerating ? `Queued ${count}` : `Generating ${count}...`);
         }
-        this.renderGenerationProgress();
         this.ensureGenerationWorker();
+        this.renderGenerationProgress();
     }
 
     ensureGenerationWorker() {
         if (this.isGenerating) return;
-        this.generationRun = this.runGenerationWorker();
+        this.generationRun = this.runGenerationWorker().catch(error => {
+            const message = error instanceof Error ? error.message : String(error);
+            this.isGenerating = false;
+            this.generationAbort = null;
+            this.generatingSegmentId = null;
+            this.generationStoppedReason = message;
+            this.generationLastError = message;
+            this.log('error', `Audio generation worker failed: ${message}`);
+            this.updateStatus(`Audio generation failed: ${message}`);
+            this.renderGenerationProgress();
+        });
     }
 
     async runGenerationWorker() {
@@ -2306,7 +2439,7 @@ class BooksController {
         this.isGenerating = true;
         this.generationCancelled = false;
         this.generationAbort = new AbortController();
-        let stoppedForFatalError = false;
+        let stoppedEarly = false;
         try {
             while (this.generationQueue.length > 0) {
                 if (this.generationCancelled || this.currentBook?.id !== bookId) break;
@@ -2324,18 +2457,22 @@ class BooksController {
                     continue;
                 }
                 this.generatingSegmentId = segment.id;
-                segment.status = 'generating';
-                segment.error = '';
-                await this.storage.putSegment(segment);
-                this.replaceSegment(segment);
-                this.renderSegmentStatus(segment);
-                this.renderGenerationProgress();
                 try {
+                    segment.status = 'generating';
+                    segment.error = '';
+                    await this.storage.putSegment(segment);
+                    this.replaceSegment(segment);
+                    this.renderSegmentStatus(segment);
+                    this.renderGenerationProgress();
                     const response = await BooksTts.fetchSpeech(this.apiKey, segment.text, this.settings, this.generationAbort.signal);
                     const blob = await response.blob();
+                    if (!blob || blob.size === 0) {
+                        throw new Error('OpenAI returned empty audio data');
+                    }
                     segment.blob = blob;
                     segment.audioSize = blob.size;
                     segment.status = 'done';
+                    segment.error = '';
                     segment.generatedAt = new Date().toISOString();
                     segment.audioSettings = { ...this.settings };
                     segment.durationSec = segment.estimatedDurationSec;
@@ -2343,9 +2480,18 @@ class BooksController {
                     this.replaceSegment(segment);
                     await this.recalculateBookGeneration();
                     this.generationDone++;
+                    this.generationConsecutiveErrors = 0;
                     this.renderGenerationProgress();
-                    this.renderWorkspace();
-                    if (!this.getCurrentGeneratedSegment() && segment.id === this.currentSegmentId) this.loadSegmentIntoPlayer(segment, false);
+                    this.renderWorkspaceAfterSegmentChange(segment);
+                    const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+                    const loadedSegmentId = audio?.dataset.segmentId || '';
+                    if (this.playWhenSegmentReadyId === segment.id) {
+                        this.playWhenSegmentReadyId = null;
+                        this.setPlayerNotice('');
+                        this.playSegment(segment.id, true, false);
+                    } else if (!loadedSegmentId && (segment.id === this.currentSegmentId || !this.isSegmentPlayable(this.getSegmentById(this.currentSegmentId || '')))) {
+                        this.loadSegmentIntoPlayer(segment, false);
+                    }
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const cancelled = this.generationCancelled || Boolean(this.generationAbort?.signal.aborted);
@@ -2353,7 +2499,7 @@ class BooksController {
                         if (this.currentBook?.id === bookId) {
                             segment.status = 'pending';
                             segment.error = '';
-                            await this.storage.putSegment(segment);
+                            await this.storage.putSegment(segment).catch(() => {});
                             this.replaceSegment(segment);
                             this.renderSegmentStatus(segment);
                         }
@@ -2361,29 +2507,58 @@ class BooksController {
                     }
                     segment.status = 'error';
                     segment.error = message;
-                    await this.storage.putSegment(segment);
+                    await this.storage.putSegment(segment).catch(() => {});
                     this.replaceSegment(segment);
                     this.renderSegmentStatus(segment);
+                    this.renderChapterStatusList();
                     this.generationDone++;
                     this.generationFailed++;
-                    this.log('error', `Could not generate a ${terms.singular}: ${message}`);
-                    this.renderGenerationProgress();
-                    // Auth/quota failures will fail every remaining request; stop and keep them pending for retry.
+                    this.generationConsecutiveErrors++;
+                    this.generationLastError = message;
+                    this.log('error', `Could not generate ${terms.singular}: ${message}`);
+                    if (this.playWhenSegmentReadyId === segment.id) {
+                        this.playWhenSegmentReadyId = null;
+                        this.setPlayerNotice(`Could not generate audio: ${message}`, 'error');
+                    }
+                    // Auth/quota/network/repeated failures will fail every remaining request; stop and keep them pending for retry.
                     if (this.isFatalSpeechError(message)) {
-                        stoppedForFatalError = true;
+                        stoppedEarly = true;
+                        this.generationStoppedReason = message;
                         this.generationQueue = [];
                         this.updateStatus(`Stopped after ${terms.singular} failure: ${message}`);
+                        this.renderGenerationProgress();
                         break;
                     }
+                    if (this.isNetworkSpeechError(message)) {
+                        stoppedEarly = true;
+                        this.generationStoppedReason = `Network error: ${message}. Remaining parts were kept pending for retry.`;
+                        this.generationQueue = [];
+                        this.updateStatus(`Paused generation after network error: ${message}`);
+                        this.renderGenerationProgress();
+                        break;
+                    }
+                    if (this.generationConsecutiveErrors >= 3 && this.generationQueue.length > 0) {
+                        stoppedEarly = true;
+                        this.generationStoppedReason = `Stopped after ${this.generationConsecutiveErrors} consecutive failures: ${message}`;
+                        this.generationQueue = [];
+                        this.updateStatus(`Stopped after repeated failures: ${message}`);
+                        this.renderGenerationProgress();
+                        break;
+                    }
+                    this.renderGenerationProgress();
                 } finally {
                     this.generatingSegmentId = null;
                 }
             }
-            if (!this.generationCancelled && !stoppedForFatalError) {
+            if (!this.generationCancelled && !stoppedEarly) {
                 const failed = this.generationFailed;
-                this.updateStatus(failed
-                    ? `Audio generation finished with ${failed} failed ${failed === 1 ? terms.singular : terms.plural} — use +15 min / +1 hour to fill missing ones`
-                    : 'Audio generation complete');
+                if (failed === 0) {
+                    this.updateStatus('Audio generation complete');
+                } else if (failed >= this.generationDone) {
+                    this.updateStatus(`Audio generation failed: ${this.generationLastError}`);
+                } else {
+                    this.updateStatus(`Audio generation finished with ${failed} failed ${failed === 1 ? terms.singular : terms.plural}: ${this.generationLastError}`);
+                }
             }
         } finally {
             this.isGenerating = false;
@@ -2393,7 +2568,7 @@ class BooksController {
 
         // Items can land during teardown awaits; restart cleanly if so.
         if (!this.generationCancelled && this.generationQueue.length > 0) {
-            this.runGenerationWorker();
+            this.ensureGenerationWorker();
             return;
         }
         this.renderGenerationProgress();
@@ -2404,6 +2579,7 @@ class BooksController {
     /** Stop the in-flight generation and clear everything still queued. */
     stopGeneration() {
         this.generationQueue = [];
+        this.playWhenSegmentReadyId = null;
         if (this.isGenerating) {
             this.generationCancelled = true;
             if (this.generationAbort) this.generationAbort.abort();
@@ -2411,26 +2587,44 @@ class BooksController {
         this.generationDone = 0;
         this.generationTotal = 0;
         this.generationFailed = 0;
+        this.generationConsecutiveErrors = 0;
+        this.generationLastError = '';
+        this.generationStoppedReason = '';
     }
 
     cancelGeneration() {
         if (!this.isGenerating && this.generationQueue.length === 0) return;
         this.stopGeneration();
+        this.setPlayerNotice('');
         this.updateStatus('Cancelled generation and cleared the queue');
-        this.updateGenerationProgress(0, 0, 'Cancelled');
+        this.updateGenerationProgress(0, 0, 'Cancelled', 'ok');
     }
 
     renderGenerationProgress() {
         const terms = this.getAudioUnitTerms();
-        if (!this.isGenerating && this.generationTotal === 0) {
-            this.updateGenerationProgress(0, 0, 'Idle');
+        const active = this.isGenerating || this.generationQueue.length > 0;
+        if (!active && this.generationTotal === 0 && !this.generationStoppedReason) {
+            this.updateGenerationProgress(0, 0, 'Idle', 'ok');
             return;
         }
         const queued = this.generationQueue.length;
-        const message = this.isGenerating
-            ? `Generating ${terms.plural}: ${this.generationDone}/${this.generationTotal} done${queued ? `, ${queued} queued` : ''}`
-            : 'Generation complete';
-        this.updateGenerationProgress(this.generationDone, this.generationTotal, message);
+        if (active) {
+            const failSuffix = this.generationFailed ? `, ${this.generationFailed} failed` : '';
+            const message = `Generating ${terms.plural}: ${this.generationDone}/${this.generationTotal} done${failSuffix}${queued ? `, ${queued} queued` : ''}`;
+            const state = this.generationFailed > 0 ? 'partial' : 'ok';
+            this.updateGenerationProgress(this.generationDone, this.generationTotal, message, state);
+            return;
+        }
+        const succeeded = Math.max(0, this.generationDone - this.generationFailed);
+        if (this.generationStoppedReason) {
+            this.updateGenerationProgress(this.generationDone, this.generationTotal, 'Generation stopped', 'error');
+        } else if (this.generationFailed > 0 && succeeded === 0) {
+            this.updateGenerationProgress(this.generationDone, this.generationTotal, 'Generation failed', 'error');
+        } else if (this.generationFailed > 0) {
+            this.updateGenerationProgress(this.generationDone, this.generationTotal, `Finished with ${this.generationFailed} failed`, 'partial');
+        } else {
+            this.updateGenerationProgress(this.generationDone, this.generationTotal, 'Generation complete', 'ok');
+        }
     }
 
     async recalculateBookGeneration() {
@@ -2457,14 +2651,45 @@ class BooksController {
         return this.segments.find(item => this.isSegmentPlayable(item)) || null;
     }
 
-    playFromProgress() {
+    async playFromProgress() {
         const segment = this.listeningPart() || this.segments.find(item => this.isSegmentPlayable(item));
-        if (!segment) {
-            this.updateStatus('Generate audio before playing');
+        if (segment) {
+            this.setPlayerNotice('');
+            this.recordHistory('play-from-progress', 'Play from saved listening position');
+            this.playSegment(segment.id, true);
             return;
         }
-        this.recordHistory('play-from-progress', 'Play from saved listening position');
-        this.playSegment(segment.id, true);
+        if (!this.currentBook || this.segments.length === 0) {
+            this.setPlayerNotice('No readable text in this book.', 'error');
+            this.updateStatus('No readable text in this book');
+            return;
+        }
+        if (!this.apiKey) {
+            this.setPlayerNotice('Add your OpenAI API key to generate and play audio.', 'warn');
+            this.updateStatus('API key required to generate and play audio');
+            this.showApiKeyOverlay(() => { void this.playFromProgress(); });
+            return;
+        }
+        const sectionId = this.getCurrentSectionId();
+        let targetSegments = this.segments.filter(item => item.sectionId === sectionId && this.isSegmentPending(item));
+        if (targetSegments.length === 0) {
+            const firstPending = this.segments.find(item => this.isSegmentPending(item));
+            if (firstPending) {
+                targetSegments = this.segments.filter(item => item.sectionId === firstPending.sectionId && this.isSegmentPending(item));
+            }
+        }
+        if (targetSegments.length === 0) {
+            this.setPlayerNotice('No pending audio parts found.', 'warn');
+            this.updateStatus('No pending audio parts found');
+            return;
+        }
+        const firstTarget = targetSegments[0];
+        this.currentSegmentId = firstTarget.id;
+        this.playWhenSegmentReadyId = firstTarget.id;
+        const section = this.sections.find(item => item.id === firstTarget.sectionId);
+        const chapterLabel = section ? this.getChapterLabel(section) : this.getSectionTitle(firstTarget.sectionId);
+        this.setPlayerNotice(`Generating audio for ${chapterLabel} — playback will start when the first part is ready.`, 'info');
+        await this.generateSegments(targetSegments, false);
     }
 
     /** Shows the saved part in the player, paused, so the scale shows where listening stopped. */
@@ -2511,21 +2736,41 @@ class BooksController {
         if (listenPlayer) listenPlayer.hidden = !show;
     }
 
+    /** @param {string} message @param {'info' | 'warn' | 'error'} [level] */
+    setPlayerNotice(message, level = 'info') {
+        const notice = document.getElementById('playerNotice');
+        if (!notice) return;
+        const clean = message.trim();
+        notice.hidden = !clean;
+        notice.textContent = clean;
+        notice.classList.toggle('is-warn', level === 'warn');
+        notice.classList.toggle('is-error', level === 'error');
+    }
+
     /** @param {boolean} autoplay */
     playNextGenerated(autoplay) {
         const currentIndex = this.getCurrentSegmentIndex();
         const next = this.segments.find(segment => segment.segmentIndex > currentIndex && this.isSegmentPlayable(segment));
         if (next) {
             this.playSegment(next.id, autoplay, false);
-        } else {
-            this.updateStatus('End of generated audio');
+            return true;
         }
+        const immediateNext = this.segments.find(segment => segment.segmentIndex === currentIndex + 1);
+        if (autoplay && immediateNext && (immediateNext.id === this.generatingSegmentId || this.generationQueue.includes(immediateNext.id))) {
+            this.playWhenSegmentReadyId = immediateNext.id;
+            this.setPlayerNotice('Waiting for the next audio part to finish generating...', 'info');
+            this.updateStatus('Waiting for the next audio part to finish generating...');
+            return false;
+        }
+        this.updateStatus('End of generated audio');
+        return false;
     }
 
     /** @param {string} segmentId @param {boolean} autoplay @param {boolean} [scrollReader] */
     playSegment(segmentId, autoplay, scrollReader = true) {
         const segment = this.getSegmentById(segmentId);
         if (!segment || !this.isSegmentPlayable(segment)) {
+            this.setPlayerNotice('That audio part has not been generated yet.', 'warn');
             this.updateStatus('That segment has not been generated yet');
             return;
         }
@@ -2536,7 +2781,12 @@ class BooksController {
         this.currentSegmentId = segment.id;
         this.loadSegmentIntoPlayer(segment, autoplay);
         if (scrollReader) {
-            this.renderWorkspace();
+            this.renderProgress();
+            this.renderChapterSelect();
+            this.renderChapterStatusList();
+            this.renderPlayerNow();
+            this.updatePlayerItems();
+            this.updateCurrentSegmentClass();
         } else {
             this.renderProgress();
             this.renderPlayerNow();
@@ -2559,7 +2809,40 @@ class BooksController {
         this.updatePlayerItems();
         this.renderPlayerNow();
         this.preloadNextGenerated();
-        if (autoplay) audio.play().catch(() => this.updateStatus('Tap play to start audio'));
+        if (autoplay) {
+            const playResult = audio.play();
+            if (playResult && typeof playResult.then === 'function') {
+                playResult.then(() => {
+                    this.setPlayerNotice('');
+                }).catch(error => {
+                    const name = error instanceof Error ? error.name : '';
+                    const detail = error instanceof Error ? error.message : String(error);
+                    if (name === 'NotAllowedError') {
+                        this.setPlayerNotice('Audio ready — tap Play above to start.', 'info');
+                        this.updateStatus('Tap play to start audio');
+                    } else if (name !== 'AbortError') {
+                        this.setPlayerNotice(`Playback error: ${detail}`, 'error');
+                        this.updateStatus(`Playback error: ${detail}`);
+                        this.log('error', `Playback failed: ${detail}`);
+                    }
+                });
+            }
+        }
+    }
+
+    handleAudioError() {
+        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        if (!audio || !audio.getAttribute('src')) return;
+        const code = audio.error?.code;
+        const reasons = {
+            1: 'Audio loading was aborted',
+            2: 'Network error while loading audio',
+            3: 'Browser could not decode this audio file',
+            4: 'Unsupported or corrupted audio file'
+        };
+        const message = (code && reasons[code]) || audio.error?.message || 'Audio playback failed';
+        // MediaPlayer owns showing decode/load errors in .mp-error; log it here without clobbering #status.
+        this.log('error', `Audio element error (code ${code || 'unknown'}): ${message}`);
     }
 
     restoreListeningOffset() {
@@ -2618,6 +2901,7 @@ class BooksController {
 
     handleAudioPlay() {
         const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        this.setPlayerNotice('');
         this.lastAudioTimeForHistory = audio?.currentTime || 0;
         this.lastListenHistoryAt = Date.now();
         this.recordHistory('play', 'Playback started');
@@ -2979,22 +3263,56 @@ class BooksController {
         node.classList.toggle('generating', segment.status === 'generating');
     }
 
-    /** @param {number} done @param {number} total @param {string} message */
-    updateGenerationProgress(done, total, message) {
+    /**
+     * @param {number} done
+     * @param {number} total
+     * @param {string} message
+     * @param {'ok' | 'partial' | 'error'} [state]
+     */
+    updateGenerationProgress(done, total, message, state = 'ok') {
+        const card = document.getElementById('mp3StatusCard');
         const status = document.getElementById('generationStatus');
         const fill = document.getElementById('generationProgressFill');
         const detail = document.getElementById('generationDetail');
+        const errorBox = document.getElementById('generationErrorBox');
         const percent = total ? Math.round(done / total * 100) : 0;
+        if (card) {
+            card.classList.toggle('has-error', state === 'error');
+            card.classList.toggle('has-partial-error', state === 'partial');
+        }
         if (status) status.textContent = message;
-        if (fill) fill.style.width = `${percent}%`;
+        if (fill) {
+            fill.style.width = `${percent}%`;
+            fill.classList.toggle('has-error', state === 'error');
+            fill.classList.toggle('has-partial-error', state === 'partial');
+        }
         if (detail) {
             const generated = this.segments.filter(segment => this.isSegmentPlayable(segment)).length;
             const remainingInJob = Math.max(0, total - done);
             const terms = this.getAudioUnitTerms();
+            const failedPart = this.generationFailed ? ` · ${this.generationFailed} failed` : '';
             detail.textContent = total
-                ? `${done}/${total} in this job (${percent}%) · ${remainingInJob} remaining · ${generated}/${this.segments.length} total MP3 ${terms.plural} ready`
+                ? `${done}/${total} in this job (${percent}%)${failedPart} · ${remainingInJob} remaining · ${generated}/${this.segments.length} total MP3 ${terms.plural} ready`
                 : `${generated}/${this.segments.length} total MP3 ${terms.plural} ready`;
         }
+        if (errorBox) {
+            const errorText = this.formatGenerationErrorBanner();
+            errorBox.hidden = !errorText;
+            errorBox.textContent = errorText;
+        }
+    }
+
+    formatGenerationErrorBanner() {
+        const raw = this.generationStoppedReason || (this.generationFailed > 0 ? this.generationLastError : '');
+        if (!raw) return '';
+        const lower = raw.toLowerCase();
+        if (lower.includes('2000 token') || lower.includes('maximum input') || lower.includes('4096')) {
+            return `${raw} — Try Advanced audio parts -> Rebuild sentence-safe audio plan.`;
+        }
+        if (lower.includes('api key') || lower.includes('http 401') || lower.includes('authentication')) {
+            return `${raw} — Check your OpenAI API key in Settings.`;
+        }
+        return raw;
     }
 
     preloadNextGenerated() {
@@ -3029,6 +3347,8 @@ class BooksController {
 
     resetAudioPlayerForBookSwitch() {
         this.stopGeneration();
+        this.setPlayerNotice('');
+        this.activeReadAlongSegmentId = null;
         this.rebuildAudioPlanArmed = false;
         const rebuildButton = document.getElementById('rebuildAudioPlanBtn');
         if (rebuildButton) rebuildButton.textContent = 'Rebuild sentence-safe audio plan';
@@ -3088,13 +3408,15 @@ class BooksController {
 
     /** @param {AudioSegment} segment @param {number} ratio */
     updateReadAlongProgress(segment, ratio) {
-        document.querySelectorAll('.reader-segment').forEach(node => {
-            if (node instanceof HTMLElement) node.style.setProperty('--read-progress', '0%');
-        });
+        if (this.activeReadAlongSegmentId && this.activeReadAlongSegmentId !== segment.id) {
+            const previous = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(this.activeReadAlongSegmentId)}"]`);
+            if (previous instanceof HTMLElement) previous.style.setProperty('--read-progress', '0%');
+        }
         const node = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(segment.id)}"]`);
         if (node instanceof HTMLElement) {
             const percent = `${Math.max(0, Math.min(100, ratio * 100))}%`;
             node.style.setProperty('--read-progress', percent);
+            this.activeReadAlongSegmentId = segment.id;
         }
     }
 
@@ -3286,11 +3608,30 @@ class BooksController {
         const lower = message.toLowerCase();
         return lower.includes('invalid api key')
             || lower.includes('incorrect api key')
+            || lower.includes('invalid_api_key')
             || lower.includes('authentication')
             || lower.includes('insufficient_quota')
             || lower.includes('exceeded your current quota')
             || lower.includes('billing')
-            || lower.includes('rate limit');
+            || lower.includes('rate limit')
+            || lower.includes('http 401')
+            || lower.includes('http 403')
+            || lower.includes('http 404')
+            || lower.includes('http 429')
+            || lower.includes('model_not_found')
+            || lower.includes('does not exist')
+            || lower.includes('account')
+            || lower.includes('quotaexceeded');
+    }
+
+    /** @param {string} message */
+    isNetworkSpeechError(message) {
+        const lower = message.toLowerCase();
+        return lower.includes('failed to fetch')
+            || lower.includes('networkerror')
+            || lower.includes('network request failed')
+            || lower.includes('load failed')
+            || lower.includes('err_internet_disconnected');
     }
 
     /** @param {AudioSegment} segment */

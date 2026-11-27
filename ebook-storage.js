@@ -198,12 +198,26 @@ class BooksStorage {
 
     /** @param {BookSection[]} sections */
     async putSections(sections) {
-        for (const section of sections) await this.put(SECTION_STORE, section);
+        await this.putBatch(SECTION_STORE, sections);
     }
 
     /** @param {AudioSegment[]} segments */
     async putSegments(segments) {
-        for (const segment of segments) await this.put(SEGMENT_STORE, segment);
+        await this.putBatch(SEGMENT_STORE, segments);
+    }
+
+    /** @param {string} storeName @param {any[]} values */
+    async putBatch(storeName, values) {
+        if (values.length === 0) return;
+        if (!this.db) throw new Error('Books storage is not open');
+        await new Promise((resolve, reject) => {
+            const tx = this.db.transaction(storeName, 'readwrite');
+            const store = tx.objectStore(storeName);
+            for (const value of values) store.put(value);
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || new Error(`Could not save ${storeName}`));
+            tx.onabort = () => reject(tx.error || new Error(`Saving ${storeName} was aborted`));
+        });
     }
 
     /** @param {AudioSegment} segment */

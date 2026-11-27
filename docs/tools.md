@@ -902,27 +902,29 @@ Other surfaces on the page:
 ## Books
 
 Local ebook library, reader, audiobook generator, and MP3 player using OpenAI
-TTS. The OpenAI key is entered in settings and stored in this browser's
-localStorage as `openaiApiKey`; requests go directly from the browser to
-OpenAI.
+TTS. The OpenAI key is entered in settings or the dismissible key overlay and
+stored in this browser's localStorage as `voice-wei:api-key:openai`; requests go
+directly from the browser to OpenAI. When no key is saved, the Convert to MP3
+card shows an inline banner with an **Add key** button, and saving a key from
+the overlay automatically resumes the action that requested it.
 
 - Formats: TXT, EPUB, PDF, HTML.
 - Imports are saved in this browser's IndexedDB library as the original raw
   file plus parsed book sections.
 - Web import: paste a page URL and Voice-Wei reads it through the server proxy
   (`proxy.php?readUrl=`), then shows that page's outbound links (text plus URL)
-  in one flat list with select all / select none / invert / per-link toggles
-  and a filter (links are checked by default). One Submit builds the whole
-  book: the accepted links download in the background with bounded concurrency,
-  and each becomes its own chapter named after the link text. The result is a
-  "metabook" whose first chapter is the contents - the original page's full
-  text followed by an index of every selected link, each marked with the
-  chapter it became or, if it could not be fetched, an inline note with the
-  failure reason. There is no per-link recursion: the importer goes one level
-  deep from the pasted page. The `rawFile` is a JSON snapshot of every fetched
-  page, tagged with `sourceUrl` and `contentOrigin: url`. This suits
-  syllabus/reading-list pages whose real content lives across many linked
-  essays.
+  in one flat list with select all / select none / invert / per-link toggles,
+  a live count of selected links on Submit, and a filter (links are checked by
+  default). One Submit builds the whole book and opens it directly: the accepted
+  links download in the background with bounded concurrency, and each becomes
+  its own chapter named after the link text. The result is a "metabook" whose
+  first chapter is the contents - the original page's full text followed by an
+  index of every selected link, each marked with the chapter it became or, if it
+  could not be fetched, an inline note with the failure reason. There is no
+  per-link recursion: the importer goes one level deep from the pasted page. The
+  `rawFile` is a JSON snapshot of every fetched page, tagged with `sourceUrl`
+  and `contentOrigin: url`. This suits syllabus/reading-list pages whose real
+  content lives across many linked essays.
 - **Books link: send a page to listen to later.** Open Books with the page's
   address in `url` (URL-encoded):
 
@@ -953,15 +955,18 @@ OpenAI.
   which serve each post's text in their own HTML; their other pages
   (sequences, collections, tags) and all of the EA Forum, which answers
   server requests with a JavaScript security check, are read from the
-  server-rendered GreaterWrong mirrors. Main-content narrowing prefers
-  `<article>` and post-content containers (a post-content container ends at
-  its own closing tag, so nothing inside a post is mistaken for its comments)
-  and truncates trailing comment threads so reader text and link lists stay
-  clean; and linked PDFs are
-  fetched as bytes through an asset passthrough (`proxy.php?assetUrl=`) and
-  parsed with the same client-side PDF.js path used for uploaded PDFs.
-  Cloudflare-gated mirrors such as archive.is still cannot be read
-  server-side and are skipped with a logged reason.
+  server-rendered GreaterWrong mirrors. GitHub `/blob/.../*.pdf` links resolve
+  to `raw.githubusercontent.com` so hosted PDF preprints download as raw PDFs
+  instead of HTML viewer pages, and HTML pages are never misclassified as binary
+  PDFs from a `.pdf` URL suffix alone. Main-content narrowing prefers
+  `<article>`, post-content containers, and classic WordPress `<div class="entry">`
+  (matching their own closing tags so nothing inside a post is mistaken for its
+  comments), removes embedded share widgets and post-metadata footers, and
+  truncates trailing comment threads so reader text and link lists stay clean;
+  linked PDFs are fetched as bytes through an asset passthrough
+  (`proxy.php?assetUrl=`) and parsed with the same client-side PDF.js path used
+  for uploaded PDFs. Cloudflare-gated mirrors such as archive.is still cannot be
+  read server-side and are skipped with a logged reason.
 - EPUB and HTML imports preserve sanitized reader markup, including embedded
   EPUB images when they can be resolved from the package, so the book can be
   read locally instead of only previewed as flattened plain text.
@@ -973,25 +978,30 @@ OpenAI.
   audio parts** disclosures. Generation covers selected/current/next chapter,
   whole book, +15 minutes, or +1 hour. Repeated duration presses skip queued
   work and extend farther ahead.
-- Audio-part splitting ignores single hard-wrapped newlines and prefers the
+- Audio-part splitting strips non-whitespace control characters (such as raw
+  PDF.js ligature bytes), ignores single hard-wrapped newlines, and prefers the
   last complete sentence (including punctuation followed by closing quotes)
-  below OpenAI's input limit; clause/whitespace splits are only used for an
-  exceptionally long sentence. Plain-text imports detect repeated
-  `CHAPTER <number>` headings (discarding duplicate contents-list headings), so
-  books such as Gutenberg TXT files use real chapters instead of arbitrary
-  fixed-size Parts. Legacy Part-based TXT books with no generated audio upgrade
-  automatically on open. Other existing plans can be replaced through the
-  two-step **Rebuild sentence-safe audio plan** action, which clearly deletes
-  generated audio before rebuilding.
+  below both OpenAI's 4,096-character limit and a conservative 1,500-token
+  budget (leaving headroom under `gpt-4o-mini-tts`'s 2,000-token input cap for
+  math/symbol-dense text and narration instructions); clause/whitespace splits
+  are only used for an exceptionally long sentence. Plain-text imports detect
+  repeated `CHAPTER <number>` headings (discarding duplicate contents-list
+  headings), so books such as Gutenberg TXT files use real chapters instead of
+  arbitrary fixed-size Parts. Legacy Part-based TXT books with no generated
+  audio upgrade automatically on open. Other existing plans can be replaced
+  through the two-step **Rebuild sentence-safe audio plan** action, which
+  clearly deletes generated audio before rebuilding.
 - Generation is a work queue, not a single locked job: starting another
-  chapter or advanced audio part while one is already generating appends it to the queue
-  (deduped) instead of being ignored, and the progress line shows how many
-  units are done and how many are still queued. Cancel stops the in-flight
-  unit and clears the queue; switching books clears it too. Auth/quota/rate-
-  limit failures stop the rest of the queue and leave those parts pending so
-  a later +15/+1 hour can fill them; transient per-part failures mark that
-  part as error and continue. Reloading a book resets interrupted generation
-  back to pending.
+  chapter or advanced audio part while one is already generating appends it to
+  the queue (deduped) instead of being ignored, and the progress line shows how
+  many units are done and how many are still queued. Cancel stops the in-flight
+  unit and clears the queue; switching books clears it too. Auth, quota,
+  rate-limit, invalid-model, storage-quota, network, and 3-consecutive failures
+  stop the rest of the queue and leave remaining parts pending for retry. Every
+  failure shows the exact error inside the Convert to MP3 card (with red/amber
+  progress styling rather than reporting "Generation complete") and mirrors into
+  the Listen card when Play triggered generation. Reloading a book resets
+  interrupted generation back to pending.
 - Narration options show OpenAI reference pricing for the selected model and
   include per-voice sample buttons. GPT-4o mini TTS exposes accent and
   narration-style presets as structured `instructions`; legacy TTS models
@@ -1018,9 +1028,14 @@ OpenAI.
   with focus in the player, Up/Down volume, PageUp/PageDown 1 min, Home/End.
   Car and lock-screen controls show "Book · Chapter" and step through the
   generated parts. Opening a book loads its saved part, paused at the saved
-  position; with no generated audio the player stays hidden. The next part
-  is preloaded. Jumps go into the listening history as `back-30` /
-  `forward-30` (and `back-5`, `forward-10` and so on for keys),
+  position; with no generated audio the player stays hidden until the first part
+  finishes generating, when it appears automatically. Pressing **Play from
+  progress** when no audio is generated yet generates the current chapter and
+  starts playback as soon as the first part finishes (or opens the key overlay
+  when no OpenAI key is set). When a playing part ends while the next part is
+  still generating or queued, playback waits and resumes automatically once that
+  part finishes. The next part is preloaded. Jumps go into the listening history
+  as `back-30` / `forward-30` (and `back-5`, `forward-10` and so on for keys),
   `quadratic-back` / `quadratic-forward` for the half jumps, `seek-bar` for
   the scale, and `previous-segment` / `next-segment` for parts. Advanced
   audio markers remain clickable. A toggle can keep about one hour generated

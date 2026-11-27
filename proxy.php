@@ -94,6 +94,11 @@ function resolveReadablePageUrl($url) {
         return 'https://allthetropes.org/wiki/Regional_Riff';
     }
 
+    if (($host === 'github.com' || $host === 'www.github.com')
+        && preg_match('/^\/([^\/]+)\/([^\/]+)\/blob\/(.+\.pdf)$/i', $path, $match)) {
+        return 'https://raw.githubusercontent.com/' . $match[1] . '/' . $match[2] . '/' . $match[3];
+    }
+
     $forum = FORUM_MIRRORS[$host] ?? null;
     if ($forum !== null && !($forum['postsReadDirectly'] && strpos($path, '/posts/') === 0)) {
         return $forum['mirror'] . $path . $query;
@@ -281,6 +286,11 @@ const READABLE_CONTAINERS = [
         'tag' => 'div'
     ],
     [
+        'start' => '/<div[^>]+class=["\'](?:[^"\']*\s)?entry(?:\s[^"\']*)?["\'][^>]*>/i',
+        'boundary' => 'matching-close',
+        'tag' => 'div'
+    ],
+    [
         'start' => '/<main\b[^>]*>/i',
         'boundary' => 'markers',
         'end' => '/<\/main>|<\/body>/i'
@@ -302,6 +312,42 @@ function matchingCloseOffset($body, $contentStart, $tag) {
         $offset = $match[0][1] + strlen($match[0][0]);
     }
     return null;
+}
+
+// Remove every balanced <$tag ...>...</$tag> block matching $openPattern so
+// share widgets and post-metadata footers never pollute text or link lists.
+function stripMatchedBlocks($source, $openPattern, $tag) {
+    $closeLen = strlen("</$tag>");
+    $offset = 0;
+    while (pregMatchStrict($openPattern, $source, $match, PREG_OFFSET_CAPTURE, $offset)) {
+        $blockStart = $match[0][1];
+        $contentStart = $blockStart + strlen($match[0][0]);
+        $closeOffset = matchingCloseOffset($source, $contentStart, $tag);
+        if ($closeOffset === null) {
+            break;
+        }
+        $source = substr($source, 0, $blockStart) . ' ' . substr($source, $closeOffset + $closeLen);
+        $offset = $blockStart + 1;
+    }
+    return $source;
+}
+
+function stripPostChrome($source) {
+    $source = stripMatchedBlocks(
+        $source,
+        '/<div\b[^>]*class=["\'][^"\']*(?:really_simple_share|sharedaddy|jp-relatedposts)[^"\']*["\'][^>]*>/i',
+        'div'
+    );
+    $source = stripMatchedBlocks(
+        $source,
+        '/<p\b[^>]*class=["\'][^"\']*\bpostmetadata\b[^"\']*["\'][^>]*>/i',
+        'p'
+    );
+    return $source;
+}
+
+function readableSource($body) {
+    return stripPostChrome(stripTrailingComments(narrowToReadable($body)));
 }
 
 function narrowToReadable($body) {
@@ -336,7 +382,7 @@ const LINE_BREAK_MARK = "\x01";
 const BLOCK_BREAK_MARK = "\x02";
 
 function extractReadableText($body) {
-    $source = stripTrailingComments(narrowToReadable($body));
+    $source = readableSource($body);
     $text = pregReplaceStrict('/<(script|style|svg|noscript|template)\b[^>]*>.*?<\/\1>/is', ' ', $source);
     $text = pregReplaceStrict('/<!--.*?-->/s', ' ', $text);
     // Newlines inside HTML source render as spaces; only tags break lines.
@@ -429,7 +475,7 @@ function absolutizeUrl($href, $baseUrl) {
 // Pull outbound links (with their visible text) from a page's main content,
 // skipping site chrome so the list reads like a table of readings.
 function extractOutboundLinks($body, $baseUrl) {
-    $source = stripTrailingComments(narrowToReadable($body));
+    $source = readableSource($body);
     $source = pregReplaceStrict('/<(script|style|svg|noscript|template)\b[^>]*>.*?<\/\1>/is', ' ', $source);
     $source = pregReplaceStrict('/<(nav|header|footer)\b[^>]*>.*?<\/\1>/is', ' ', $source);
 
@@ -1078,9 +1124,11 @@ if (isset($_GET['readUrl'])) {
 
     // PDFs cannot be turned into readable text by tag stripping; tell the
     // client to fetch the bytes (via assetUrl) and parse them with PDF.js.
+    $isHtmlResponse = stripos($result['contentType'], 'text/html') !== false
+        || stripos($result['contentType'], 'application/xhtml+xml') !== false;
     $looksPdf = stripos($result['contentType'], 'application/pdf') !== false
         || substr($result['response'], 0, 5) === '%PDF-'
-        || preg_match('/\.pdf($|\?)/i', $url);
+        || (!$isHtmlResponse && preg_match('/\.pdf($|\?)/i', $url));
     if ($looksPdf) {
         $pathName = basename(parse_url($url, PHP_URL_PATH) ?: '');
         echo json_encode([

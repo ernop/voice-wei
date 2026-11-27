@@ -8,10 +8,10 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Books - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=387">
-    <link rel="stylesheet" href="practice-controls.css?v=387">
-    <link rel="stylesheet" href="media-player.css?v=387">
-    <link rel="stylesheet" href="ebook.css?v=387">
+    <link rel="stylesheet" href="style.css?v=388">
+    <link rel="stylesheet" href="practice-controls.css?v=388">
+    <link rel="stylesheet" href="media-player.css?v=388">
+    <link rel="stylesheet" href="ebook.css?v=388">
 </head>
 
 <body data-page="books" data-settings-button="true">
@@ -55,7 +55,8 @@
                         href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>.</p>
                 <div class="api-key-input-row">
                     <input type="password" id="openaiApiKeyOverlayInput" placeholder="sk-..." class="api-key-input" />
-                    <button id="saveApiKeyOverlayBtn" class="panel-action-btn">Save</button>
+                    <button id="saveApiKeyOverlayBtn" class="panel-action-btn" type="button">Save</button>
+                    <button id="closeApiKeyOverlayBtn" class="panel-action-btn" type="button">Close</button>
                 </div>
                 <p class="api-key-privacy-note">The key stays in this browser's localStorage and is sent only to OpenAI.</p>
             </div>
@@ -157,6 +158,10 @@
                         <aside class="listen-panel">
                             <div class="generator-card">
                                 <h3>Convert to MP3</h3>
+                                <div class="books-inline-notice is-warn" id="apiKeyMissingBanner" hidden>
+                                    <span>OpenAI API key is not set on this device. Audio generation needs an OpenAI key.</span>
+                                    <button id="openApiKeyOverlayBtn" class="panel-action-btn" type="button">Add key</button>
+                                </div>
                                 <div class="voice-config-summary">
                                     <div>
                                         <strong>Current voice and settings</strong>
@@ -208,7 +213,7 @@
                                         <div class="voice-sample-status" id="voiceSampleStatus">Choose a voice to hear a short sample.</div>
                                     </div>
                                 </div>
-                                <div class="mp3-status-card">
+                                <div class="mp3-status-card" id="mp3StatusCard">
                                     <div class="mp3-status-header">
                                         <span>MP3 conversion</span>
                                         <strong id="generationStatus">Idle</strong>
@@ -217,6 +222,7 @@
                                         <div class="progress-bar-fill" id="generationProgressFill"></div>
                                     </div>
                                     <div class="mp3-status-detail" id="generationDetail">No conversion running</div>
+                                    <div class="books-inline-notice is-error" id="generationErrorBox" role="alert" hidden></div>
                                 </div>
                                 <div class="conversion-status-card">
                                     <div class="conversion-cost-row">
@@ -255,6 +261,7 @@
                                     <button id="playFromProgressBtn" class="primary-btn" type="button">Play from progress</button>
                                     <button id="showHistoryBtn" class="panel-action-btn" type="button">History</button>
                                 </div>
+                                <div class="books-inline-notice" id="playerNotice" role="status" hidden></div>
                                 <div class="player-key-hint">Keyboard: Space plays and pauses, Left/Right move 5 s, J/L 10 s, Shift+P/Shift+N the previous or next part, ? lists every key. Book text never auto-scrolls while audio plays.</div>
                                 <div class="history-panel" id="historyPanel" style="display: none;">
                                     <div class="history-header">
@@ -365,23 +372,23 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="dev-error-monitor.js?v=387"></script>
-    <script src="fuseki-stats.js?v=387"></script>
-    <script src="usage-stats.js?v=387"></script>
-    <script src="app-version.js?v=387"></script>
-    <script src="storage-keys.js?v=387"></script>
-    <script src="audio-volume.js?v=387"></script>
-    <script src="settings-store.js?v=387"></script>
-    <script src="api-keys-store.js?v=387"></script>
-    <script src="voice-output.js?v=387"></script>
-    <script src="shared-header.js?v=387"></script>
-    <script src="media-player.js?v=387"></script>
-    <script src="html-escape.js?v=387"></script>
-    <script src="ebook-storage.js?v=387"></script>
-    <script src="ebook-parse.js?v=387"></script>
-    <script src="ebook-tts.js?v=387"></script>
-    <script src="ebook-research.js?v=387"></script>
-    <script src="ebook.js?v=387"></script>
+    <script src="dev-error-monitor.js?v=388"></script>
+    <script src="fuseki-stats.js?v=388"></script>
+    <script src="usage-stats.js?v=388"></script>
+    <script src="app-version.js?v=388"></script>
+    <script src="storage-keys.js?v=388"></script>
+    <script src="audio-volume.js?v=388"></script>
+    <script src="settings-store.js?v=388"></script>
+    <script src="api-keys-store.js?v=388"></script>
+    <script src="voice-output.js?v=388"></script>
+    <script src="shared-header.js?v=388"></script>
+    <script src="media-player.js?v=388"></script>
+    <script src="html-escape.js?v=388"></script>
+    <script src="ebook-storage.js?v=388"></script>
+    <script src="ebook-parse.js?v=388"></script>
+    <script src="ebook-tts.js?v=388"></script>
+    <script src="ebook-research.js?v=388"></script>
+    <script src="ebook.js?v=388"></script>
 </body>
 
 </html>

@@ -1474,6 +1474,241 @@ async function countBookRecords(page, bookId) {
         await page.close();
     }
 
+    {
+        // Mobile Chrome (412px) end-to-end: web metabook import with long chapter
+        // titles, dense math text, Play-from-progress before audio exists,
+        // dismissible key modal, player auto-reveal, and honest error display.
+        const page = await browser.newPage({ viewport: { width: 412, height: 915 } });
+        collectErrors(page, 'books-mobile-and-errors', report.errors);
+        const rootUrl = 'https://example.test/blog/long-post';
+        const mathUrl = 'https://example.test/papers/math-paper';
+        const extraUrl = 'https://example.test/papers/extra-note';
+        const longTitle = 'A Very Long Blog Archive Title » HOLY SHIT HOLY SHIT HOLY SHIT HOLY SHIT WITH MANY WORDS';
+        // Dense math/Unicode + PDF control bytes (\u0012): exceeds 2000 tokens if left in one 3800-char chunk.
+        const denseMath = Array.from({ length: 75 }, (_, i) =>
+            `Lemma ${i + 1}: ∀x ∈ ℝ, Φ(x_${i}, η) ≥ (1 / (q + 1)) · ∑_{k=1}^{m} α_k · \u0012 TV(M_k, U_k) ≠ 0.`
+        ).join(' ');
+        const proxyPages = {
+            [rootUrl]: {
+                url: rootUrl,
+                requestedUrl: rootUrl,
+                title: longTitle,
+                text: `Opening paragraph of the blog post. ${'Another clear sentence follows here. '.repeat(140)}Final sentence of chapter one.`,
+                links: [
+                    { text: 'Dense math paper with a very long descriptive chapter title that should wrap on mobile', url: mathUrl },
+                    { text: 'Optional companion note', url: extraUrl }
+                ],
+                truncated: false
+            },
+            [mathUrl]: {
+                url: mathUrl,
+                requestedUrl: mathUrl,
+                title: 'Dense Math Paper',
+                text: denseMath,
+                links: [],
+                truncated: false
+            },
+            [extraUrl]: {
+                url: extraUrl,
+                requestedUrl: extraUrl,
+                title: 'Companion Note',
+                text: 'Short companion note text.',
+                links: [],
+                truncated: false
+            }
+        };
+        await page.route('**/proxy.php?*', route => {
+            const readUrl = new URL(route.request().url()).searchParams.get('readUrl');
+            if (readUrl === null) return route.continue();
+            const body = proxyPages[readUrl];
+            if (!body) return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Not found' }) });
+            return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+        });
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.reload({ waitUntil: 'load' });
+
+        await page.fill('#urlInput', rootUrl);
+        await page.click('#importUrlButton');
+        await page.waitForFunction(() => document.querySelectorAll('#urlImportLinks .url-import-link').length === 2);
+        const beforeUncheck = await page.evaluate(() => document.querySelector('#urlImportSubmitBtn')?.textContent || '');
+        await page.uncheck('#urlImportLink1');
+        const afterUncheck = await page.evaluate(() => document.querySelector('#urlImportSubmitBtn')?.textContent || '');
+        await page.click('#urlImportSubmitBtn');
+        await page.waitForFunction(() => document.querySelector('.books-shell')?.classList.contains('book-open'));
+
+        const mobileCheck = await page.evaluate(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 5);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const segments = await new Promise((resolve, reject) => {
+                const req = db.transaction('segments', 'readonly').objectStore('segments').getAll();
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            const ids = ['.listen-panel', '.player-card', '.generator-card', '#playFromProgressBtn', '#generateCurrentChapterBtn', '#generateAllBtn', '#generationStatus'];
+            const maxRight = Math.max(...ids.map(sel => Math.round(document.querySelector(sel)?.getBoundingClientRect().right || 0)));
+            const mathSegments = segments.filter(segment => segment.sectionId === 'sec-1');
+            return {
+                status: document.querySelector('#status')?.textContent || '',
+                scrollWidth: document.documentElement.scrollWidth,
+                innerWidth: window.innerWidth,
+                maxRight,
+                missingKeyBannerVisible: !document.querySelector('#apiKeyMissingBanner')?.hidden,
+                mathSegmentCount: mathSegments.length,
+                maxMathTokens: Math.max(...mathSegments.map(segment => BooksParse.estimateSpeechTokens(segment.text))),
+                hasControlBytes: segments.some(segment => /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(segment.text))
+            };
+        });
+        report.check(`books web import tracks live link count, opens directly, fits 412px mobile width, and token-chunks math (scroll=${mobileCheck.scrollWidth}, maxRight=${mobileCheck.maxRight}, maxTok=${mobileCheck.maxMathTokens})`,
+            beforeUncheck === 'Submit and build (2 links)'
+            && afterUncheck === 'Submit and build (1 link)'
+            && mobileCheck.status.includes('contents + 1 chapter')
+            && mobileCheck.scrollWidth <= 412
+            && mobileCheck.maxRight <= 412
+            && mobileCheck.missingKeyBannerVisible
+            && mobileCheck.mathSegmentCount >= 3
+            && mobileCheck.maxMathTokens <= 1500
+            && !mobileCheck.hasControlBytes);
+
+        // Mock audio.play + OpenAI TTS so we can inspect Play-from-progress, overlay dismiss, player reveal, and errors.
+        await page.evaluate(() => {
+            window.__mobilePlayCalls = [];
+            window.__mobileSpeechMode = 'ok';
+            window.__mobileSpeechHits = 0;
+            window.__mobileSpeechReleases = [];
+            HTMLMediaElement.prototype.play = function () {
+                window.__mobilePlayCalls.push(this.dataset.segmentId || 'none');
+                this.dispatchEvent(new Event('play'));
+                return Promise.resolve();
+            };
+            const originalFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (url === 'https://api.openai.com/v1/audio/speech') {
+                    window.__mobileSpeechHits++;
+                    if (window.__mobileSpeechMode === 'gated') {
+                        await new Promise(resolve => window.__mobileSpeechReleases.push(resolve));
+                        return new Response(new Blob(['fake-mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 });
+                    }
+                    if (window.__mobileSpeechMode === '400') {
+                        return new Response(JSON.stringify({ error: { message: 'Input text exceeds maximum limit of 2000 tokens' } }), {
+                            status: 400,
+                            headers: { 'Content-Type': 'application/json' }
+                        });
+                    }
+                    if (window.__mobileSpeechMode === 'network') {
+                        throw new TypeError('Failed to fetch');
+                    }
+                    return new Response(new Blob(['fake-mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 });
+                }
+                return originalFetch(input, init);
+            };
+        });
+
+        // Play without key opens dismissible overlay; Close dismisses cleanly.
+        await page.click('#playFromProgressBtn');
+        const noKeyOverlay = await page.evaluate(() => ({
+            visible: getComputedStyle(document.querySelector('#apiKeyOverlay')).display !== 'none',
+            notice: document.querySelector('#playerNotice')?.textContent || ''
+        }));
+        await page.click('#closeApiKeyOverlayBtn');
+        const dismissedOverlay = await page.evaluate(() => getComputedStyle(document.querySelector('#apiKeyOverlay')).display === 'none');
+        report.check('books Play without API key shows inline notice and dismissible overlay',
+            noKeyOverlay.visible && noKeyOverlay.notice.includes('OpenAI API key') && dismissedOverlay);
+
+        // Play again, save key -> auto-resumes generation, never flashes "Generation complete" mid-job,
+        // reveals #listenPlayer on first part, and preserves open Audio details + chosen TOC option.
+        await page.evaluate(() => { window.__mobileSpeechMode = 'gated'; });
+        await page.click('#playFromProgressBtn');
+        await page.fill('#openaiApiKeyOverlayInput', 'sk-test-mobile-books-123456');
+        await page.click('#saveApiKeyOverlayBtn');
+        await page.waitForFunction(() => window.__mobileSpeechReleases.length === 1);
+        const midGenStatus = await page.evaluate(() => document.querySelector('#generationStatus')?.textContent || '');
+        // Open chapter 1 Audio details and pick chapter 2 in TOC while chapter 1 part 1 finishes.
+        await page.click('.chapter-audio-details[data-section-id="sec-0"] > summary');
+        await page.selectOption('#generationChapterSelect', 'sec-1');
+        await page.evaluate(() => window.__mobileSpeechReleases.shift()?.());
+        await page.waitForFunction(() => document.querySelector('#listenPlayer')?.hidden === false);
+        const afterFirstPart = await page.evaluate(() => ({
+            listenPlayerVisible: document.querySelector('#listenPlayer')?.hidden === false,
+            audioSegId: document.querySelector('#audioPlayer')?.dataset.segmentId || '',
+            playCalls: window.__mobilePlayCalls.slice(),
+            detailsStillOpen: Boolean(document.querySelector('.chapter-audio-details[data-section-id="sec-0"]')?.open),
+            tocStillSec1: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generationChapterSelect'))?.value === 'sec-1',
+            missingKeyBannerHidden: Boolean(document.querySelector('#apiKeyMissingBanner')?.hidden)
+        }));
+        // Drain remaining part(s) of chapter 1.
+        await page.evaluate(async () => {
+            const deadline = Date.now() + 10000;
+            while (document.querySelector('#generationStatus')?.textContent !== 'Generation complete') {
+                if (Date.now() > deadline) throw new Error('timed out draining chapter 1');
+                while (window.__mobileSpeechReleases.length) window.__mobileSpeechReleases.shift()?.();
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+        });
+        report.check('books Play auto-generates after key save, reveals player on first part, and preserves open details/TOC',
+            midGenStatus.startsWith('Generating ') && !midGenStatus.includes('complete')
+            && afterFirstPart.listenPlayerVisible
+            && afterFirstPart.audioSegId === 'seg-0'
+            && afterFirstPart.playCalls.includes('seg-0')
+            && afterFirstPart.detailsStillOpen
+            && afterFirstPart.tocStillSec1
+            && afterFirstPart.missingKeyBannerHidden);
+
+        // Network failure stops queue after 1 request instead of failing every part, and displays error box.
+        await page.evaluate(() => {
+            window.__mobileSpeechMode = 'network';
+            window.__mobileSpeechHits = 0;
+        });
+        await page.selectOption('#generationChapterSelect', 'sec-1');
+        await page.click('#generateSelectedChapterBtn');
+        await page.waitForFunction(() => document.querySelector('#generationStatus')?.textContent === 'Generation stopped');
+        const networkFail = await page.evaluate(() => ({
+            hits: window.__mobileSpeechHits,
+            status: document.querySelector('#generationStatus')?.textContent || '',
+            errorVisible: !document.querySelector('#generationErrorBox')?.hidden,
+            errorText: document.querySelector('#generationErrorBox')?.textContent || '',
+            cardHasError: Boolean(document.querySelector('#mp3StatusCard')?.classList.contains('has-error'))
+        }));
+        report.check(`books pauses remaining parts on network error and shows visible error banner (hits=${networkFail.hits})`,
+            networkFail.hits === 1
+            && networkFail.status === 'Generation stopped'
+            && networkFail.errorVisible
+            && networkFail.errorText.includes('Failed to fetch')
+            && networkFail.cardHasError);
+
+        // HTTP 400 token error shows Generation failed/stopped (never Generation complete) with exact error + rebuild hint.
+        await page.evaluate(() => {
+            window.__mobileSpeechMode = '400';
+            window.__mobileSpeechHits = 0;
+        });
+        await page.selectOption('#generationChapterSelect', 'sec-1');
+        await page.click('#generateSelectedChapterBtn');
+        await page.waitForFunction(() => {
+            const text = document.querySelector('#generationStatus')?.textContent || '';
+            return text === 'Generation failed' || text === 'Generation stopped';
+        });
+        const tokenFail = await page.evaluate(() => ({
+            status: document.querySelector('#generationStatus')?.textContent || '',
+            errorVisible: !document.querySelector('#generationErrorBox')?.hidden,
+            errorText: document.querySelector('#generationErrorBox')?.textContent || '',
+            fillHasError: Boolean(document.querySelector('#generationProgressFill')?.classList.contains('has-error'))
+        }));
+        report.check('books reports HTTP 400 speech errors visibly inside Convert card instead of fake Generation complete',
+            tokenFail.status !== 'Generation complete'
+            && tokenFail.errorVisible
+            && tokenFail.errorText.includes('2000 tokens')
+            && tokenFail.errorText.includes('HTTP 400')
+            && tokenFail.errorText.includes('Rebuild sentence-safe audio plan')
+            && tokenFail.fillHasError);
+
+        await page.close();
+    }
+
     await browser.close();
     report.finish();
 })();

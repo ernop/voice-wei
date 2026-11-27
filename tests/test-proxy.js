@@ -249,6 +249,36 @@ function readFixturePage(body, options = {}) {
         && forumRoutes[2].value === 'https://www.alignmentforum.org/posts/f8R3B2zqqTJZjSAsm/deconfusing-corrigibility'
         && forumRoutes[3].value === 'https://ea.greaterwrong.com/posts/abcdefghijklmnopq/a-post');
 
+    const wpBlog = readFixturePage([
+        '<html><head><title>A Classic Blog Post</title></head><body>',
+        '<div id="header"><h1><a href="https://example.test/">Blog Home</a></h1></div>',
+        '<div class="post" id="post-1"><div class="entry">',
+        '<p>Main article body with <a href="https://github.com/org/repo/blob/main/paper.pdf">a preprint</a>.</p>',
+        '<div class="really_simple_share"><div class="inner"><a href="https://twitter.com/share">Tweet</a></div></div>',
+        '<p class="postmetadata alt"><small>Filed under <a href="https://example.test/?cat=1">Math</a> and <a href="https://example.test/?feed=rss2">RSS</a>.</small></p>',
+        '</div></div>',
+        '<h3 id="comments">Comments</h3><ol><li><a href="https://example.test/comment">Comment link</a></li></ol>',
+        '</body></html>'
+    ].join(''));
+    report.check('classic WordPress div.entry narrows cleanly and drops share widgets and postmetadata chrome',
+        wpBlog.status === 200
+        && wpBlog.answer.text === 'Main article body with a preprint.'
+        && !wpBlog.answer.text.includes('Blog Home')
+        && !wpBlog.answer.text.includes('Filed under')
+        && wpBlog.answer.links.length === 1
+        && wpBlog.answer.links[0].url === 'https://github.com/org/repo/blob/main/paper.pdf');
+
+    const githubPdf = callProxyFunction('resolveReadablePageUrl', [
+        'https://github.com/openai/math/blob/main/preprints/demo/paper.pdf'
+    ]);
+    const githubMarkdown = callProxyFunction('resolveReadablePageUrl', [
+        'https://github.com/openai/math/blob/main/README.md'
+    ]);
+    report.check('GitHub blob PDF links rewrite to raw.githubusercontent.com while non-PDF blob pages stay unchanged',
+        githubPdf.value === 'https://raw.githubusercontent.com/openai/math/main/preprints/demo/paper.pdf'
+        && githubMarkdown.value === 'https://github.com/openai/math/blob/main/README.md'
+        && readBlock.includes('$isHtmlResponse'));
+
     const plainText = readFixturePage(
         'Setlist\r\n\r\n1. Airbag\r\n2. Paranoid  Android\n\n\n\nEncore:\n3. Lucky\n',
         { contentType: 'text/plain; charset=utf-8' }

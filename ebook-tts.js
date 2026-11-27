@@ -178,7 +178,8 @@ const BooksTts = (function () {
         });
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.error?.message || `OpenAI API error: ${response.status}`);
+            const apiMessage = typeof errorData.error?.message === 'string' ? errorData.error.message.trim() : '';
+            throw new Error(apiMessage ? `${apiMessage} (HTTP ${response.status})` : `OpenAI API error: HTTP ${response.status}`);
         }
         return response;
     }

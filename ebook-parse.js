@@ -7,9 +7,11 @@ if (typeof pdfjsLib !== 'undefined') {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
 
-// One audio part is one speech request, and the speech endpoint takes at most
-// 4096 characters; parts end at a sentence or clause break before this.
+// One audio part is one speech request. Legacy TTS allows 4096 characters and
+// gpt-4o-mini-tts allows 2000 input tokens (including narration instructions),
+// so parts stay within both ceilings and end at a sentence or clause break.
 const TTS_CHUNK_SIZE = 3800;
+const TTS_MAX_ESTIMATED_TOKENS = 1500;
 const ESTIMATED_WORDS_PER_MINUTE = 155;
 // Saved books whose plan has an older version rebuild their audio parts.
 const AUDIO_PLAN_VERSION = 2;
@@ -450,6 +452,50 @@ const BooksParse = (function () {
         });
     }
 
+    /**
+     * Conservative upper-bound token count for OpenAI's o200k_base tokenizer
+     * (used by gpt-4o-mini-tts, which caps input at 2000 tokens). Plain English
+     * prose stays under ~850 tokens per 3800 chars, while dense math, symbols,
+     * and non-ASCII text split early so speech requests never fail with HTTP 400.
+     * @param {string} text
+     */
+    function estimateSpeechTokens(text) {
+        let tokens = 0;
+        const matches = text.matchAll(/[A-Za-z]{2,}|[0-9]+|\n+|[^\s]/g);
+        for (const match of matches) {
+            const token = match[0];
+            const firstCode = token.charCodeAt(0);
+            if (token.length >= 2 && ((firstCode >= 65 && firstCode <= 90) || (firstCode >= 97 && firstCode <= 122))) {
+                tokens += Math.ceil(token.length / 6);
+            } else if (firstCode >= 48 && firstCode <= 57) {
+                tokens += Math.ceil(token.length / 3);
+            } else if (firstCode > 127) {
+                tokens += 2;
+            } else {
+                tokens += 1;
+            }
+        }
+        return tokens;
+    }
+
+    /** @param {string} text @param {number} cursor @param {number} maxEnd */
+    function findTokenSafeEnd(text, cursor, maxEnd) {
+        if (estimateSpeechTokens(text.slice(cursor, maxEnd)) <= TTS_MAX_ESTIMATED_TOKENS) {
+            return maxEnd;
+        }
+        let low = cursor + 1;
+        let high = maxEnd;
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (estimateSpeechTokens(text.slice(cursor, mid)) <= TTS_MAX_ESTIMATED_TOKENS) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return low;
+    }
+
     /** @param {string} text */
     function splitIntoSegmentPieces(text) {
         /** @type {{ text: string, start: number, end: number }[]} */
@@ -458,7 +504,7 @@ const BooksParse = (function () {
         while (cursor < text.length) {
             while (cursor < text.length && /\s/.test(text[cursor])) cursor++;
             if (cursor >= text.length) break;
-            let end = Math.min(text.length, cursor + TTS_CHUNK_SIZE);
+            let end = findTokenSafeEnd(text, cursor, Math.min(text.length, cursor + TTS_CHUNK_SIZE));
             if (end < text.length) {
                 end = findSegmentBreak(text, cursor, end);
             }
@@ -514,6 +560,7 @@ const BooksParse = (function () {
     /** @param {string} text */
     function cleanText(text) {
         return text
+            .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, ' ')
             .replace(/[\t\f\v]+/g, ' ')
             .replace(/\r\n/g, '\n')
             .replace(/\n{3,}/g, '\n\n')
@@ -598,7 +645,7 @@ const BooksParse = (function () {
         return text.split(/\s+/).filter(Boolean).length;
     }
 
-    return { parseFile, parsePdf, assembleSectionsAndSegments, cleanText, estimateDuration };
+    return { parseFile, parsePdf, assembleSectionsAndSegments, cleanText, estimateDuration, estimateSpeechTokens };
 })();
 
 window.BooksParse = BooksParse;
