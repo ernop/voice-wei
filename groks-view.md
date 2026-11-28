@@ -44,7 +44,7 @@ language (chips, steppers, transport buttons) aimed at phone-in-car use.
 | **Pitch** | Press Listen and sing: the chart shows which notes you sing, nothing plays; a scale finder ranks keys that fit; call-and-response and play-along exercises score accuracy. |
 | **Ears** | Same Intervals page in ear mode (`ears.html` redirects); adaptive weighting toward weak intervals. |
 | **Music** | Type artist/song terms for a keyless playlist, or Ask AI for a fuzzy request; YouTube plays; timed lyrics and car media keys keep hands free. |
-| **Books** | Import ebook / URL metabook → local library → read and/or generate OpenAI TTS audio that resumes where it stopped. |
+| **Books** | Local bookshelf → top Listen bar + interactive Table of Contents + one-chapter-at-a-time reader + OpenAI TTS audio + AI research. |
 | **Games** | Fill the eight letters of the Find projection puzzle from either side; the score updates as you type, and no category word is named. |
 
 ### Experience principles (what it feels like)
@@ -69,9 +69,7 @@ language (chips, steppers, transport buttons) aimed at phone-in-car use.
 ### Typical journeys
 
 **Car practice (Scales / Phrases / Intervals)**  
-Open the tab → Listen or Play → speak or tap → hear piano → optionally
-Sing → glance at cents / weak-spot line → media keys for play/stop/next
-without looking.
+Open the tab → Play → hear piano → optionally Sing → glance at cents / weak-spot line → media keys for play/stop/next without looking.
 
 **Ear training**  
 Intervals → Ear mode → Identify or Sing → adaptive presets lean into
@@ -83,8 +81,7 @@ streams in → timed lyric line on the car display → next/pause by
 steering-wheel keys.
 
 **Long-form reading**  
-Books → import EPUB/PDF/URL list → read in-browser and/or generate MP3
-chunks → progress and completed audio survive across sessions.
+Books → import EPUB/PDF/URL list → navigate by Table of Contents → read one chapter at a time and/or generate MP3 audio → progress, research, and completed audio survive across sessions.
 
 ### Current product focus (not a full backlog)
 
@@ -232,8 +229,9 @@ allowed; internal "try two strategies" fallbacks are not.
 
 ### Quality gates
 
-- `npm test` — fast: syntax, CSS ownership, page-load smoke, Books flow.
-- `npm run test:full` — playback / mic / controls / cross-tab.
+- `npm test` — complete gate: every product suite in parallel (syntax, CSS
+  ownership, display rules, controls, playback, mic, Lyrics, Books, proxy,
+  deploy).
 - `npm run lint` (ast-grep), `npm run typecheck` (tsc checkJs) — zero
   errors, deploy-blocking.
 - Docs tree rooted at [AGENTS.md](AGENTS.md); behavior/design/control

@@ -43,7 +43,7 @@ and deliver a weaker version of the requested change.
 | Trace | Free singing with eyes on the pitch line | Trace is accurate, glitch-free, and starts when the voice does |
 | Pitch | See which notes you are singing: open it, press Listen, sing (owner, 2026-11-10); find the key the singing fits; scored accuracy exercises as a secondary card | Listen starts at once, plays nothing, and draws every sung note on a semitone chart whose range and width are one tap away; pauses stop the clock or let it run, by choice; the scale finder ranks keys from held notes only and says when it has too little to go on; call-and-response and play-along produce honest per-note results |
 | Lyrics | Hands-free music listening from ordinary artist/song searches, with AI interpretation when wanted | Raw typed terms produce a keyless playable playlist; Ask AI handles fuzzy or curated requests |
-| Books | Read ebooks and web pages, grow local generated audio, and research questions raised while listening | Originals, parsed text, MP3 chunks, and progress persist locally; generation resumes where it stopped; a page sent by a Books link is narrated and waiting when it is played; one typed question launches source-critical web/image research with the exact request disclosed |
+| Books | Manage local books and web articles, navigate by Table of Contents, read one chapter at a time, generate local OpenAI audio, and research questions while listening | Full-width bookshelf; top Listen bar; interactive Contents beside the chapter Reader on wide screens (tabbed on phones); reading and listening positions stay independent; audio generation resumes cleanly and Books links narrate ready-to-play pages |
 | Wording | Score how cool a word sounds and coin new words from two word sets | Cool-sounding words outrank bland, gross, and unpronounceable ones; coined words are genuinely new, read as one word, and rank by how they sound when spoken |
 | Games | Play the Find projection puzzles | Eleven boards. The eight letters project through the six category lines, either side edits a letter, and the score updates on each edit. The page never names a category word |
 
@@ -333,7 +333,7 @@ checked against this list, and new standing intent gets added here.
    A true HTTP POST entry would add nothing: the AI key and the player live
    in the browser, so any entry has to open this page; a GET link is that
    entry.
-13. **Controls first, nothing in the way (the 2026-09-27 redo).** The page
+14. **Controls first, nothing in the way (the 2026-09-27 redo).** The page
    is built from what is needed with busy hands and eyes:
    - The sticky now-playing card holds only the star for the sounding song,
      the song line, Big Lyrics, the sung line (two reserved lines), and one
@@ -379,7 +379,7 @@ checked against this list, and new standing intent gets added here.
    > hit play, as the height of the 'currently playing' section momentarily
    > goes to 0 lines. B. Can the left/right and other track positioning
    > stuff & controls be located close to the track timeline?
-14. **A whole channel or playlist is one paste.** A YouTube channel link
+15. **A whole channel or playlist is one paste.** A YouTube channel link
    (`youtube.com/@name`, `/channel/UC...`, `/c/...`, `/user/...`, or a
    channel tab such as `/@name/videos`) or playlist link (including a video
    link carrying `&list=`), pasted on its own into Find music, opens a
@@ -417,7 +417,7 @@ checked against this list, and new standing intent gets added here.
    > then you iterate w/me through all their videos or help provide me some
    > way to get all/by playlist/some/some subsection etc.? rather than
    > pasting them all in one by one?
-15. **What I play most rises to the top.** Every song's plays and the time
+16. **What I play most rises to the top.** Every song's plays and the time
    actually heard are kept forever with the rest of the history, for the
    recording that played. Time heard, not starts, is the main measure: a
    song skipped after a few seconds does not outrank one heard through.
@@ -434,7 +434,48 @@ checked against this list, and new standing intent gets added here.
    > sorts by that, with most played/replayed at the top please. do this
    > now, then comimt, ship and release fully.
 
-## Books: send a page now, hear it later in the car (2026-11-01)
+## Books: intended behavior and user needs
+
+The accumulated product intent for the Books tab (behavior reference:
+[tools.md](tools.md#books); construction: [architecture.md](architecture.md)).
+
+### Layout and navigation (the 2026-11-27 redo)
+
+1. **Bookshelf uses the full width.** Importing a file or pasting a web URL sits
+   in one bar at the top; Active/Archive filtering, search, progress/storage
+   readouts, and one-line-per-book rows fill the viewport cleanly at desktop
+   and phone widths.
+2. **Listen stays at the top of an open book.** The shared driving-sized media
+   player (`media-player.js`), current chapter/time readout, `Ask AI` shortcut,
+   and an on-demand live generation progress/error bar stay reachable without
+   pushing reading or chapter navigation down the page. When no audio is loaded
+   yet, one primary action starts playback (generating the chapter first when
+   needed); once the player is open, it owns Play/Pause alone.
+3. **Table of Contents is a first-class surface.** Every book opens to a clear
+   one-line-per-chapter Contents list beside the chapter Reader on wide screens
+   (and switches between `Contents`, `Read`, `Research`, and `Manage` tabs on
+   phones). Each chapter row shows its title, playing/read marker, and audio
+   duration/readiness:
+   - Tapping a chapter row opens that chapter in **Read** and updates the
+     reading bookmark.
+   - The row's `Play` / `Generate` / `Finish` chip controls audio for that
+     chapter without moving the reader.
+   - Batch generation (`+15 min`, `+1 hour`, `Whole book`, `Keep 1h ahead`),
+     Voice settings, and collapsed Advanced audio parts sit neatly under the
+     Contents list; redundant chapter-picker dropdowns and `-Chapter`/`+Chapter`
+     buttons are retired.
+4. **One chapter at a time in Read.** The Reader renders only the viewed
+   chapter, with `Prev` / `Next` chapter controls, whole-book search (listing
+   matching chapters as clickable chips), explicit `Latest read` and `Playing`
+   jumps, and fluid-width Fullscreen mode. EPUB/HTML chapters render their
+   sanitized markup once (no duplicated plain-text dump). Playback never
+   auto-scrolls the window.
+5. **Research and Manage stay out of the way until opened.** `Ask AI` pauses
+   audio and switches directly to **Research** with the question box focused.
+   Downloads, listening/reading history, archive/delete actions, and the
+   session log live together under **Manage**.
+
+### Send a page now, hear it later in the car (2026-11-01)
 
 The owner's request (2026-11-01), verbatim:
 
@@ -456,7 +497,7 @@ The owner's request (2026-11-01), verbatim:
    and reads nothing again.
 3. **A link spends a bounded amount.** Anyone can make a Books link, and
    narration is billed to the owner's OpenAI key, so a link narrates a page
-   by itself only up to 3 hours of audio (about $2.70 with GPT-4o mini TTS);
+   by itself only up to 3 hours of audio (about \$2.70 with GPT-4o mini TTS);
    a longer page is saved and opened and waits for Whole book.
 4. **Forum posts read whole.** LessWrong and Alignment Forum posts are read
    from the sites themselves (GreaterWrong, the mirror used before, timed
@@ -536,16 +577,9 @@ above; nothing here is a commitment.
   installed web app in the share sheet) covers only the phone, and
   installing it has Chrome register the app with Google. A QR bookmarklet
   keeps no server state but needs a QR library and the phone in hand.
-- Source-critical AI Research while listening: a question uses the whole current
-  audio context, treats book claims as claims rather than truth, searches the
-  web, returns cited sources/images, and persists the complete result per book.
-- Richer multimedia ebook mode on top of the local Books library: current
-  Books stores originals, parsed text sections, generated MP3 audio parts,
-  separate read/listen progress, research, and detailed local history in
-  IndexedDB. Remaining work
-  is image/table extraction in the new section model, richer EPUB/HTML
-  rendering, figure reference detection, and better progress visualization from
-  the history data. Exact word-level MP3/text synchronization is not a goal.
+- Richer multimedia extraction in the section model: table extraction, figure
+  reference detection, and progress visualization from listening/reading
+  history. Exact word-level MP3/text synchronization is not a goal.
 - Voice-cloned or higher-quality narration options
 
 ### Platform

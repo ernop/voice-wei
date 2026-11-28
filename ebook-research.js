@@ -269,7 +269,7 @@ const BooksResearch = (function () {
     function renderSources(container, sources) {
         if (!container) return;
         container.textContent = '';
-        container.style.display = sources.length ? 'grid' : 'none';
+        container.hidden = sources.length === 0;
         if (!sources.length) return;
         const heading = document.createElement('strong');
         heading.textContent = 'Sources';
@@ -288,7 +288,7 @@ const BooksResearch = (function () {
     function renderImages(container, images) {
         if (!container) return;
         container.textContent = '';
-        container.style.display = images.length ? 'grid' : 'none';
+        container.hidden = images.length === 0;
         if (!images.length) return;
         const heading = document.createElement('strong');
         heading.textContent = 'Research images';

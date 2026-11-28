@@ -435,43 +435,44 @@ Displayed reference pricing:
 - `tts-1`: $15 / 1M characters ($0.015 / 1K characters).
 - `tts-1-hd`: $30 / 1M characters ($0.030 / 1K characters).
 
-The Generate card includes voice sample buttons for every voice available to
-the selected model. A sample uses the user's OpenAI key and the current model,
-speed, and narration instructions, but sends a short fixed sample text instead
-of book content: "it was a dark and stormy night. The datacenter was centrally
-located in the data plains of Torrenthia, humming along as usual, blotting out
-the sound of scraping from beneath."
+The Voice settings disclosure includes voice sample buttons for every voice
+available to the selected model. A sample uses the user's OpenAI key and the
+current model, narration speed, and instructions, sending a short fixed sample
+text instead of book content: "it was a dark and stormy night. The datacenter
+was centrally located in the data plains of Torrenthia, humming along as usual,
+blotting out the sound of scraping from beneath."
 
-Actions: import creates a saved book plus chapter and internal audio-part records;
-Generate selected/current/next chapter and Whole book use chapter-level TOC
-boundaries. +15 min and +1 hour extend from the listening position, skipping
-audio parts already queued or generating. Each part persists as it finishes;
-Cancel preserves completed work. Normal progress/player UI presents chapter
-duration rather than part counts. Low-level generate/download/delete controls
-and clickable markers live in collapsed Advanced/Audio details. Rebuild
-sentence-safe audio plan requires two clicks and deletes existing generated
-audio before replanning.
-AI Research pauses playback, captures one spoken utterance (or accepts typed
-input), and discloses the complete Responses API request body except that the
-separately displayed full book context is represented by a size-labeled
-placeholder. Requests use `gpt-5.6` (GPT-5.6 Sol), reasoning `high`,
-`web_search` with high context, required tool use, text + image search, up to
-six image results, and a 12,000-token reasoning/answer budget. Incomplete
-provider responses are reported as failures rather than displayed as finished.
-A live timer and the label
-`OpenAI Responses API · GPT-5.6 Sol · reasoning high · web + image search`
-remain visible while awaiting the response. Answers render clickable citations,
-source links, and returned image results. Complete request/result/source/model
-records persist per book in IndexedDB and reload from Saved research. Answer
-buttons navigate backward/forward by sentence, paragraph, or visible page;
-Play starts local browser speech at the selected position. Books does not
-request a new transcript or word-level book timestamp map.
-The reader never automatically scrolls the whole browser window. Go to latest
-read and Go to playing section are explicit sticky-toolbar actions backed by
-separate reading and listening state.
-Download original / current chapter audio / generated book audio are primary;
-individual part files live under Advanced. Delete all audio preserves the
-original/research; Delete book removes all browser-local records.
+Actions: import creates a saved book plus chapter and internal audio-part
+records. Each row in the **Contents** table of contents opens that chapter in
+**Read** (updating the reading bookmark) and offers **Play** / **Generate** /
+**Finish** on the right without moving the reader. Batch actions (**+15 min**,
+**+1 hour**, **Whole book**, and **Keep 1h ahead**) extend from the listening
+position, skipping audio parts already queued or generating. Each part persists
+as it finishes; **Cancel** in the live generation bar preserves completed work.
+Low-level part dots, single-part generation/download/delete, and the two-click
+**Rebuild audio plan** action (which deletes existing generated audio before
+replanning) live inside collapsed **Advanced audio parts**.
+
+**Ask AI** pauses playback and opens the **Research** view with the typed
+question box focused (no spoken input). The view discloses the complete
+Responses API request body with only the separately disclosed full audio-part
+text replaced by a size-labeled placeholder. Requests use `gpt-5.6` (GPT-5.6
+Sol), reasoning `high`, `web_search` with high context, required tool use,
+text + image search, up to six image results, and a 12,000-token budget.
+Incomplete provider responses report as failures. Answers render clickable
+citations, source links, and public-HTTPS images, persist per book in
+IndexedDB under **Saved research**, and support 7-button sentence/paragraph/page
+navigation plus local browser speech playback.
+
+**Read** displays one chapter at a time with `Prev` / `Next` chapter controls,
+whole-book search (listing matching chapters as clickable chips), **Latest
+read** and **Playing** explicit jumps, **Fullscreen**, and a bottom chapter
+audio button. The reader never automatically scrolls the whole browser window
+during playback, and reading/listening positions persist independently.
+**Manage** owns **Original file**, **Current chapter audio**, and **Full
+generated audio** downloads, **Move to archive** / **Restore to main list**,
+**Delete all audio** (preserves original/research), two-click **Delete book**
+(removes all local records), listening/reading history, and the session log.
 
 Listening speed and volume belong to the shared media player (architecture.md),
 not to `ebookSettings`. They are remembered in this browser under the player's

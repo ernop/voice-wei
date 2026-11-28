@@ -2035,3 +2035,58 @@ For future mei:
   `test-intervals-pitch.js`, which went from 10s to 15s because its
   play-along exercise now runs to the end. `gh run view --log` returned
   empty output here, so CI suite timings were not available.
+
+## 2026-11-27 - Books tab complete redesign and product doc cleanup (v390)
+
+Ernest asked where the Table of Contents was in Books, then directed a full
+step-back redesign of the whole tab and cleanup of product docs.
+
+Root defects fixed at the design level:
+- Commit `2d0f978` deleted `.spine-panel` / `#spineList`, leaving chapters only
+  inside a `<select>` and status list buried in the third card ("Convert to
+  MP3") with no reader navigation.
+- `.books-shell` laid out a `300px 1fr` desktop grid even when no book was
+  open, squeezing the bookshelf into a narrow left strip while the right
+  column was empty.
+- `renderReader` rendered the entire book into the DOM at once AND appended
+  plain-text `.reader-audio-segments` below sanitized `.epub-section-html`,
+  doubling every EPUB/HTML chapter.
+- `currentSegmentId` was overloaded as listening cursor, generation cursor,
+  and TOC selection at once; `ebook.html` still had dead settings-panel IDs,
+  two stacked green Play buttons, always-visible Cancel, and raw inline
+  `style="display: none;"` toggles.
+
+Redesigned structure:
+- Full-width Bookshelf (`#booksLibraryPanel`) with top import bar, search,
+  and `Active` / `Archive` segmented switcher.
+- Open-book workspace (`#bookWorkspace[data-view]`): compact header,
+  persistent top `.listen-bar` (single Play button rule: `#playFromProgressBtn`
+  hides whenever `#listenPlayer` is loaded), on-demand `#generationLiveBar`,
+  and segmented view switcher (`Contents` / `Read` / `Research` / `Manage`).
+- Desktop (`>= 980px`) splits `Contents` (sticky TOC + batch audio + collapsed
+  Voice settings and Advanced audio parts) beside the one-chapter-at-a-time
+  `Read` pane; phones (`< 980px`) switch one pane at a time at 412px with zero
+  overflow.
+- Interactive TOC separates reading from listening: tapping a chapter title
+  opens it in `Read` and updates `readingSectionId`; tapping `Play` /
+  `Generate` / `Finish` controls audio for that chapter without moving the
+  reader. Whole-book search lists matching chapters as clickable chips without
+  overwriting the reading bookmark.
+- Explicit cursors replace `currentSegmentId`: `book.readingSectionId` /
+  `readingCharOffset` (saved bookmark), `this.viewedSectionId` (open chapter),
+  and `audio.dataset.segmentId` / `book.listeningSegmentId` (listening).
+- Moved chapter-label inference into `BooksParse` (`ebook-parse.js`) and TTS
+  formatting/cost estimation into `BooksTts` (`ebook-tts.js`). Fixed
+  `ebook-research.js` to toggle `.hidden` instead of `style.display` so
+  `style.css`'s `[hidden] { display: none !important; }` never masks sources or
+  images.
+
+For future mei:
+- `style.css` enforces `[hidden] { display: none !important; }`. Never reveal
+  a `hidden` element with `el.style.display = ...`; always toggle `el.hidden`.
+- `practice-controls.css` hides `<input type="checkbox">` inside
+  `.display-toggle`; Playwright tests click the visible `<label>` instead of
+  `page.check()`.
+- `tests/test-books.js` now runs `installGrayTextScan` (`window.__scanGrayText`)
+  across bookshelf, Contents+Read, Research, Manage, and 412px phone views,
+  keeping Books locked to the owner display rules.

@@ -789,33 +789,58 @@ localStorage. The current schema uses five object stores:
   question, answer, citations, images, model/configuration, elapsed time, and
   whether speech was enabled at return.
 
-Books code: `ebook.js` is the page controller (state and UI). Four
-libraries hold everything that does not need that state, each loaded
-before it:
+Books code: `ebook.js` is the page controller (state, views, and UI). Four
+libraries hold everything that does not need page state, each loaded before it:
 
 | Module | Owns |
 |--------|------|
 | `ebook-storage.js` | `BooksStorage`, the only IndexedDB access for Books (lint-enforced), and the stored record shapes |
-| `ebook-parse.js` | `BooksParse`: files and fetched pages to sections and audio parts; pdf.js and JSZip |
-| `ebook-tts.js` | `BooksTts`: speech models, voices, accents, styles, the saved Books settings, and the speech request |
+| `ebook-parse.js` | `BooksParse`: files and fetched pages to sections and audio parts, chapter-label inference (`inferChapterLabels`, `formatChapterLabel`); pdf.js and JSZip |
+| `ebook-tts.js` | `BooksTts`: speech models, voices, accents, styles, saved Books settings, voice summaries, conversion cost estimates, and the speech request |
 | `ebook-research.js` | `BooksResearch`: the Ask AI request, reading its result, and rendering answer, sources and images |
 
 Only `ebook-tts.js` and `ebook-research.js` call OpenAI (lint-enforced).
 
+The open-book workspace keeps a persistent top Listen bar (with an on-demand
+live generation progress/error bar right beneath it) above a four-view switcher
+(`Contents`, `Read`, `Research`, `Manage`). At `>= 980px`, `Contents` and `Read`
+render side-by-side in `.workspace-split` (sticky TOC beside the single-chapter
+reader); below `980px`, they switch cleanly one pane at a time. `Read` renders
+only the viewed chapter (`viewedSectionId`) — EPUB/HTML sections render their
+sanitized HTML once with no duplicate plain-text dump — while whole-book search
+scans all `sections` and exposes clickable chapter match chips.
+
+Reading and listening positions stay cleanly separated with no ambiguous third
+cursor:
+
+- **Saved reading bookmark** (`book.readingSectionId`, `book.readingCharOffset`):
+  updated only by explicit reading navigation (tapping a TOC chapter row,
+  stepping Prev/Next chapter, or tapping text inside Read).
+- **Viewed chapter** (`viewedSectionId`): what the Reader pane currently shows.
+  Explicit jumps (**Playing**, whole-book search chips) move `viewedSectionId`
+  without overwriting `book.readingSectionId`, so **Latest read** always
+  returns to the saved bookmark.
+- **Listening position** (`audio.dataset.segmentId` while loaded;
+  `book.listeningSegmentId`, `book.listeningOffsetSec` persisted): updated only
+  by audio playback and explicit audio actions (TOC **Play**, Listen bar,
+  MediaPlayer part navigation, Advanced part clicks). Playback never calls
+  `scrollIntoView`.
+
 This makes Books a browser-local reader/player/generator rather than a
 one-shot converter: generation can stop after some audio parts, preserve completed
 MP3s, and resume next session. Duration buttons (+15 min / +1 hour) extend from
-the playhead and skip already-queued work so repeated presses enqueue further
-ahead; failed parts in that range remain pending for retry. Interrupted
-"generating" states are reset on book open. EPUB imports prefer official `nav`/NCX table of
-contents labels, and PDF imports use outline entries when available, so
-chapter-level controls can hide the part storage model during normal use.
-Single hard-wrapped newlines are not generation boundaries; sentence-ending
-punctuation (including closing quotes) is preferred below the API cap. TXT
-chapter extraction keeps the final occurrence of duplicated chapter headings,
-which removes contents-list duplicates before section assembly. Audio plan v2
-marks upgraded books; rebuild atomically replaces book/section/part records and
-maps listening by source character independently of reading progress.
+the listening playhead and skip already-queued work so repeated presses enqueue
+further ahead; failed parts in that range remain pending for retry. Interrupted
+"generating" states are reset on book open. EPUB imports prefer official
+`nav`/NCX table of contents labels, and PDF imports use outline entries when
+available, so chapter rows in Contents hide the part storage model during
+normal use. Single hard-wrapped newlines are not generation boundaries;
+sentence-ending punctuation (including closing quotes) is preferred below both
+the 4,096-character limit and a 1,500-token budget. TXT chapter extraction
+keeps the final occurrence of duplicated chapter headings, which removes
+contents-list duplicates before section assembly. Audio plan v2 marks upgraded
+books; rebuild atomically replaces book/section/part records and maps listening
+by source character independently of reading progress.
 
 A Books link (`ebook.html?url=<page>`, `addLinkedPage`) runs once storage is
 open: it finds a book by `sourceUrl` or reads the page and saves it through
@@ -847,11 +872,8 @@ before optional speech starts. `VoiceOutput` exposes native boundary events so
 Books can highlight the current answer sentence without generating audio;
 sentence/paragraph/page buttons move the same explicit answer cursor.
 
-Reading and listening positions are separate owners: only reader interaction
-updates `readingSectionId` / `readingCharOffset`; playback updates
-`listeningSegmentId` / `listeningOffsetSec`. Playback never calls
-`scrollIntoView`; the sticky reader toolbar owns the only explicit jumps to
-latest read or playing section.
+Reading and listening ownership is described above; all visibility toggling on
+Books uses the `hidden` attribute (`style.css` owns `[hidden]`).
 
 localStorage is intentionally not used for EPUB/PDF/MP3 data: it is
 string-only and commonly capped around 5-10 MB. IndexedDB quota is

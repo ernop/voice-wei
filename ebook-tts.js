@@ -194,7 +194,47 @@ const BooksTts = (function () {
         return response;
     }
 
-    return { voicesForModel, modelFor, supportsInstructions, normalizeSettings, narrationInstructions, fetchSpeech };
+    /** @param {number} value */
+    function formatSpeed(value) {
+        return Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '');
+    }
+
+    /** @param {BooksSettings | null | undefined} settings */
+    function settingsSummary(settings) {
+        if (!settings) return 'Unknown voice settings';
+        const voice = OPENAI_TTS_VOICES.find(item => item.id === settings.voice)?.label || settings.voice || 'Unknown voice';
+        const model = OPENAI_TTS_MODELS.find(item => item.id === settings.model)?.label || settings.model || 'Unknown model';
+        const accent = OPENAI_TTS_ACCENTS.find(item => item.id === settings.accent)?.label || 'Default';
+        const style = OPENAI_TTS_STYLES.find(item => item.id === settings.style)?.label || 'Audiobook narrator';
+        return `${voice} · ${model} · ${formatSpeed(settings.speed || 1)}x · ${accent} · ${style}`;
+    }
+
+    /** @param {AudioSegment} segment @param {string} defaultModel */
+    function estimateSegmentCost(segment, defaultModel) {
+        const model = segment.audioSettings?.model || defaultModel;
+        if (model === 'tts-1') return segment.text.length * 15 / 1000000;
+        if (model === 'tts-1-hd') return segment.text.length * 30 / 1000000;
+        const seconds = segment.durationSec || segment.estimatedDurationSec || 0;
+        return seconds / 60 * 0.015;
+    }
+
+    /** @param {AudioSegment[]} segments @param {string} defaultModel */
+    function estimateConversionCost(segments, defaultModel) {
+        return segments.reduce((sum, segment) => sum + estimateSegmentCost(segment, defaultModel), 0);
+    }
+
+    return {
+        voicesForModel,
+        modelFor,
+        supportsInstructions,
+        normalizeSettings,
+        narrationInstructions,
+        formatSpeed,
+        settingsSummary,
+        estimateSegmentCost,
+        estimateConversionCost,
+        fetchSpeech
+    };
 })();
 
 window.BooksTts = BooksTts;

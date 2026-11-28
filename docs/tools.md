@@ -901,204 +901,180 @@ Other surfaces on the page:
 
 ## Books
 
-Local ebook library, reader, audiobook generator, and MP3 player using OpenAI
-TTS. The OpenAI key is entered in settings or the dismissible key overlay and
-stored in this browser's localStorage as `voice-wei:api-key:openai`; requests go
-directly from the browser to OpenAI. When no key is saved, the Convert to MP3
-card shows an inline banner with an **Add key** button, and saving a key from
-the overlay automatically resumes the action that requested it.
+Local ebook library, interactive Table of Contents, one-chapter-at-a-time
+reader, OpenAI audiobook generator, MP3 player, and AI research companion. The
+OpenAI key is entered in Settings or the dismissible key overlay and stored in
+this browser's localStorage as `voice-wei:api-key:openai`; requests go directly
+from the browser to OpenAI. When no key is saved, an open book shows an inline
+warning banner with an **Add key** button, and saving a key from the overlay
+automatically resumes the action that requested it.
 
-- Formats: TXT, EPUB, PDF, HTML.
-- Imports are saved in this browser's IndexedDB library as the original raw
-  file plus parsed book sections.
-- Web import: paste a page URL and Voice-Wei reads it through the server proxy
-  (`proxy.php?readUrl=`), then shows that page's outbound links (text plus URL)
-  in one flat list with select all / select none / invert / per-link toggles,
-  a live count of selected links on Submit, and a filter (links are checked by
-  default). One Submit builds the whole book and opens it directly: the accepted
-  links download in the background with bounded concurrency, and each becomes
-  its own chapter named after the link text. The result is a "metabook" whose
-  first chapter is the contents - the original page's full text followed by an
-  index of every selected link, each marked with the chapter it became or, if it
-  could not be fetched, an inline note with the failure reason. There is no
-  per-link recursion: the importer goes one level deep from the pasted page. The
-  `rawFile` is a JSON snapshot of every fetched page, tagged with `sourceUrl`
-  and `contentOrigin: url`. This suits syllabus/reading-list pages whose real
-  content lives across many linked essays.
-- **Books link: send a page to listen to later.** Open Books with the page's
-  address in `url` (URL-encoded):
+### Bookshelf and importing
+
+- **Fluid shelf**: full-width import bar at the top, live title/author/filename
+  search, **Active (N)** / **Archive (M)** segmented switch, overall progress
+  and browser storage quota readout, and one-line-per-book rows showing title,
+  author, read %, audio %, duration, ready time, and dual progress bars.
+- **File formats**: TXT, EPUB, PDF, HTML. Originals, parsed chapters, internal
+  audio parts, generated MP3s, progress, history, and saved research stay on
+  this device in IndexedDB (`voice-wei-books`). Books requests persistent
+  browser storage automatically where supported.
+- **Web import**: paste a page URL and press **Import URL** (or Enter).
+  Voice-Wei reads the page through `proxy.php?readUrl=`, then opens an overlay
+  listing outbound links (checked by default) with live filter, **Select all**,
+  **Select none**, **Invert**, and a live selected count on **Submit and
+  build**. One Submit downloads selected links with bounded concurrency (5) and
+  opens the built metabook directly: chapter 1 holds the root page plus an
+  index of included/failed links, and each downloaded link becomes its own
+  chapter. Linked PDFs download as bytes through `proxy.php?assetUrl=` and
+  parse with PDF.js. LessWrong and Alignment Forum posts read directly; their
+  other pages and the EA Forum read via GreaterWrong; GitHub `/blob/.../*.pdf`
+  links resolve to raw PDFs.
+- **Books link (`ebook.html?url=<encoded page URL>`)**:
 
   ```
   ebook.html?url=<encoded page URL>
   https://fuseki.net/voice-wei/ebook.html?url=https%3A%2F%2Fwww.lesswrong.com%2Fposts%2F3375SZNGA5dKHQMie%2Fi-did-this-without-your-knowledge
   ```
 
-  Books reads the page through the same `proxy.php?readUrl=` importer as web
-  import, saves it as a one-chapter book (no linked pages, so no Contents),
-  opens it, and narrates the whole page with the saved voice settings; the
-  first part is ready to play within seconds while the rest generates. Open
-  the link on the phone that will play it (from a QR code, a bookmark, or a
-  shared link): the audio is stored in that browser. A link to a page
-  already saved opens that book and never reads the page again. A book added
-  by a link narrates whatever parts still lack audio each time it is opened,
-  and when an API key is saved while it is open, so a narration cut short by
-  a closed tab, a frozen background tab, or lost signal finishes on the next
-  opening. **Delete all audio** ends that. A page that plays longer than
-  3 hours is saved and opened but not narrated until **Whole book** is
-  pressed: anyone can make such a link, and narration is billed to the saved
-  key. A page that cannot be read reports why and leaves its address in the
-  web-import box for a retry; a `url` that is not a full http(s) address
-  reads nothing. Once the link has run, `url` leaves the address bar, so a
-  reload does not run it again.
-- The web reader handles several common obstacles through the proxy:
-  LessWrong and Alignment Forum posts are read from the sites themselves,
-  which serve each post's text in their own HTML; their other pages
-  (sequences, collections, tags) and all of the EA Forum, which answers
-  server requests with a JavaScript security check, are read from the
-  server-rendered GreaterWrong mirrors. GitHub `/blob/.../*.pdf` links resolve
-  to `raw.githubusercontent.com` so hosted PDF preprints download as raw PDFs
-  instead of HTML viewer pages, and HTML pages are never misclassified as binary
-  PDFs from a `.pdf` URL suffix alone. Main-content narrowing prefers
-  `<article>`, post-content containers, and classic WordPress `<div class="entry">`
-  (matching their own closing tags so nothing inside a post is mistaken for its
-  comments), removes embedded share widgets and post-metadata footers, and
-  truncates trailing comment threads so reader text and link lists stay clean;
-  linked PDFs are fetched as bytes through an asset passthrough
-  (`proxy.php?assetUrl=`) and parsed with the same client-side PDF.js path used
-  for uploaded PDFs. Cloudflare-gated mirrors such as archive.is still cannot be
-  read server-side and are skipped with a logged reason.
-- EPUB and HTML imports preserve sanitized reader markup, including embedded
-  EPUB images when they can be resolved from the package, so the book can be
-  read locally instead of only previewed as flattened plain text.
-- The user-facing audio unit is a **chapter**: chapter rows and the TOC report
-  generated time against total chapter time, and the player reports one
-  continuous position such as `Chapter 8 · 6m / 20m`. Internally, chapters are
-  still divided into API-sized audio parts for persistence and recovery, but
-  those controls/markers live under collapsed **Audio details** / **Advanced
-  audio parts** disclosures. Generation covers selected/current/next chapter,
-  whole book, +15 minutes, or +1 hour. Repeated duration presses skip queued
-  work and extend farther ahead.
-- Audio-part splitting strips non-whitespace control characters (such as raw
-  PDF.js ligature bytes), ignores single hard-wrapped newlines, and prefers the
-  last complete sentence (including punctuation followed by closing quotes)
-  below both OpenAI's 4,096-character limit and a conservative 1,500-token
-  budget (leaving headroom under `gpt-4o-mini-tts`'s 2,000-token input cap for
-  math/symbol-dense text and narration instructions); clause/whitespace splits
-  are only used for an exceptionally long sentence. Plain-text imports detect
-  repeated `CHAPTER <number>` headings (discarding duplicate contents-list
-  headings), so books such as Gutenberg TXT files use real chapters instead of
-  arbitrary fixed-size Parts. Legacy Part-based TXT books with no generated
-  audio upgrade automatically on open. Other existing plans can be replaced
-  through the two-step **Rebuild sentence-safe audio plan** action, which
-  clearly deletes generated audio before rebuilding.
-- Generation is a work queue, not a single locked job: starting another
-  chapter or advanced audio part while one is already generating appends it to
-  the queue (deduped) instead of being ignored, and the progress line shows how
-  many units are done and how many are still queued. Cancel stops the in-flight
-  unit and clears the queue; switching books clears it too. Auth, quota,
-  rate-limit, invalid-model, storage-quota, network, and 3-consecutive failures
-  stop the rest of the queue and leave remaining parts pending for retry. When
-  an OpenAI POST request fails with an opaque browser `Failed to fetch` (which
-  OpenAI triggers whenever its auth gateway rejects a key without CORS headers),
-  `ApiKeysStore.diagnoseOpenAiPostError` probes CORS-readable `GET /v1/models`
-  to distinguish an invalid/revoked key, missing model access, browser-blocked
-  POST error, or genuine offline state. Every failure shows the exact error
-  inside the Convert to MP3 card (with red/amber progress styling rather than
-  reporting "Generation complete", plus an inline **Update OpenAI key** button
-  for auth errors) and mirrors into the Listen card when Play triggered
-  generation. Reloading a book resets interrupted generation back to pending.
-- Narration options show OpenAI reference pricing for the selected model and
-  include per-voice sample buttons. GPT-4o mini TTS exposes accent and
-  narration-style presets as structured `instructions`; legacy TTS models
-  disable those controls because the speech endpoint does not support
-  instructions there. Samples generate a short MP3 through the same OpenAI
-  speech endpoint, using the current model, speed, accent, style, and extra
-  narration instructions.
-- Generated audio parts are saved immediately to IndexedDB, so cancelling midway
-  preserves the completed MP3s and reloading later can continue from the next
-  pending chunk.
-- The player is the shared media player (`media-player.js`; see
-  architecture.md), sized for driving: 58px buttons for the previous and next
-  generated part, play/pause, -30/+30 s, **Half back** (back to half the time
-  played) and **Half fwd** (forward to as far before the end as the playhead
-  is after the start), speed, and mute with a notched volume slider; a notched
-  seek scale with large elapsed and remaining times; and `?`, which lists every
-  key. All of these stay on a phone. Keys, anywhere outside a text field:
-  Space or K play/pause, Left/Right 5 s (Shift 1 s, Ctrl 1 min), J/L 10 s,
-  Shift+J/Shift+L the half jumps, 0-9 a tenth of the part, Backspace back to
-  where the last jump left from, Shift+P/Shift+N the previous or next
-  generated part (no wrap past the first or last), `[`/`]` speed, M mute,
-  R repeat (also its button: the part plays again from its start each time it
-  ends, instead of going on to the next);
-  with focus in the player, Up/Down volume, PageUp/PageDown 1 min, Home/End.
-  Car and lock-screen controls show "Book · Chapter" and step through the
-  generated parts. Opening a book loads its saved part, paused at the saved
-  position; with no generated audio the player stays hidden until the first part
-  finishes generating, when it appears automatically. Pressing **Play from
-  progress** when no audio is generated yet generates the current chapter and
-  starts playback as soon as the first part finishes (or opens the key overlay
-  when no OpenAI key is set). When a playing part ends while the next part is
-  still generating or queued, playback waits and resumes automatically once that
-  part finishes. The next part is preloaded. Jumps go into the listening history
-  as `back-30` / `forward-30` (and `back-5`, `forward-10` and so on for keys),
-  `quadratic-back` / `quadratic-forward` for the half jumps, `seek-bar` for
-  the scale, and `previous-segment` / `next-segment` for parts. Advanced
-  audio markers remain clickable. A toggle can keep about one hour generated
-  ahead.
-- **AI Research** is a dedicated card immediately after the Listen card.
-  **AI question** pauses the current MP3 and opens the research panel with
-  the question box focused; the question is typed. Before sending, the
-  card shows the exact full request body with only the book context replaced by
-  an explicit placeholder, plus that complete source text in its own disclosure.
-  Requests use the OpenAI Responses API with GPT-5.6 Sol, reasoning high, and
-  required high-context web search with text and image results. The research
-  frame tells the model to work for the listener, validate claims rather than
-  treating the book as canonical truth, use multiple sources where warranted,
-  and answer carefully with clickable citations and useful images. Because the
-  answer text is displayed and spoken exactly as written, the instructions
-  require plain prose in ordinary, literal English with no persona, markdown,
-  or formatting syntax; no raw URLs in the answer text (links stay in
-  citations, sources, and images); no repetition of the question, book title,
-  author, or chapter name; source names in prose only when the source's
-  identity matters to weighing the claim; and George Orwell's six writing
-  rules, included verbatim. While in
-  flight, the full provider/model/configuration and elapsed time stay visible.
-  **Read answer aloud when it returns** is read live at response time, so a
-  change made during research is honored. Complete results—question, answer,
-  request, source text, citations, images, model/configuration, elapsed time,
-  and speech state—are stored in a dedicated per-book IndexedDB research
-  history and survive reload. Answers have Page/Paragraph/Sentence back/forward
-  buttons plus local Play/Stop from the selected position; browser speech
-  boundary events highlight the current answer sentence. No narration MP3 or
-  word-level book alignment is generated.
-- Books keeps local listening/reading history in IndexedDB: play/pause,
-  chunk changes, jumps, position samples, dates, per-day listening/read
-  totals, and rough read-speed estimates. It is hidden by default and visible
-  from the player History button.
-- The reader never moves the whole browser window automatically as audio
-  changes. Its toolbar (sticky on wider screens, static in a compact 2-column
-  layout on narrow phones so it never floats over text) provides explicit
-  **Go to latest read** and **Go to playing section** buttons. Manual reading
-  and listening positions are stored separately, so the destinations can differ.
-- Downloads normally expose original, current chapter audio, and generated
-  book audio. Individual audio-part files and deletion live under Advanced.
-- The library is a compact bookshelf: one row per book with title/author, read
-  progress, generated audio time/percentage, estimated duration, and storage
-  usage/quota. Opening a row reveals book actions inside the workspace.
-  Generated MP3s can be deleted separately from the original book. **Delete
-  book** removes the book with its audio, listening history and saved
-  research from the device; the first press only says so and arms the
-  button, the second deletes. **Move to archive** only hides a book.
-- localStorage is intentionally used only for small settings/secrets. Browser
-  localStorage is commonly around 5-10 MB and string-only; raw books and MP3s
-  belong in IndexedDB. Books requests persistent browser storage automatically
-  and displays the current quota estimate.
-- There is no user identity or server-side audit log. Like every page, Books
-  reports usage statistics (a random player number and active time; Books has
-  no scored round), never book content; see "Usage statistics" in
-  [product-goals.md](product-goals.md). The visible Log panel is page-local
-  and can be cleared; the local history panel is browser-local and exists to
-  support user navigation/progress.
+  Reads the page via `proxy.php?readUrl=`, saves it as a one-chapter book (no
+  outbound links), opens it, and narrates it automatically if estimated
+  duration is at most 3 hours (otherwise saves/opens and waits for **Whole
+  book**). A link to an already-saved URL opens that book without re-fetching.
+  A book added by a Books link resumes narrating any ungenerated parts each
+  time it opens (or when an API key is saved) until complete or until **Delete
+  all audio** is pressed. Unreadable URLs report why and stay in the URL input
+  for retry; non-http(s) values read nothing. Once run, `url` leaves the
+  address bar.
+
+### Open book workspace
+
+Opening a book hides the bookshelf and shows a compact header (`< Bookshelf`,
+title, author, chapter count, read %, generated/total audio) above four parts:
+
+1. **Listen bar (always at top)**:
+   - Displays the active chapter, continuous chapter position (`6m / 20m`), and
+     the voice summary of the loaded audio.
+   - Hosts the shared driving-sized media player (`media-player.js`, 58px
+     buttons: previous/next generated part, play/pause, `-30` / `+30` s,
+     **Half back** / **Half fwd**, speed, mute + notched volume slider, notched
+     seek scale, repeat, and `?` shortcut help). Car and lock-screen controls
+     show `Book · Chapter`.
+   - When no audio is loaded yet, the player stays hidden and one primary
+     button (**Generate & play**, or **Play from progress** when audio exists
+     elsewhere) starts playback, auto-generating the chapter if needed and
+     playing as soon as part 1 finishes. Once loaded, the player owns Play/Pause
+     alone.
+   - **Ask AI** pauses playback and jumps straight to the **Research** view
+     with the question input focused.
+   - Keys anywhere outside a text field: `Space` / `K` play/pause, `Left`/`Right`
+     5 s (`Shift` 1 s, `Ctrl` 1 min), `J`/`L` 10 s, `Shift+J`/`Shift+L` half
+     jumps, `0`–`9` tenths, `Backspace` undo jump, `Shift+P`/`Shift+N`
+     previous/next generated part, `[`/`]` speed, `M` mute, `R` repeat.
+   - When a playing part finishes while the next part is generating or queued,
+     playback waits and resumes automatically as soon as that part finishes.
+2. **Live generation bar (on-demand)**:
+   - Appears directly under the Listen bar only while audio is generating,
+     queued, just completed, or stopped with an error; takes zero space when
+     idle.
+   - Shows live job progress (`done/total`, queued count, total ready),
+     **Cancel** while active (preserving finished MP3s), and **Dismiss** once
+     settled.
+   - Any OpenAI failure shows red/amber styling and the exact error banner
+     (using `ApiKeysStore.diagnoseOpenAiPostError` via `GET /v1/models` to
+     unmask CORS-stripped `Failed to fetch` responses into invalid-key,
+     missing-model, or network errors), with an inline **Update OpenAI key**
+     button for auth errors or a rebuild hint for token-cap errors.
+3. **View switcher (`Contents` | `Read` | `Research` | `Manage`)**:
+   - On wide screens (`>= 980px`), selecting **Contents** or **Read** shows the
+     **Table of Contents** beside the **Reader** in a two-column split (TOC
+     sticky on the left, chapter text on the right). On phones (`< 980px`),
+     each view occupies the full width one at a time (multi-chapter books open
+     to **Contents**; single-chapter articles open straight to **Read**).
+   - **Research** and **Manage** use the full workspace width on all screens.
+
+### Contents (Table of Contents and audio generation)
+
+- **Interactive chapter list**: one line per chapter showing title (from EPUB
+  `nav`/NCX TOC, PDF outline, HTML headings, or detected TXT `CHAPTER` headings
+  with front-matter inference), `Playing` / `Read` badge, generated vs total
+  duration, and a bottom progress bar. Books with more than 6 chapters also
+  show a live chapter-title filter.
+- **Independent reading and listening**: tapping a chapter row opens that
+  chapter in **Read** and updates the saved reading bookmark; the row's
+  right-hand **Play**, **Generate**, or **Finish** chip controls audio for that
+  chapter without moving the reader.
+- **Batch generation**: **+15 min**, **+1 hour** (extending ahead from the
+  listening position and skipping already-queued parts on repeated clicks),
+  **Whole book**, and the **Keep 1h ahead** toggle, plus estimated conversion
+  cost so far. Generation is a deduped FIFO queue; auth, quota, rate-limit,
+  model, network, or 3 consecutive failures stop remaining parts as pending for
+  retry.
+- **Voice settings** (collapsible disclosure showing current summary): OpenAI
+  model (`gpt-4o-mini-tts`, pinned, `tts-1`, `tts-1-hd` with reference
+  pricing), voice, narration speed stepper (`0.25x`–`4x`), accent, style, extra
+  instructions (disabled for legacy models), and per-voice **Voice samples**
+  buttons that synthesize a short sample MP3 through OpenAI using current
+  settings.
+- **Advanced audio parts** (collapsed by default): per-chapter clickable audio
+  part dots (status/error tooltips, click to play), **Generate 1 part**,
+  **Download current part**, **Download all parts**, **Delete current part**,
+  and two-step **Rebuild audio plan** (deletes generated audio before
+  replanning sentence-safe / token-safe boundaries; legacy Part-based TXT books
+  with no audio upgrade automatically on open).
+
+### Read (one chapter at a time)
+
+- Displays one chapter cleanly at a time with `Prev` / `Next` chapter controls
+  at both top and bottom, a `Contents` button on narrow screens, **Latest
+  read** and **Playing** explicit jump buttons, and **Fullscreen** (`Escape`
+  exits).
+- **Whole-book search**: typing in **Search whole book** matches across every
+  chapter, renders a summary (`N matches in M chapters`) with clickable chapter
+  chips, and highlights matches (`<mark>`) inside the open chapter without
+  overwriting your saved **Latest read** bookmark.
+- **EPUB/HTML single render**: EPUB and HTML chapters render their sanitized
+  HTML markup (including embedded EPUB images) once, without duplicating plain
+  text underneath. Plain-text/PDF/web chapters render flowing segments with
+  live read-along progress shading when the playing part is visible; clicking a
+  paragraph updates reading progress without interrupting audio.
+- **Bottom chapter audio shortcut**: **Play chapter** (or **Generate & play
+  chapter** when ungenerated) starts audio for the viewed chapter. Playback
+  never auto-scrolls the browser window.
+
+### Research (AI Research)
+
+- Uses the active audio part's full text as context with the OpenAI Responses
+  API (`gpt-5.6` / GPT-5.6 Sol, reasoning `high`, required high-context
+  `web_search` with text + up to 6 image results, 12,000 max output tokens).
+- Instructs plain spoken-ready prose in ordinary literal English under George
+  Orwell's six rules verbatim, treating book claims critically rather than as
+  canonical truth.
+- Discloses the exact request body (with only the separately disclosed book
+  text replaced by a size-labeled placeholder) before sending, shows live
+  elapsed time while in flight, and evaluates **Read answer aloud when it
+  returns** live at response time (synced with Settings).
+- Renders clickable citations, source links, and public-HTTPS research image
+  cards, with 7 answer navigation buttons (`Page −`, `Para −`, `Sent −`,
+  `Play`, `Sent +`, `Para +`, `Page +`) highlighting the spoken sentence via
+  browser speech boundary events.
+- Persists every completed result per book in IndexedDB under **Saved
+  research** (one-line clickable rows surviving reload).
+
+### Manage
+
+- **Downloads**: **Original file**, **Current chapter audio**, and **Full
+  generated audio**.
+- **Book actions**: **Move to archive** / **Restore to main list**, **Delete
+  all audio** (keeps original book and saved research, clears auto-narration
+  flag), and two-click confirmed **Delete book** (removes the book, audio,
+  history, and research from this device).
+- **Listening & reading history**: browser-local per-day totals (time listened,
+  time read, rough wpm, event counts) and one-line event log (play/pause,
+  jumps, part transitions, reader position changes, AI questions).
+- **Session log**: page-local diagnostic log with **Clear** (cleared on reload).
+- Like every page, Books reports only anonymous active-time usage statistics to
+  its own server, never book text or queries (see [product-goals.md](product-goals.md)).
 
 ## Pitch test panel (shared)
 

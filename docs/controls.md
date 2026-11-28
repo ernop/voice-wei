@@ -115,22 +115,24 @@ that was executed:
 | `save-api-key-btn`, `api-key-action-btn`, `close-settings-btn`, `clear-log-btn` (Books markup only) | `panel-action-btn` (+ `.danger`) |
 | `model-selector` (Books' selects) | renamed `books-select` so the retired player dialect name stays dead |
 
-Books' OpenAI voice/model `<select>`s stay (dynamic lists; the declared
-exception in architecture.md). The Listen card's transport is the shared
-media player (`media-player.js` / `media-player.css`, a deliberately distinct
-surface in architecture.md), themed in ebook.css only through its `--mp-*`
-variables: 58px tap targets for driving (`--mp-control-size`), white text, the
-green accent. Its volume slider is the one range input on Books, allowed by
-`tests/test-controls.js` because it shows its notches, both end values and the
-current value (owner display rule 5). AI Research is its
-own blue-bordered card immediately after Listen, with a full-width
-`primary-btn` launch, `primary-btn` Research submit, and `panel-action-btn`
-Close / answer navigation controls. Seven compact answer buttons cover
-page/paragraph/sentence backward and forward with Play centered. Saved research
-rows use the existing panel vocabulary. The sticky reader toolbar adds explicit
-Go to latest read / Go to playing section actions. Normal audio controls are
-chapter-level; audio-part generation/download/deletion and markers are grouped
-inside collapsed Advanced/Audio details. No new button dialect is introduced.
+Books' OpenAI voice/model/accent/style `<select>`s stay (`books-select`, the
+dynamic-list exception in architecture.md; the former `Book TOC` `<select>` is
+retired). Every text/search/URL/API-key input and textarea uses `.text-input`,
+every on/off toggle uses `.display-toggle` (Keep 1h ahead, Read AI Research
+answers aloud), Active/Archive shelf scope and Contents/Read/Research/Manage
+workspace views use `.segment-row` of `.vf-btn` chips, and narration speed uses
+`.step-field`. The Listen bar embeds the shared media player (`media-player.js`
+/ `media-player.css`), themed in `ebook.css` only via `--mp-*` variables (58px
+driving targets, white text, green accent); its notched volume slider is the
+only range input on Books. Bookshelf rows, Contents chapter rows, Saved
+research rows, history rows, and URL import link rows are all one line per row,
+with fluid widths and no gray or dimmed text. AI Research lives in its own
+dedicated workspace view (reached via the top **Ask AI** button or the
+**Research** tab) with `primary-btn` submit and Play, plus `panel-action-btn`
+for the 6 answer navigation controls. Downloads, archive/delete, history, and
+the session log live in the **Manage** view; per-part controls and chunk dots
+sit inside collapsed **Advanced audio parts** under **Contents**. No new button
+dialect is introduced.
 
 ## Other pages
 

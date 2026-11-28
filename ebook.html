@@ -4,79 +4,78 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Voice-Wei Books: local ebook reader, audiobook generator, and MP3 player">
+    <meta name="description" content="Voice-Wei Books: local ebook library, chapter reader, audiobook generator, and MP3 player">
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Books - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=389">
-    <link rel="stylesheet" href="practice-controls.css?v=389">
-    <link rel="stylesheet" href="media-player.css?v=389">
-    <link rel="stylesheet" href="ebook.css?v=389">
+    <link rel="stylesheet" href="style.css?v=390">
+    <link rel="stylesheet" href="practice-controls.css?v=390">
+    <link rel="stylesheet" href="media-player.css?v=390">
+    <link rel="stylesheet" href="ebook.css?v=390">
 </head>
 
 <body data-page="books" data-settings-button="true">
     <div class="container">
         <header id="siteHeader"></header>
 
-        <div class="settings-panel" id="settingsPanel" style="display: none;">
+        <div class="settings-panel" id="settingsPanel" hidden>
             <h2>Settings</h2>
 
             <div class="setting-item api-key-section">
                 <label for="openaiApiKeyInput">OpenAI API Key:</label>
                 <div class="api-key-status" id="apiKeyStatus"></div>
-                <div class="api-key-input-row" id="apiKeyInputRow" style="display: none;">
-                    <input type="password" id="openaiApiKeyInput" placeholder="sk-..." class="api-key-input" />
-                    <button id="saveApiKeyBtn" class="panel-action-btn">Save</button>
+                <div class="api-key-input-row" id="apiKeyInputRow" hidden>
+                    <input type="password" id="openaiApiKeyInput" placeholder="sk-..." class="text-input api-key-input" />
+                    <button id="saveApiKeyBtn" class="panel-action-btn" type="button">Save</button>
                 </div>
-                <div class="api-key-actions" id="apiKeyActions" style="display: none;">
-                    <button id="showApiKeyBtn" class="panel-action-btn">Show</button>
-                    <button id="changeApiKeyBtn" class="panel-action-btn">Change</button>
-                    <button id="removeApiKeyBtn" class="panel-action-btn danger">Remove</button>
+                <div class="api-key-actions" id="apiKeyActions" hidden>
+                    <button id="showApiKeyBtn" class="panel-action-btn" type="button">Show</button>
+                    <button id="changeApiKeyBtn" class="panel-action-btn" type="button">Change</button>
+                    <button id="removeApiKeyBtn" class="panel-action-btn danger" type="button">Remove</button>
                 </div>
-                <p class="setting-description">Your API key is stored only in this browser's localStorage. It never
-                    leaves your device except to call OpenAI's API directly.</p>
+                <p class="setting-description">Stored only in this browser's localStorage. Sent only to OpenAI.</p>
             </div>
 
             <div class="setting-item">
-                <label class="ai-question-speak-option">
+                <label class="display-toggle">
                     <input type="checkbox" id="settingsSpeakAiAnswersToggle" />
                     <span>Read AI Research answers aloud</span>
                 </label>
                 <p class="setting-description">Uses the browser's native voice after the written answer appears.</p>
             </div>
 
-            <button id="closeSettingsBtn" class="panel-action-btn">Close</button>
+            <button id="closeSettingsBtn" class="panel-action-btn" type="button">Close</button>
         </div>
 
-        <div class="api-key-overlay" id="apiKeyOverlay" style="display: none;">
+        <div class="api-key-overlay" id="apiKeyOverlay" hidden>
             <div class="api-key-overlay-content">
                 <h2>OpenAI API Key Required</h2>
-                <p>Books uses OpenAI text-to-speech to generate local MP3s by chapter. Add your key from <a
+                <p>Books uses OpenAI text-to-speech for chapter audio and Responses API for AI research. Add your key from <a
                         href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>.</p>
                 <div class="api-key-input-row">
-                    <input type="password" id="openaiApiKeyOverlayInput" placeholder="sk-..." class="api-key-input" />
-                    <button id="saveApiKeyOverlayBtn" class="panel-action-btn" type="button">Save</button>
+                    <input type="password" id="openaiApiKeyOverlayInput" placeholder="sk-..." class="text-input api-key-input" />
+                    <button id="saveApiKeyOverlayBtn" class="primary-btn" type="button">Save</button>
                     <button id="closeApiKeyOverlayBtn" class="panel-action-btn" type="button">Close</button>
                 </div>
-                <p class="api-key-privacy-note">The key stays in this browser's localStorage and is sent only to OpenAI.</p>
+                <p class="api-key-privacy-note">Stored only in this browser's localStorage and sent only to OpenAI.</p>
             </div>
         </div>
 
-        <div class="url-import-overlay" id="urlImportOverlay" style="display: none;">
+        <div class="url-import-overlay" id="urlImportOverlay" hidden>
             <div class="url-import-overlay-content">
                 <header class="url-import-header">
-                    <h2>Build a book from the web</h2>
+                    <h2>Import from the web</h2>
                     <p class="url-import-subtitle" id="urlImportSubtitle">Pick which linked pages to include as chapters.</p>
                 </header>
                 <div class="url-import-current" id="urlImportCurrent"></div>
-                <div class="url-import-linktools" id="urlImportLinkTools" style="display: none;">
-                    <input type="search" id="urlImportFilter" class="url-import-filter" placeholder="Filter links by text or URL" />
+                <div class="url-import-linktools" id="urlImportLinkTools" hidden>
+                    <input type="search" id="urlImportFilter" class="text-input url-import-filter" placeholder="Filter links by text or URL" />
                     <button id="urlImportSelectAll" class="panel-action-btn" type="button">Select all</button>
                     <button id="urlImportSelectNone" class="panel-action-btn" type="button">Select none</button>
                     <button id="urlImportInvert" class="panel-action-btn" type="button">Invert</button>
                 </div>
                 <div class="url-import-links" id="urlImportLinks"></div>
-                <div class="url-import-build" id="urlImportBuild" style="display: none;">
+                <div class="url-import-build" id="urlImportBuild" hidden>
                     <div class="url-import-bar"><div class="url-import-bar-fill" id="urlImportBuildFill"></div></div>
                     <div class="url-import-build-status" id="urlImportBuildStatus"></div>
                 </div>
@@ -90,276 +89,326 @@
         <main>
             <div class="status" id="status">Load a saved book or import a new one.</div>
 
-            <section class="books-shell">
-                <aside class="books-library-panel">
-                    <div class="upload-card">
-                        <input type="file" id="fileInput" accept=".txt,.epub,.pdf,.html,.htm" hidden />
-                        <button id="uploadButton" class="primary-btn" type="button">Import book</button>
-                        <p>TXT, EPUB, PDF, HTML. Originals stay on this device in IndexedDB.</p>
-                        <div class="url-import-row">
-                            <input type="url" id="urlInput" class="url-import-input" placeholder="https://example.com/page" inputmode="url" autocomplete="off" />
-                            <button id="importUrlButton" class="panel-action-btn" type="button">Add from web</button>
+            <section class="books-shell" id="booksShell">
+                <!-- Bookshelf (shown when no book is open) -->
+                <section class="books-library-panel" id="booksLibraryPanel" aria-label="Bookshelf">
+                    <div class="shelf-add-bar">
+                        <div class="shelf-add-controls">
+                            <input type="file" id="fileInput" accept=".txt,.epub,.pdf,.html,.htm" hidden />
+                            <button id="uploadButton" class="primary-btn" type="button">Import file</button>
+                            <div class="url-import-row">
+                                <input type="url" id="urlInput" class="text-input url-import-input" placeholder="Paste webpage or PDF URL (https://...)" inputmode="url" autocomplete="off" />
+                                <button id="importUrlButton" class="secondary-btn" type="button">Import URL</button>
+                            </div>
                         </div>
-                        <p>Paste a page URL. Voice-Wei reads it, then lets you pick which of its outbound links to also pull in as chapters.</p>
+                        <p class="shelf-add-note">TXT, EPUB, PDF, HTML, or web pages with optional linked chapters. Stored locally in this browser.</p>
                     </div>
 
-                    <div class="library-toolbar">
-                        <input type="search" id="librarySearch" class="library-search" placeholder="Search titles, authors, and filenames" />
-                        <button id="toggleArchiveViewBtn" class="panel-action-btn" type="button">Show archive</button>
-                        <div class="storage-line">
-                            <span id="storageEstimate">Checking storage...</span>
-                            <span id="storagePersistenceStatus">Keeping storage by default</span>
+                    <div class="shelf-toolbar">
+                        <input type="search" id="librarySearch" class="text-input library-search" placeholder="Search titles, authors, and filenames" aria-label="Search books" />
+                        <div class="segment-row shelf-scope-row" role="group" aria-label="Bookshelf view">
+                            <button id="shelfActiveBtn" class="vf-btn selected" type="button" data-shelf-scope="active">Active</button>
+                            <button id="shelfArchiveBtn" class="vf-btn" type="button" data-shelf-scope="archive">Archive</button>
                         </div>
                     </div>
-                    <div class="library-progress-summary" id="libraryProgressSummary">
-                        <strong>Overall progress</strong>
-                        <span>No books imported yet.</span>
+
+                    <div class="shelf-summary-bar">
+                        <div class="library-progress-summary" id="libraryProgressSummary">
+                            <strong>Bookshelf</strong>
+                            <span>No books imported yet.</span>
+                        </div>
+                        <div class="storage-line">
+                            <span id="storageEstimate">Checking storage...</span>
+                            <span id="storagePersistenceStatus"></span>
+                        </div>
                     </div>
 
                     <div class="saved-book-list" id="savedBookList">
                         <div class="library-empty">No saved books yet.</div>
                     </div>
-                </aside>
+                </section>
 
-                <section class="book-workspace" id="bookWorkspace" style="display: none;">
+                <!-- Open Book Workspace -->
+                <section class="book-workspace" id="bookWorkspace" data-view="contents" hidden>
                     <header class="workspace-header">
-                        <div>
-                            <button id="backToLibraryBtn" class="secondary-btn" type="button">&lt; Bookshelf</button>
+                        <button id="backToLibraryBtn" class="secondary-btn" type="button">&lt; Bookshelf</button>
+                        <div class="workspace-title-block">
                             <h2 id="workspaceTitle">Book Title</h2>
                             <div class="workspace-meta" id="workspaceMeta"></div>
                         </div>
-                        <div class="workspace-actions">
-                            <button id="downloadOriginalBtn" class="panel-action-btn" type="button">Original</button>
-                            <button id="downloadCurrentChapterBtn" class="panel-action-btn" type="button">Current chapter audio</button>
-                            <button id="downloadCombinedBtn" class="panel-action-btn" type="button">Generated book audio</button>
-                            <button id="toggleArchiveCurrentBookBtn" class="panel-action-btn" type="button">Move to archive</button>
-                            <button id="deleteAllAudioBtn" class="panel-action-btn danger" type="button">Delete all audio</button>
-                            <button id="deleteBookBtn" class="panel-action-btn danger" type="button">Delete book</button>
-                        </div>
-                        <details class="audio-parts-advanced">
-                            <summary>Advanced audio parts</summary>
-                            <div>
-                                <button id="generateCurrentChunkBtn" class="panel-action-btn" type="button">Generate one audio part</button>
-                                <button id="downloadCurrentSegmentBtn" class="panel-action-btn" type="button">Current audio part</button>
-                                <button id="downloadAllSegmentsBtn" class="panel-action-btn" type="button">All individual audio files</button>
-                                <button id="deleteCurrentSegmentAudioBtn" class="panel-action-btn danger" type="button">Delete current audio part</button>
-                                <button id="rebuildAudioPlanBtn" class="panel-action-btn danger" type="button">Rebuild sentence-safe audio plan</button>
-                            </div>
-                        </details>
                     </header>
 
-                    <div class="book-progress-card">
-                        <span>Read <strong id="readProgressText">0%</strong></span>
-                        <span>Generated <strong id="generatedProgressText">0 min</strong></span>
-                        <span>Listening <strong id="listeningProgressText">Start</strong></span>
+                    <div class="books-inline-notice is-warn" id="apiKeyMissingBanner" hidden>
+                        <span>OpenAI API key is not set on this device. Audio generation and AI research need an OpenAI key.</span>
+                        <button id="openApiKeyOverlayBtn" class="panel-action-btn" type="button">Add key</button>
                     </div>
 
-                    <div class="workspace-stack">
-                        <aside class="listen-panel">
-                            <div class="generator-card">
-                                <h3>Convert to MP3</h3>
-                                <div class="books-inline-notice is-warn" id="apiKeyMissingBanner" hidden>
-                                    <span>OpenAI API key is not set on this device. Audio generation needs an OpenAI key.</span>
-                                    <button id="openApiKeyOverlayBtn" class="panel-action-btn" type="button">Add key</button>
+                    <section class="listen-bar" aria-label="Listen">
+                        <div class="listen-bar-head">
+                            <div class="listen-bar-now" id="playerNow">No audio selected</div>
+                            <div class="listen-bar-actions">
+                                <button id="playFromProgressBtn" class="primary-btn" type="button">Play</button>
+                                <button id="aiQuestionBtn" class="secondary-btn listen-ai-btn" type="button">Ask AI</button>
+                            </div>
+                        </div>
+                        <div class="listen-player" id="listenPlayer" hidden>
+                            <audio id="audioPlayer" preload="metadata"></audio>
+                        </div>
+                        <div class="books-inline-notice" id="playerNotice" role="status" hidden></div>
+                    </section>
+
+                    <section class="generation-live-bar" id="generationLiveBar" hidden>
+                        <div class="generation-live-head">
+                            <strong id="generationStatus">Idle</strong>
+                            <span id="generationDetail" class="generation-live-detail"></span>
+                            <div class="generation-live-actions">
+                                <button id="cancelGenerationBtn" class="secondary-btn danger" type="button" hidden>Cancel</button>
+                                <button id="dismissGenerationBtn" class="panel-action-btn" type="button" hidden>Dismiss</button>
+                            </div>
+                        </div>
+                        <div class="progress-bar-track">
+                            <div class="progress-bar-fill" id="generationProgressFill"></div>
+                        </div>
+                        <div class="books-inline-notice is-error" id="generationErrorBox" role="alert" hidden></div>
+                    </section>
+
+                    <nav class="workspace-nav" aria-label="Book views">
+                        <div class="segment-row workspace-nav-tabs" id="workspaceNavTabs">
+                            <button id="tabContentsBtn" class="vf-btn selected" type="button" data-books-view="contents">Contents</button>
+                            <button id="tabReadBtn" class="vf-btn" type="button" data-books-view="read">Read</button>
+                            <button id="tabResearchBtn" class="vf-btn" type="button" data-books-view="research">Research</button>
+                            <button id="tabManageBtn" class="vf-btn" type="button" data-books-view="manage">Manage</button>
+                        </div>
+                    </nav>
+
+                    <div class="workspace-split" id="workspaceSplit">
+                        <!-- Table of Contents + Audio Generation -->
+                        <section class="books-pane books-pane-contents" id="booksViewContents" aria-labelledby="tocHeading">
+                            <div class="pane-head">
+                                <h3 id="tocHeading">Contents</h3>
+                                <span class="toc-summary tabular-value" id="tocSummary"></span>
+                            </div>
+
+                            <div class="toc-filter-row" id="tocFilterRow" hidden>
+                                <input type="search" id="tocFilterInput" class="text-input toc-filter-input" placeholder="Filter chapters..." aria-label="Filter chapters" />
+                            </div>
+
+                            <div class="toc-list" id="tocList"></div>
+
+                            <div class="toc-audio-section">
+                                <div class="toc-audio-head">
+                                    <h4>Generate audio</h4>
+                                    <strong id="conversionCostText" class="tabular-value">$0.00 est</strong>
                                 </div>
-                                <div class="voice-config-summary">
-                                    <div>
-                                        <strong>Current voice and settings</strong>
-                                        <span id="currentVoiceSummary">Loading voice settings...</span>
-                                    </div>
-                                    <button id="toggleVoiceConfigBtn" class="panel-action-btn" type="button">Configure voice</button>
-                                </div>
-                                <div class="conversion-options-card" id="voiceConfigPanel" style="display: none;">
-                                    <div class="conversion-options-header">
-                                        <strong>Voice configuration</strong>
-                                        <span>Used for the next MP3 conversion</span>
-                                    </div>
-                                    <div class="conversion-options-grid">
-                                        <label>
-                                            Voice
-                                            <select id="generatorTtsVoice" class="books-select"></select>
-                                        </label>
-                                        <label>
-                                            Model
-                                            <select id="generatorTtsModel" class="books-select"></select>
-                                        </label>
-                                        <p class="conversion-options-wide model-pricing-line" id="generatorModelPricingDescription"></p>
-                                        <div class="step-field">
-                                            <span class="step-label">Speed</span>
-                                            <button class="step-btn" type="button" data-tts-speed-step="-0.1" aria-label="Slow narration down">-</button>
-                                            <span id="generatorTtsSpeedValue" class="step-value">1.0x</span>
-                                            <button class="step-btn" type="button" data-tts-speed-step="0.1" aria-label="Speed narration up">+</button>
-                                        </div>
-                                        <label>
-                                            Accent
-                                            <select id="generatorTtsAccent" class="books-select"></select>
-                                        </label>
-                                        <label>
-                                            Style
-                                            <select id="generatorTtsStyle" class="books-select"></select>
-                                        </label>
-                                        <label class="conversion-options-wide">
-                                            Extra instructions
-                                            <textarea id="generatorTtsInstructions" class="tts-instructions-input" rows="3" placeholder="Example: Read like an attentive audiobook narrator."></textarea>
-                                        </label>
-                                    </div>
-                                    <p class="mp3-status-detail" id="generatorVoiceDescription"></p>
-                                    <div class="voice-samples-card">
-                                        <div class="voice-samples-header">
-                                            <strong>Voice samples</strong>
-                                            <span>Generates a short MP3 through OpenAI</span>
-                                        </div>
-                                        <div class="voice-sample-grid" id="voiceSampleGrid"></div>
-                                        <div class="voice-sample-status" id="voiceSampleStatus">Choose a voice to hear a short sample.</div>
-                                    </div>
-                                </div>
-                                <div class="mp3-status-card" id="mp3StatusCard">
-                                    <div class="mp3-status-header">
-                                        <span>MP3 conversion</span>
-                                        <strong id="generationStatus">Idle</strong>
-                                    </div>
-                                    <div class="progress-bar-track">
-                                        <div class="progress-bar-fill" id="generationProgressFill"></div>
-                                    </div>
-                                    <div class="mp3-status-detail" id="generationDetail">No conversion running</div>
-                                    <div class="books-inline-notice is-error" id="generationErrorBox" role="alert" hidden></div>
-                                </div>
-                                <div class="conversion-status-card">
-                                    <div class="conversion-cost-row">
-                                        <span>Total conversion cost so far</span>
-                                        <strong id="conversionCostText">$0.00 est</strong>
-                                    </div>
-                                    <div id="chapterStatusList" class="chapter-status-list"></div>
-                                </div>
-                                <div class="chapter-generator-row">
-                                    <label for="generationChapterSelect">Book TOC</label>
-                                    <select id="generationChapterSelect" class="chapter-selector"></select>
-                                    <button id="generateSelectedChapterBtn" class="primary-btn" type="button">Selected chapter</button>
-                                </div>
-                                <div class="generator-actions">
-                                    <button id="generatePreviousChapterBtn" class="primary-btn" type="button">-Chapter</button>
-                                    <button id="generateCurrentChapterBtn" class="primary-btn" type="button">Current chapter</button>
-                                    <button id="generateNextChapterBtn" class="primary-btn" type="button">+Chapter</button>
+                                <div class="toc-batch-actions">
+                                    <button id="generateNext15Btn" class="secondary-btn" type="button">+15 min</button>
+                                    <button id="generateNext60Btn" class="secondary-btn" type="button">+1 hour</button>
                                     <button id="generateAllBtn" class="primary-btn" type="button">Whole book</button>
-                                    <button id="generateNext15Btn" class="primary-btn" type="button">+15 min</button>
-                                    <button id="generateNext60Btn" class="primary-btn" type="button">+1 hour</button>
-                                </div>
-                                <button id="cancelGenerationBtn" class="secondary-btn danger generation-cancel-btn" type="button">Cancel MP3 conversion</button>
-                                <label class="ahead-toggle">
-                                    <input type="checkbox" id="autoGenerateAheadToggle" />
-                                    <span>Keep about 1 hour generated ahead while listening</span>
-                                </label>
-                            </div>
-
-                            <div class="player-card">
-                                <h3>Listen</h3>
-                                <div class="player-now" id="playerNow">No MP3 selected</div>
-                                <div class="listen-player" id="listenPlayer" hidden>
-                                    <audio id="audioPlayer" preload="metadata"></audio>
-                                </div>
-                                <div class="player-actions">
-                                    <button id="playFromProgressBtn" class="primary-btn" type="button">Play from progress</button>
-                                    <button id="showHistoryBtn" class="panel-action-btn" type="button">History</button>
-                                </div>
-                                <div class="books-inline-notice" id="playerNotice" role="status" hidden></div>
-                                <div class="player-key-hint">Keyboard: Space plays and pauses, Left/Right move 5 s, J/L 10 s, Shift+P/Shift+N the previous or next part, ? lists every key. Book text never auto-scrolls while audio plays.</div>
-                                <div class="history-panel" id="historyPanel" style="display: none;">
-                                    <div class="history-header">
-                                        <strong>Listening history</strong>
-                                        <button id="hideHistoryBtn" class="panel-action-btn" type="button">Hide</button>
-                                    </div>
-                                    <div id="historySummary" class="history-summary"></div>
-                                    <div id="historyList" class="history-list"></div>
-                                </div>
-                            </div>
-
-                            <section class="ai-research-card" aria-labelledby="aiResearchTitle">
-                                <header class="ai-research-heading">
-                                    <div>
-                                        <span class="ai-research-eyebrow">AI RESEARCH</span>
-                                        <h3 id="aiResearchTitle">Ask about what you are hearing</h3>
-                                        <p>Deep web research using the complete current book context for the audio you are hearing.</p>
-                                    </div>
-                                    <span class="ai-research-route" id="aiResearchRoute">OpenAI Responses API · GPT-5.6 Sol · reasoning high · web + image search</span>
-                                </header>
-                                <button id="aiQuestionBtn" class="primary-btn ai-question-launch-btn" type="button">
-                                    <span class="button-text">AI question</span>
-                                </button>
-                                <div class="ai-question-panel" id="aiQuestionPanel" style="display: none;">
-                                    <div class="ai-question-header">
-                                        <div>
-                                            <strong>Research request</strong>
-                                            <span id="aiQuestionContextLabel">The full current audio context will be sent.</span>
-                                        </div>
-                                        <button id="closeAiQuestionBtn" class="panel-action-btn" type="button">Close</button>
-                                    </div>
-                                    <label class="ai-question-field" for="aiQuestionInput">
-                                        Your question
-                                        <textarea id="aiQuestionInput" rows="3" placeholder="Ask about what you were just hearing"></textarea>
+                                    <label class="display-toggle">
+                                        <input type="checkbox" id="autoGenerateAheadToggle" />
+                                        <span>Keep 1h ahead</span>
                                     </label>
-                                    <details class="ai-question-context" open>
-                                        <summary>Full request sent around the book text</summary>
-                                        <pre id="aiQuestionRequestPreview"></pre>
-                                    </details>
-                                    <details class="ai-question-context">
-                                        <summary>Exact book text sent separately</summary>
-                                        <div id="aiQuestionContextText"></div>
-                                    </details>
-                                    <div class="ai-question-submit-row">
-                                        <label class="ai-question-speak-option">
-                                            <input type="checkbox" id="speakAiAnswersToggle" />
-                                            <span>Read answer aloud when it returns</span>
-                                        </label>
-                                        <button id="askAiQuestionBtn" class="primary-btn" type="button">Research</button>
-                                    </div>
-                                    <div class="ai-question-flight">
-                                        <span id="aiQuestionStatus" class="ai-question-status">Type a question and press Research.</span>
-                                        <strong id="aiQuestionElapsed" class="ai-question-elapsed" style="display: none;">0s</strong>
-                                    </div>
-                                    <section id="aiQuestionAnswer" class="ai-question-answer" style="display: none;" aria-live="polite">
-                                        <header class="ai-answer-header">
-                                            <strong>Research answer</strong>
-                                        </header>
-                                        <div class="ai-answer-navigation" id="aiAnswerNavigation">
-                                            <button class="panel-action-btn" type="button" data-ai-answer-nav="page-back">Page −</button>
-                                            <button class="panel-action-btn" type="button" data-ai-answer-nav="paragraph-back">Para −</button>
-                                            <button class="panel-action-btn" type="button" data-ai-answer-nav="sentence-back">Sent −</button>
-                                            <button id="repeatAiAnswerBtn" class="primary-btn ai-answer-play-btn" type="button" aria-label="Play answer aloud">Play</button>
-                                            <button class="panel-action-btn" type="button" data-ai-answer-nav="sentence-forward">Sent +</button>
-                                            <button class="panel-action-btn" type="button" data-ai-answer-nav="paragraph-forward">Para +</button>
-                                            <button class="panel-action-btn" type="button" data-ai-answer-nav="page-forward">Page +</button>
-                                        </div>
-                                        <div id="aiQuestionAnswerText" class="ai-question-answer-text"></div>
-                                        <div id="aiQuestionSources" class="ai-question-sources" style="display: none;"></div>
-                                        <div id="aiQuestionImages" class="ai-question-images" style="display: none;"></div>
-                                    </section>
                                 </div>
-                                <details class="ai-research-history">
-                                    <summary>Saved research <span id="aiResearchHistoryCount">0</span></summary>
-                                    <div id="aiResearchHistoryList" class="ai-research-history-list"></div>
-                                </details>
-                            </section>
-                        </aside>
 
-                        <section class="reader-panel">
-                            <div class="reader-toolbar">
-                                <input type="search" id="readerSearch" class="reader-search" placeholder="Search this book's contents" />
-                                <button id="readerSearchClearBtn" class="panel-action-btn" type="button">Clear</button>
-                                <button id="goToLatestReadBtn" class="panel-action-btn" type="button">Go to latest read</button>
-                                <button id="goToPlayingSectionBtn" class="panel-action-btn" type="button">Go to playing section</button>
-                                <button id="readerFullscreenBtn" class="panel-action-btn" type="button">Fullscreen</button>
+                                <details class="books-disclosure" id="voiceConfigDetails">
+                                    <summary>
+                                        <span class="disclosure-title">Voice settings</span>
+                                        <span class="disclosure-summary-value" id="currentVoiceSummary">Loading...</span>
+                                    </summary>
+                                    <div class="books-disclosure-body">
+                                        <div class="conversion-options-grid">
+                                            <label>
+                                                Voice
+                                                <select id="generatorTtsVoice" class="books-select"></select>
+                                            </label>
+                                            <label>
+                                                Model
+                                                <select id="generatorTtsModel" class="books-select"></select>
+                                            </label>
+                                            <p class="conversion-options-wide model-pricing-line" id="generatorModelPricingDescription"></p>
+                                            <div class="step-field">
+                                                <span class="step-label">Narration speed</span>
+                                                <button class="step-btn" type="button" data-tts-speed-step="-0.1" aria-label="Slow narration down">-</button>
+                                                <span id="generatorTtsSpeedValue" class="step-value">1x</span>
+                                                <button class="step-btn" type="button" data-tts-speed-step="0.1" aria-label="Speed narration up">+</button>
+                                            </div>
+                                            <label>
+                                                Accent
+                                                <select id="generatorTtsAccent" class="books-select"></select>
+                                            </label>
+                                            <label>
+                                                Style
+                                                <select id="generatorTtsStyle" class="books-select"></select>
+                                            </label>
+                                            <label class="conversion-options-wide">
+                                                Extra instructions
+                                                <textarea id="generatorTtsInstructions" class="text-input tts-instructions-input" rows="2" placeholder="Example: Read like an attentive audiobook narrator."></textarea>
+                                            </label>
+                                        </div>
+                                        <p class="voice-help-line" id="generatorVoiceDescription"></p>
+                                        <div class="voice-samples-card">
+                                            <div class="voice-samples-header">
+                                                <strong>Voice samples</strong>
+                                                <span>Short MP3 via OpenAI</span>
+                                            </div>
+                                            <div class="voice-sample-grid" id="voiceSampleGrid"></div>
+                                            <div class="voice-sample-status" id="voiceSampleStatus">Choose a voice to hear a short sample.</div>
+                                        </div>
+                                    </div>
+                                </details>
+
+                                <details class="books-disclosure" id="advancedAudioDetails">
+                                    <summary>
+                                        <span class="disclosure-title">Advanced audio parts</span>
+                                        <span class="disclosure-summary-value tabular-value" id="advancedPartsSummary"></span>
+                                    </summary>
+                                    <div class="books-disclosure-body">
+                                        <div class="advanced-part-actions">
+                                            <button id="generateCurrentChunkBtn" class="panel-action-btn" type="button">Generate 1 part</button>
+                                            <button id="downloadCurrentSegmentBtn" class="panel-action-btn" type="button">Download current part</button>
+                                            <button id="downloadAllSegmentsBtn" class="panel-action-btn" type="button">Download all parts</button>
+                                            <button id="deleteCurrentSegmentAudioBtn" class="panel-action-btn danger" type="button">Delete current part</button>
+                                            <button id="rebuildAudioPlanBtn" class="panel-action-btn danger" type="button">Rebuild audio plan</button>
+                                        </div>
+                                        <div class="advanced-parts-list" id="advancedPartsList"></div>
+                                    </div>
+                                </details>
                             </div>
-                            <div id="readerView" class="reader-view"></div>
                         </section>
+
+                        <!-- One-Chapter-at-a-Time Reader -->
+                        <section class="books-pane books-pane-read" id="booksViewRead" aria-label="Reader">
+                            <div class="reader-toolbar">
+                                <div class="reader-nav-group">
+                                    <button id="readerShowTocBtn" class="panel-action-btn reader-toc-btn" type="button">Contents</button>
+                                    <button id="readerPrevChapterBtn" class="panel-action-btn" type="button">&larr; Prev</button>
+                                    <span class="reader-chapter-pos tabular-value" id="readerChapterPos">Chapter 1 of 1</span>
+                                    <button id="readerNextChapterBtn" class="panel-action-btn" type="button">Next &rarr;</button>
+                                </div>
+                                <div class="reader-jump-group">
+                                    <button id="goToLatestReadBtn" class="panel-action-btn" type="button">Latest read</button>
+                                    <button id="goToPlayingSectionBtn" class="panel-action-btn" type="button">Playing</button>
+                                    <button id="readerFullscreenBtn" class="panel-action-btn" type="button">Fullscreen</button>
+                                </div>
+                            </div>
+                            <div class="reader-search-bar">
+                                <input type="search" id="readerSearch" class="text-input reader-search" placeholder="Search whole book..." aria-label="Search whole book" />
+                                <button id="readerSearchClearBtn" class="panel-action-btn" type="button" hidden>Clear</button>
+                            </div>
+                            <div class="reader-search-results" id="readerSearchResults" hidden></div>
+                            <article id="readerView" class="reader-view"></article>
+                            <footer class="reader-chapter-footer" id="readerChapterFooter">
+                                <button id="readerFooterPrevBtn" class="secondary-btn" type="button">&larr; Previous chapter</button>
+                                <button id="readerFooterAudioBtn" class="panel-action-btn" type="button">Play chapter</button>
+                                <button id="readerFooterNextBtn" class="secondary-btn" type="button">Next chapter &rarr;</button>
+                            </footer>
+                        </section>
+                    </div>
+
+                    <!-- AI Research View -->
+                    <section class="books-pane books-pane-research" id="booksViewResearch" aria-labelledby="aiResearchTitle" hidden>
+                        <header class="ai-research-heading">
+                            <div>
+                                <h3 id="aiResearchTitle">AI Research</h3>
+                                <p id="aiQuestionContextLabel">The full current audio context will be sent.</p>
+                            </div>
+                            <span class="ai-research-route" id="aiResearchRoute">OpenAI Responses API · GPT-5.6 Sol · reasoning high · web + image search</span>
+                        </header>
+
+                        <div class="ai-question-form">
+                            <label class="ai-question-field" for="aiQuestionInput">
+                                Your question
+                                <textarea id="aiQuestionInput" class="text-input" rows="3" placeholder="Ask about what you were just hearing"></textarea>
+                            </label>
+
+                            <div class="ai-question-submit-row">
+                                <label class="display-toggle">
+                                    <input type="checkbox" id="speakAiAnswersToggle" />
+                                    <span>Read answer aloud when it returns</span>
+                                </label>
+                                <button id="askAiQuestionBtn" class="primary-btn" type="button">Research</button>
+                            </div>
+
+                            <div class="ai-question-flight">
+                                <span id="aiQuestionStatus" class="ai-question-status">Type a question and press Research.</span>
+                                <strong id="aiQuestionElapsed" class="ai-question-elapsed tabular-value" hidden>0s</strong>
+                            </div>
+
+                            <details class="books-disclosure ai-question-context">
+                                <summary><span class="disclosure-title">Full request sent around the book text</span></summary>
+                                <div class="books-disclosure-body">
+                                    <pre id="aiQuestionRequestPreview"></pre>
+                                </div>
+                            </details>
+
+                            <details class="books-disclosure ai-question-context">
+                                <summary><span class="disclosure-title">Exact book text sent separately</span></summary>
+                                <div class="books-disclosure-body">
+                                    <div id="aiQuestionContextText"></div>
+                                </div>
+                            </details>
+
+                            <section id="aiQuestionAnswer" class="ai-question-answer" hidden aria-live="polite">
+                                <header class="ai-answer-header">
+                                    <h4>Research answer</h4>
+                                </header>
+                                <div class="ai-answer-navigation" id="aiAnswerNavigation">
+                                    <button class="panel-action-btn" type="button" data-ai-answer-nav="page-back">Page &minus;</button>
+                                    <button class="panel-action-btn" type="button" data-ai-answer-nav="paragraph-back">Para &minus;</button>
+                                    <button class="panel-action-btn" type="button" data-ai-answer-nav="sentence-back">Sent &minus;</button>
+                                    <button id="repeatAiAnswerBtn" class="primary-btn ai-answer-play-btn" type="button" aria-label="Play answer aloud">Play</button>
+                                    <button class="panel-action-btn" type="button" data-ai-answer-nav="sentence-forward">Sent +</button>
+                                    <button class="panel-action-btn" type="button" data-ai-answer-nav="paragraph-forward">Para +</button>
+                                    <button class="panel-action-btn" type="button" data-ai-answer-nav="page-forward">Page +</button>
+                                </div>
+                                <div id="aiQuestionAnswerText" class="ai-question-answer-text"></div>
+                                <div id="aiQuestionSources" class="ai-question-sources" hidden></div>
+                                <div id="aiQuestionImages" class="ai-question-images" hidden></div>
+                            </section>
+                        </div>
+
+                        <div class="ai-research-history-section">
+                            <h4>Saved research (<span id="aiResearchHistoryCount" class="tabular-value">0</span>)</h4>
+                            <div id="aiResearchHistoryList" class="ai-research-history-list"></div>
+                        </div>
+                    </section>
+
+                    <!-- Manage View: Downloads, History, Maintenance, Log -->
+                    <section class="books-pane books-pane-manage" id="booksViewManage" aria-label="Manage book" hidden>
+                        <div class="manage-grid">
+                            <div class="manage-card">
+                                <h3>Downloads</h3>
+                                <div class="manage-actions">
+                                    <button id="downloadOriginalBtn" class="secondary-btn" type="button">Original file</button>
+                                    <button id="downloadCurrentChapterBtn" class="secondary-btn" type="button">Current chapter audio</button>
+                                    <button id="downloadCombinedBtn" class="secondary-btn" type="button">Full generated audio</button>
+                                </div>
+                            </div>
+
+                            <div class="manage-card">
+                                <h3>Book actions</h3>
+                                <div class="manage-actions">
+                                    <button id="toggleArchiveCurrentBookBtn" class="secondary-btn" type="button">Move to archive</button>
+                                    <button id="deleteAllAudioBtn" class="secondary-btn danger" type="button">Delete all audio</button>
+                                    <button id="deleteBookBtn" class="secondary-btn danger" type="button">Delete book</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="manage-card">
+                            <h3>Listening &amp; reading history</h3>
+                            <div id="historySummary" class="history-summary"></div>
+                            <div id="historyList" class="history-list"></div>
+                        </div>
 
                         <div class="log-container compact-log" id="logContainer">
                             <div class="log-header">
-                                <span class="log-label">Log</span>
+                                <span class="log-label">Session log</span>
                                 <button id="clearLogBtn" class="panel-action-btn" type="button">Clear</button>
                             </div>
                             <div class="log-content" id="logContent"></div>
                         </div>
-                    </div>
+                    </section>
                 </section>
             </section>
 
@@ -372,23 +421,23 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="dev-error-monitor.js?v=389"></script>
-    <script src="fuseki-stats.js?v=389"></script>
-    <script src="usage-stats.js?v=389"></script>
-    <script src="app-version.js?v=389"></script>
-    <script src="storage-keys.js?v=389"></script>
-    <script src="audio-volume.js?v=389"></script>
-    <script src="settings-store.js?v=389"></script>
-    <script src="api-keys-store.js?v=389"></script>
-    <script src="voice-output.js?v=389"></script>
-    <script src="shared-header.js?v=389"></script>
-    <script src="media-player.js?v=389"></script>
-    <script src="html-escape.js?v=389"></script>
-    <script src="ebook-storage.js?v=389"></script>
-    <script src="ebook-parse.js?v=389"></script>
-    <script src="ebook-tts.js?v=389"></script>
-    <script src="ebook-research.js?v=389"></script>
-    <script src="ebook.js?v=389"></script>
+    <script src="dev-error-monitor.js?v=390"></script>
+    <script src="fuseki-stats.js?v=390"></script>
+    <script src="usage-stats.js?v=390"></script>
+    <script src="app-version.js?v=390"></script>
+    <script src="storage-keys.js?v=390"></script>
+    <script src="audio-volume.js?v=390"></script>
+    <script src="settings-store.js?v=390"></script>
+    <script src="api-keys-store.js?v=390"></script>
+    <script src="voice-output.js?v=390"></script>
+    <script src="shared-header.js?v=390"></script>
+    <script src="media-player.js?v=390"></script>
+    <script src="html-escape.js?v=390"></script>
+    <script src="ebook-storage.js?v=390"></script>
+    <script src="ebook-parse.js?v=390"></script>
+    <script src="ebook-tts.js?v=390"></script>
+    <script src="ebook-research.js?v=390"></script>
+    <script src="ebook.js?v=390"></script>
 </body>
 
 </html>
