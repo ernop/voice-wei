@@ -238,6 +238,12 @@ interface Window {
 
     normalizeNoteName?: (spoken: string | null | undefined) => string | null;
     normalizeModifier?: (spoken: string | null | undefined) => string | null;
+    lamejs?: {
+        Mp3Encoder: new (channels: number, samplerate: number, kbps: number) => {
+            encodeBuffer(left: Int16Array, right?: Int16Array): Int8Array;
+            flush(): Int8Array;
+        };
+    };
 }
 
 interface FindPuzzleBoard {

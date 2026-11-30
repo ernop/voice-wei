@@ -28,12 +28,18 @@ const StorageKeys = Object.freeze({
     PLAYER_LYRICS_CACHE: 'voice-wei:player-lyrics-cache',
     PLAYER_LYRICS_VIEW: 'voice-wei:player-lyrics-view',
     EBOOK_SETTINGS: 'voice-wei:ebook-settings',
+    EBOOK_VOICES: 'voice-wei:ebook-voices',
     // Retired with the Articles tab (removed 2026-10-06). The key remains
     // registered so the name stays reserved; nothing reads or writes it.
     ARTICLES_SETTINGS: 'voice-wei:articles-settings',
     PRACTICE_PROGRESS: 'voice-wei:practice-progress',
     API_CLAUDE: 'voice-wei:api-key:claude',
     API_OPENAI: 'voice-wei:api-key:openai',
+    API_GEMINI: 'voice-wei:api-key:gemini',
+    API_ELEVENLABS: 'voice-wei:api-key:elevenlabs',
+    API_INWORLD: 'voice-wei:api-key:inworld',
+    API_DEEPGRAM: 'voice-wei:api-key:deepgram',
+    API_CARTESIA: 'voice-wei:api-key:cartesia',
     COOLNESS_LAB: 'voice-wei:coolness-lab',
     GAMES_FIND: 'voice-wei:games-find',
     PANEL_SCALES_SING: 'voice-wei:panel:scales-sing',

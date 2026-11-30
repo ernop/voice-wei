@@ -1,0 +1,14 @@
+id: no-retired-openai-tts
+message: OpenAI /v1/audio/speech (gpt-4o-mini-tts, tts-1, tts-1-hd) was removed from Books ahead of its January 6, 2027 shutdown; use the six phone-ready providers in ebook-tts.js instead.
+severity: error
+language: javascript
+files:
+  - "**/*.js"
+ignores:
+  - "**/tests/**"
+rule:
+  any:
+    - pattern: fetch('https://api.openai.com/v1/audio/speech', $$$ARGS)
+    - kind: string_fragment
+      regex: "api\\.openai\\.com/v1/audio/speech"
+note: "Books retired OpenAI TTS in favor of Gemini 3.8, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, and on-phone Kokoro-82M. OpenAI remains only for Books AI Research (/v1/responses)."

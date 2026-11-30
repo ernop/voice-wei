@@ -10,7 +10,7 @@ const LISTEN_HISTORY_INTERVAL_MS = 30000;
 // Direct Books link: ebook.html?url=<encoded page address>
 const BOOKS_LINK_URL_PARAM = 'url';
 // A page added by a Books link narrates automatically only up to this duration,
-// because anyone can craft a link and narration bills the saved OpenAI key.
+// because anyone can craft a link and narration bills the saved narration key.
 const LINKED_PAGE_NARRATION_MAX_SECONDS = 3 * 60 * 60;
 const SEEK_HISTORY_ACTIONS = Object.freeze({
     scale: 'seek-bar',
@@ -66,8 +66,10 @@ class BooksController {
         this.viewedSectionId = '';
         /** @type {BooksSettings} */
         this.settings = { ...BOOKS_SETTINGS_DEFAULTS };
-        /** @type {string | null} */
-        this.apiKey = null;
+        /** @type {Record<string, TtsVoiceSpec[]>} */
+        this.extraVoicesByProvider = {};
+        /** @type {ApiKeyProvider} */
+        this.apiKeyOverlayProvider = 'gemini';
 
         // Bookshelf & search state
         this.showArchivedBooks = false;
@@ -122,6 +124,21 @@ class BooksController {
         /** @type {string | null} */
         this.voiceSampleVoice = null;
 
+        // 1-minute audition comparator
+        /** @type {'chapter' | 'sample'} */
+        this.auditionSource = 'sample';
+        this.auditionRunning = false;
+        /** @type {AbortController | null} */
+        this.auditionAbort = null;
+        /** @type {Record<string, { state: 'idle' | 'generating' | 'done' | 'error', statusText: string, blob: Blob | null, sizeBytes: number, durationSec: number, elapsedMs: number, convertedFrom: string | null, settings: BooksSettings | null }>} */
+        this.auditions = {};
+        /** @type {HTMLAudioElement | null} */
+        this.auditionAudio = null;
+        /** @type {string | null} */
+        this.auditionAudioUrl = null;
+        /** @type {string | null} */
+        this.auditionPlayingProvider = null;
+
         // Pending actions & armed destructive confirmations
         /** @type {(() => void) | null} */
         this.pendingActionAfterApiKey = null;
@@ -160,9 +177,12 @@ class BooksController {
     }
 
     async init() {
-        this.loadApiKey();
+        this.loadExtraVoices();
         this.loadSettings();
+        this.initAuditions();
         this.setupUI();
+        this.updateApiKeyUI();
+        this.renderAuditionBench();
         await this.setupStorage();
         await this.addLinkedPage();
     }
@@ -187,23 +207,40 @@ class BooksController {
     }
 
     // =========================================================================
-    // API KEY & SETTINGS
+    // API KEYS & SETTINGS
     // =========================================================================
 
-    loadApiKey() {
-        const storedKey = ApiKeysStore.get('openai');
-        if (storedKey && storedKey.length > 10) {
-            this.apiKey = storedKey;
-            this.updateApiKeyUI(true);
-        } else {
-            this.updateApiKeyUI(false);
-        }
+    /** @param {ApiKeyProvider} provider */
+    getProviderApiKey(provider) {
+        return ApiKeysStore.get(provider).trim();
     }
 
-    /** @param {string} apiKey */
-    saveApiKey(apiKey) {
+    /** @param {string} [providerId] */
+    getTtsApiKey(providerId = this.settings.provider) {
+        const keyProvider = BooksTts.apiKeyProviderFor(providerId);
+        return keyProvider ? this.getProviderApiKey(keyProvider) : '';
+    }
+
+    /** @param {string} [providerId] */
+    hasTtsCredentials(providerId = this.settings.provider) {
+        const provider = BooksTts.requireProvider(providerId);
+        return !provider.requiresApiKey || Boolean(this.getTtsApiKey(providerId));
+    }
+
+    getResearchApiKey() {
+        return this.getProviderApiKey('openai');
+    }
+
+    /** @param {ApiKeyProvider} provider */
+    providerKeyLabel(provider) {
+        if (provider === 'openai') return 'OpenAI (AI Research)';
+        return BooksTts.findProvider(provider)?.label || provider;
+    }
+
+    /** @param {ApiKeyProvider} provider @param {string} apiKey */
+    saveProviderApiKey(provider, apiKey) {
         const clean = typeof apiKey === 'string' ? apiKey.trim() : '';
-        if (!clean || clean.length < 10) {
+        if (!clean || clean.length < 8) {
             this.updateStatus('Invalid API key');
             return false;
         }
@@ -211,16 +248,19 @@ class BooksController {
             this.updateStatus('API key cannot contain spaces, line breaks, or special characters');
             return false;
         }
-        ApiKeysStore.set('openai', clean);
-        this.apiKey = clean;
-        this.updateApiKeyUI(true);
+        ApiKeysStore.set(provider, clean);
+        this.updateApiKeyUI();
+        this.renderAuditionBench();
         const pendingAction = this.pendingActionAfterApiKey;
         this.hideApiKeyOverlay(true);
-        this.updateStatus('API key saved');
-        this.log('info', 'OpenAI API key saved');
-        const settingsInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
-        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyOverlayInput'));
-        if (settingsInput) settingsInput.value = '';
+        const label = this.providerKeyLabel(provider);
+        this.updateStatus(`${label} API key saved`);
+        this.log('info', `${label} API key saved`);
+        if (provider === 'openai') {
+            const settingsInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
+            if (settingsInput) settingsInput.value = '';
+        }
+        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('providerApiKeyOverlayInput'));
         if (overlayInput) overlayInput.value = '';
         if (pendingAction) {
             pendingAction();
@@ -230,43 +270,125 @@ class BooksController {
         return true;
     }
 
-    removeApiKey() {
-        ApiKeysStore.remove('openai');
-        this.apiKey = null;
-        this.updateApiKeyUI(false);
-        this.updateStatus('API key removed');
-        this.log('info', 'OpenAI API key removed');
+    /** @param {ApiKeyProvider} provider */
+    removeProviderApiKey(provider) {
+        ApiKeysStore.remove(provider);
+        this.updateApiKeyUI();
+        this.renderAuditionBench();
+        const label = this.providerKeyLabel(provider);
+        this.updateStatus(`${label} API key removed`);
+        this.log('info', `${label} API key removed`);
     }
 
-    /** @param {boolean} hasKey */
-    updateApiKeyUI(hasKey) {
+    updateApiKeyUI() {
+        const activeProvider = BooksTts.requireProvider(this.settings.provider);
+        const hasActiveTtsKey = this.hasTtsCredentials(activeProvider.id);
         const missingBanner = document.getElementById('apiKeyMissingBanner');
-        if (missingBanner) missingBanner.hidden = hasKey;
+        const missingText = document.getElementById('apiKeyMissingText');
+        if (missingBanner) missingBanner.hidden = hasActiveTtsKey;
+        if (missingText && !hasActiveTtsKey) {
+            missingText.textContent = `${activeProvider.label} API key is not set on this device. Audio generation needs a ${activeProvider.label} key (or switch to On-phone Kokoro-82M for free local audio).`;
+        }
+
+        const hasOpenAi = Boolean(this.getResearchApiKey());
         const statusEl = document.getElementById('apiKeyStatus');
         const inputRow = document.getElementById('apiKeyInputRow');
         const actionsRow = document.getElementById('apiKeyActions');
-        if (!statusEl || !inputRow || !actionsRow) return;
-        if (hasKey) {
-            const storedKey = ApiKeysStore.get('openai');
-            statusEl.textContent = `Configured: ${storedKey.substring(0, 7)}...${storedKey.substring(storedKey.length - 4)}`;
-            statusEl.className = 'api-key-status configured';
-            inputRow.hidden = true;
-            actionsRow.hidden = false;
-        } else {
-            statusEl.textContent = 'Not configured';
-            statusEl.className = 'api-key-status not-configured';
-            inputRow.hidden = false;
-            actionsRow.hidden = true;
+        if (statusEl && inputRow && actionsRow) {
+            if (hasOpenAi) {
+                const storedKey = this.getResearchApiKey();
+                statusEl.textContent = `Configured: ${storedKey.substring(0, 7)}...${storedKey.substring(storedKey.length - 4)}`;
+                statusEl.className = 'api-key-status configured';
+                inputRow.hidden = true;
+                actionsRow.hidden = false;
+            } else {
+                statusEl.textContent = 'Not configured';
+                statusEl.className = 'api-key-status not-configured';
+                inputRow.hidden = false;
+                actionsRow.hidden = true;
+            }
         }
+        this.renderProviderKeysSettings();
     }
 
-    /** @param {(() => void) | null} [afterSave] */
-    showApiKeyOverlay(afterSave = null) {
+    renderProviderKeysSettings() {
+        const container = document.getElementById('ttsProviderKeysList');
+        if (!container) return;
+        const providers = BooksTts.providers().filter(item => item.requiresApiKey && item.apiKeyProvider);
+        container.innerHTML = providers.map(provider => {
+            const keyProvider = /** @type {TtsApiKeyProvider} */ (provider.apiKeyProvider);
+            const saved = this.getProviderApiKey(keyProvider);
+            const configured = Boolean(saved);
+            const masked = configured ? `Configured: ${saved.slice(0, 6)}...${saved.slice(-4)}` : 'Not configured';
+            const statusClass = configured ? 'api-key-status configured' : 'api-key-status not-configured';
+            return `
+                <div class="tts-provider-key-row" data-key-provider="${escapeHtml(keyProvider)}">
+                    <div class="tts-provider-key-head">
+                        <strong>${escapeHtml(provider.label)}</strong>
+                        <a class="tts-provider-key-link" href="${escapeHtml(provider.keyUrl)}" target="_blank" rel="noopener">Get key</a>
+                    </div>
+                    <div class="${statusClass}" data-key-status="${escapeHtml(keyProvider)}">${escapeHtml(masked)}</div>
+                    <div class="api-key-input-row" data-key-input-row="${escapeHtml(keyProvider)}"${configured ? ' hidden' : ''}>
+                        <input type="password" data-key-input="${escapeHtml(keyProvider)}" placeholder="${escapeHtml(provider.keyPlaceholder)}" class="text-input api-key-input" />
+                        <button class="panel-action-btn" type="button" data-key-action="save" data-key-provider="${escapeHtml(keyProvider)}">Save</button>
+                    </div>
+                    <div class="api-key-actions" data-key-actions="${escapeHtml(keyProvider)}"${configured ? '' : ' hidden'}>
+                        <button class="panel-action-btn" type="button" data-key-action="show" data-key-provider="${escapeHtml(keyProvider)}">Show</button>
+                        <button class="panel-action-btn" type="button" data-key-action="change" data-key-provider="${escapeHtml(keyProvider)}">Change</button>
+                        <button class="panel-action-btn danger" type="button" data-key-action="remove" data-key-provider="${escapeHtml(keyProvider)}">Remove</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    /**
+     * @param {ApiKeyProvider} [provider]
+     * @param {(() => void) | null} [afterSave]
+     */
+    showApiKeyOverlay(provider = BooksTts.apiKeyProviderFor(this.settings.provider) || 'gemini', afterSave = null) {
+        this.apiKeyOverlayProvider = provider;
         this.pendingActionAfterApiKey = afterSave;
         const overlay = document.getElementById('apiKeyOverlay');
+        const titleEl = document.getElementById('apiKeyOverlayTitle');
+        const descEl = document.getElementById('apiKeyOverlayDescription');
+        const privacyEl = document.getElementById('apiKeyOverlayPrivacy');
+        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('providerApiKeyOverlayInput'));
+
+        if (provider === 'openai') {
+            if (titleEl) titleEl.textContent = 'OpenAI API Key Required (AI Research)';
+            if (descEl) {
+                descEl.textContent = 'Books AI Research uses OpenAI Responses API (GPT-5.6 Sol). Add your key from ';
+                const link = document.createElement('a');
+                link.href = 'https://platform.openai.com/api-keys';
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = 'platform.openai.com';
+                descEl.append(link, '.');
+            }
+            if (overlayInput) overlayInput.placeholder = 'sk-...';
+            if (privacyEl) privacyEl.textContent = "Stored only in this browser's localStorage and sent only to OpenAI.";
+        } else {
+            const spec = BooksTts.requireProvider(provider);
+            if (titleEl) titleEl.textContent = `${spec.label} API Key Required`;
+            if (descEl) {
+                descEl.textContent = `${spec.keyHint}. Get a key at `;
+                const link = document.createElement('a');
+                link.href = spec.keyUrl;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = spec.keyUrl.replace(/^https?:\/\//, '');
+                descEl.append(link, '.');
+            }
+            if (overlayInput) overlayInput.placeholder = spec.keyPlaceholder || 'Paste API key...';
+            if (privacyEl) privacyEl.textContent = `Stored only in this browser's localStorage and sent directly to ${spec.label}.`;
+        }
+
         if (overlay) overlay.hidden = false;
-        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyOverlayInput'));
-        if (overlayInput) overlayInput.focus();
+        if (overlayInput) {
+            overlayInput.value = '';
+            overlayInput.focus();
+        }
     }
 
     /** @param {boolean} [clearPending] */
@@ -276,10 +398,21 @@ class BooksController {
         if (overlay) overlay.hidden = true;
     }
 
+    loadExtraVoices() {
+        /** @param {unknown} value @returns {value is Record<string, TtsVoiceSpec[]>} */
+        const isVoiceMap = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+        const loaded = SettingsStore.loadJson(StorageKeys.EBOOK_VOICES, /** @type {Record<string, TtsVoiceSpec[]>} */ ({}), isVoiceMap);
+        this.extraVoicesByProvider = loaded || {};
+    }
+
+    saveExtraVoices() {
+        SettingsStore.saveJson(StorageKeys.EBOOK_VOICES, this.extraVoicesByProvider);
+    }
+
     loadSettings() {
         const snapshot = { ...this.settings };
         SettingsStore.load(StorageKeys.EBOOK_SETTINGS, snapshot, BOOKS_SETTINGS_KEYS);
-        this.settings = BooksTts.normalizeSettings(snapshot);
+        this.settings = BooksTts.normalizeSettings(snapshot, this.extraVoicesByProvider);
         this.syncTtsControls();
     }
 
@@ -288,37 +421,57 @@ class BooksController {
     }
 
     syncTtsControls() {
-        this.settings = BooksTts.normalizeSettings(this.settings);
+        this.settings = BooksTts.normalizeSettings(this.settings, this.extraVoicesByProvider);
+        const providerSpec = BooksTts.requireProvider(this.settings.provider);
+        const providerEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsProvider'));
         const modelEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsModel'));
         const voiceEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsVoice'));
+        const customVoiceField = document.getElementById('customVoiceIdField');
+        const customVoiceInput = /** @type {HTMLInputElement | null} */ (document.getElementById('generatorCustomVoiceId'));
+        const catalogRow = document.getElementById('providerCatalogRow');
+        const accentFilterEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('elevenLabsAccentFilter'));
+        const voiceDesignBox = document.getElementById('geminiVoiceDesignBox');
         const accentEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsAccent'));
         const styleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsStyle'));
         const instructionsEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('generatorTtsInstructions'));
         const speedValueEl = document.getElementById('generatorTtsSpeedValue');
 
+        if (providerEl) {
+            providerEl.innerHTML = BooksTts.providers()
+                .map(provider => `<option value="${escapeHtml(provider.id)}">${escapeHtml(provider.label)}</option>`)
+                .join('');
+            providerEl.value = this.settings.provider;
+        }
         if (modelEl) {
-            modelEl.innerHTML = OPENAI_TTS_MODELS
+            const models = BooksTts.modelsForProvider(this.settings.provider);
+            modelEl.innerHTML = models
                 .map(model => `<option value="${escapeHtml(model.id)}">${escapeHtml(model.label)} · ${escapeHtml(model.price)}</option>`)
                 .join('');
             modelEl.value = this.settings.model;
         }
+        const voices = BooksTts.voicesForProvider(this.settings.provider, this.extraVoicesByProvider);
         if (voiceEl) {
-            const voices = BooksTts.voicesForModel(this.settings.model);
             voiceEl.innerHTML = voices
                 .map(voice => `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.label)} - ${escapeHtml(voice.description)}</option>`)
                 .join('');
             voiceEl.value = this.settings.voice;
         }
-        const supportsInstructions = BooksTts.supportsInstructions(this.settings.model);
+        if (customVoiceField) customVoiceField.hidden = !providerSpec.supportsCustomVoiceId;
+        if (customVoiceInput) customVoiceInput.value = this.settings.customVoiceId || '';
+        if (catalogRow) catalogRow.hidden = !providerSpec.supportsCatalogFetch;
+        if (accentFilterEl) accentFilterEl.hidden = providerSpec.id !== 'elevenlabs';
+        if (voiceDesignBox) voiceDesignBox.hidden = !providerSpec.supportsVoiceDesign;
+
+        const supportsInstructions = BooksTts.supportsInstructions(this.settings.provider, this.settings.model);
         if (accentEl) {
-            accentEl.innerHTML = OPENAI_TTS_ACCENTS
+            accentEl.innerHTML = TTS_ACCENTS
                 .map(accent => `<option value="${escapeHtml(accent.id)}">${escapeHtml(accent.label)}</option>`)
                 .join('');
             accentEl.value = this.settings.accent;
             accentEl.disabled = !supportsInstructions;
         }
         if (styleEl) {
-            styleEl.innerHTML = OPENAI_TTS_STYLES
+            styleEl.innerHTML = TTS_STYLES
                 .map(style => `<option value="${escapeHtml(style.id)}">${escapeHtml(style.label)}</option>`)
                 .join('');
             styleEl.value = this.settings.style;
@@ -337,22 +490,28 @@ class BooksController {
             button.disabled = step < 0 ? this.settings.speed <= 0.25 : this.settings.speed >= 4;
         }
 
-        const model = BooksTts.modelFor(this.settings.model);
+        const model = BooksTts.modelFor(this.settings.provider, this.settings.model);
         const pricingEl = document.getElementById('generatorModelPricingDescription');
         if (pricingEl) {
-            pricingEl.textContent = `${model.label}: ${model.price}. Prices are from OpenAI API pricing and may change.`;
+            pricingEl.textContent = `${providerSpec.label} (${model.label}): ${model.price}. ${providerSpec.summary}.`;
         }
         const descEl = document.getElementById('generatorVoiceDescription');
         if (descEl) {
-            const description = VOICE_DESCRIPTIONS[this.settings.voice] || '';
+            const voiceMeta = BooksTts.voiceFor(this.settings.provider, BooksTts.effectiveVoiceId(this.settings), this.extraVoicesByProvider);
+            const voiceLine = this.settings.customVoiceId
+                ? `Using custom voice ID "${this.settings.customVoiceId}".`
+                : (voiceMeta ? `${voiceMeta.label}: ${voiceMeta.description}` : '');
             const note = supportsInstructions
-                ? 'Narration instructions apply to new audio parts.'
-                : 'Narration instructions are disabled for legacy TTS models.';
-            descEl.textContent = `${description} ${note}`;
+                ? 'Accent, style, and extra instructions apply to new audio parts.'
+                : 'This engine uses each voice\'s built-in accent (accent/style prompts are disabled).';
+            descEl.textContent = [voiceLine, note].filter(Boolean).join(' ');
         }
         const summaryEl = document.getElementById('currentVoiceSummary');
-        if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings);
+        if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
+        const hintEl = document.getElementById('voiceSamplesHint');
+        if (hintEl) hintEl.textContent = `Short MP3 via ${providerSpec.shortLabel}`;
         this.renderVoiceSampleButtons();
+        this.renderVoiceMismatchBanner();
     }
 
     /** @param {number} speed */
@@ -361,43 +520,62 @@ class BooksController {
         this.settings.speed = Math.max(0.25, Math.min(4, stepped));
         this.saveSettings();
         this.syncTtsControls();
+        this.renderAuditionPassageInfo();
     }
 
     renderVoiceSampleButtons() {
         const grid = document.getElementById('voiceSampleGrid');
         if (!grid) return;
-        const voices = BooksTts.voicesForModel(this.settings.model);
+        const voices = BooksTts.voicesForProvider(this.settings.provider, this.extraVoicesByProvider);
+        const activeVoice = BooksTts.effectiveVoiceId(this.settings);
         grid.innerHTML = voices.map(voice => {
-            const selected = voice.id === this.settings.voice ? ' selected' : '';
+            const selected = voice.id === activeVoice ? ' selected' : '';
             const playing = voice.id === this.voiceSampleVoice && this.voiceSampleAudio && !this.voiceSampleAudio.paused ? ' playing' : '';
-            return `<button class="vf-btn${selected}${playing}" type="button" data-voice-sample="${escapeHtml(voice.id)}">${escapeHtml(voice.label)}</button>`;
+            return `<button class="vf-btn${selected}${playing}" type="button" data-voice-sample="${escapeHtml(voice.id)}" title="${escapeHtml(voice.description)}">${escapeHtml(voice.label)}</button>`;
         }).join('');
     }
 
     /** @param {string} voice */
     async playVoiceSample(voice) {
-        if (!this.apiKey) {
-            this.showApiKeyOverlay(() => { void this.playVoiceSample(voice); });
-            this.updateStatus('API key required for voice samples');
-            return;
-        }
-        const statusEl = document.getElementById('voiceSampleStatus');
-        const voiceMeta = OPENAI_TTS_VOICES.find(item => item.id === voice);
+        const voiceMeta = BooksTts.voiceFor(this.settings.provider, voice, this.extraVoicesByProvider);
         if (!voiceMeta) return;
-        if (this.voiceSampleAudio && this.voiceSampleVoice === voice && !this.voiceSampleAudio.paused) {
-            this.voiceSampleAudio.pause();
+
+        const wasSamePlaying = Boolean(this.voiceSampleAudio && this.voiceSampleVoice === voice && !this.voiceSampleAudio.paused);
+        this.settings.voice = voice;
+        this.settings.customVoiceId = '';
+        this.saveSettings();
+        this.syncTtsControls();
+        this.renderAuditionBench();
+
+        const statusEl = document.getElementById('voiceSampleStatus');
+        if (wasSamePlaying) {
             this.clearVoiceSampleAudio();
-            if (statusEl) statusEl.textContent = 'Sample stopped.';
+            if (statusEl) statusEl.textContent = `Stopped sample. Selected ${voiceMeta.label}.`;
             this.renderVoiceSampleButtons();
             return;
         }
+        if (!this.hasTtsCredentials(this.settings.provider)) {
+            const keyProvider = BooksTts.apiKeyProviderFor(this.settings.provider) || 'gemini';
+            if (statusEl) statusEl.textContent = `Selected ${voiceMeta.label}. Add your API key to preview.`;
+            this.showApiKeyOverlay(keyProvider, () => { void this.playVoiceSample(voice); });
+            this.updateStatus('API key required for voice samples');
+            return;
+        }
+
+        const bookAudio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        if (bookAudio && !bookAudio.paused) bookAudio.pause();
+        this.stopAuditionAudio();
         this.clearVoiceSampleAudio();
+
         if (statusEl) statusEl.textContent = `Loading ${voiceMeta.label} sample...`;
         this.renderVoiceSampleButtons();
         try {
-            const response = await BooksTts.fetchSpeech(this.apiKey, VOICE_SAMPLE_TEXT, this.settings, null, voice);
-            const audioBlob = await response.blob();
-            this.voiceSampleUrl = URL.createObjectURL(audioBlob);
+            const result = await BooksTts.synthesizeToMp3(VOICE_SAMPLE_TEXT, this.settings, {
+                apiKey: this.getTtsApiKey(this.settings.provider),
+                voiceOverride: voice,
+                onProgress: message => { if (statusEl) statusEl.textContent = message; }
+            });
+            this.voiceSampleUrl = URL.createObjectURL(result.blob);
             this.voiceSampleAudio = new Audio(this.voiceSampleUrl);
             this.voiceSampleAudio.volume = AudioVolume.MEDIA_GAIN;
             this.voiceSampleVoice = voice;
@@ -406,7 +584,7 @@ class BooksController {
                 this.clearVoiceSampleAudio();
                 this.renderVoiceSampleButtons();
             });
-            if (statusEl) statusEl.textContent = `Playing ${voiceMeta.label} sample.`;
+            if (statusEl) statusEl.textContent = `Playing ${voiceMeta.label} sample (${this.formatFileSize(result.blob.size)}).`;
             this.renderVoiceSampleButtons();
             await this.voiceSampleAudio.play();
         } catch (error) {
@@ -442,6 +620,7 @@ class BooksController {
         }
         this.setupApiKeyUI();
         this.setupTtsUI();
+        this.setupAuditionUI();
         this.setupLibraryUI();
         this.setupWorkspaceUI();
         this.setupPlayerUI();
@@ -463,27 +642,71 @@ class BooksController {
     }
 
     setupApiKeyUI() {
+        const providerKeysList = document.getElementById('ttsProviderKeysList');
+        if (providerKeysList) {
+            providerKeysList.addEventListener('click', event => {
+                const target = event.target instanceof HTMLElement ? event.target : null;
+                const button = target?.closest('[data-key-action][data-key-provider]');
+                if (!button) return;
+                const action = button.getAttribute('data-key-action');
+                const provider = /** @type {TtsApiKeyProvider | null} */ (button.getAttribute('data-key-provider'));
+                if (!provider) return;
+                const row = button.closest('[data-key-provider]');
+                if (!row) return;
+                if (action === 'save') {
+                    const input = /** @type {HTMLInputElement | null} */ (row.querySelector(`[data-key-input="${provider}"]`));
+                    if (input) this.saveProviderApiKey(provider, input.value.trim());
+                } else if (action === 'show') {
+                    const statusEl = row.querySelector(`[data-key-status="${provider}"]`);
+                    if (!statusEl) return;
+                    if (button.textContent === 'Show') {
+                        statusEl.textContent = this.getProviderApiKey(provider);
+                        button.textContent = 'Hide';
+                    } else {
+                        this.renderProviderKeysSettings();
+                    }
+                } else if (action === 'change') {
+                    const inputRow = /** @type {HTMLElement | null} */ (row.querySelector(`[data-key-input-row="${provider}"]`));
+                    const actionsRow = /** @type {HTMLElement | null} */ (row.querySelector(`[data-key-actions="${provider}"]`));
+                    if (inputRow) inputRow.hidden = false;
+                    if (actionsRow) actionsRow.hidden = true;
+                } else if (action === 'remove') {
+                    this.removeProviderApiKey(provider);
+                }
+            });
+            providerKeysList.addEventListener('keydown', event => {
+                if (event.key !== 'Enter') return;
+                const target = event.target instanceof HTMLInputElement ? event.target : null;
+                const provider = /** @type {TtsApiKeyProvider | null} */ (target?.getAttribute('data-key-input'));
+                if (provider && target) this.saveProviderApiKey(provider, target.value.trim());
+            });
+        }
+
         const saveBtn = document.getElementById('saveApiKeyBtn');
         const showBtn = document.getElementById('showApiKeyBtn');
         const changeBtn = document.getElementById('changeApiKeyBtn');
         const removeBtn = document.getElementById('removeApiKeyBtn');
         const inputEl = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
         const overlay = document.getElementById('apiKeyOverlay');
-        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyOverlayInput'));
+        const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('providerApiKeyOverlayInput'));
         const overlaySaveBtn = document.getElementById('saveApiKeyOverlayBtn');
         const overlayCloseBtn = document.getElementById('closeApiKeyOverlayBtn');
         const openOverlayBtn = document.getElementById('openApiKeyOverlayBtn');
 
         if (saveBtn && inputEl) {
-            saveBtn.addEventListener('click', () => this.saveApiKey(inputEl.value.trim()));
-            inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') this.saveApiKey(inputEl.value.trim()); });
+            saveBtn.addEventListener('click', () => this.saveProviderApiKey('openai', inputEl.value.trim()));
+            inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') this.saveProviderApiKey('openai', inputEl.value.trim()); });
         }
         if (overlaySaveBtn && overlayInput) {
-            overlaySaveBtn.addEventListener('click', () => this.saveApiKey(overlayInput.value.trim()));
-            overlayInput.addEventListener('keydown', e => { if (e.key === 'Enter') this.saveApiKey(overlayInput.value.trim()); });
+            overlaySaveBtn.addEventListener('click', () => this.saveProviderApiKey(this.apiKeyOverlayProvider, overlayInput.value.trim()));
+            overlayInput.addEventListener('keydown', e => { if (e.key === 'Enter') this.saveProviderApiKey(this.apiKeyOverlayProvider, overlayInput.value.trim()); });
         }
         if (overlayCloseBtn) overlayCloseBtn.addEventListener('click', () => this.hideApiKeyOverlay(true));
-        if (openOverlayBtn) openOverlayBtn.addEventListener('click', () => this.showApiKeyOverlay(null));
+        if (openOverlayBtn) {
+            openOverlayBtn.addEventListener('click', () => {
+                this.showApiKeyOverlay(BooksTts.apiKeyProviderFor(this.settings.provider) || 'gemini', null);
+            });
+        }
         if (overlay) {
             overlay.addEventListener('click', e => { if (e.target === overlay) this.hideApiKeyOverlay(true); });
         }
@@ -492,10 +715,10 @@ class BooksController {
                 const statusEl = document.getElementById('apiKeyStatus');
                 if (!statusEl) return;
                 if (showBtn.textContent === 'Show') {
-                    statusEl.textContent = ApiKeysStore.get('openai');
+                    statusEl.textContent = this.getResearchApiKey();
                     showBtn.textContent = 'Hide';
                 } else {
-                    this.updateApiKeyUI(Boolean(this.apiKey));
+                    this.updateApiKeyUI();
                     showBtn.textContent = 'Show';
                 }
             });
@@ -508,29 +731,55 @@ class BooksController {
                 if (actionsRow) actionsRow.hidden = true;
             });
         }
-        if (removeBtn) removeBtn.addEventListener('click', () => this.removeApiKey());
+        if (removeBtn) removeBtn.addEventListener('click', () => this.removeProviderApiKey('openai'));
     }
 
     setupTtsUI() {
+        const providerEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsProvider'));
         const voiceEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsVoice'));
         const modelEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsModel'));
+        const customVoiceEl = /** @type {HTMLInputElement | null} */ (document.getElementById('generatorCustomVoiceId'));
         const accentEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsAccent'));
         const styleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsStyle'));
         const instructionsEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('generatorTtsInstructions'));
 
+        if (providerEl) {
+            providerEl.addEventListener('change', () => {
+                this.settings.provider = /** @type {TtsProviderId} */ (providerEl.value);
+                this.settings.customVoiceId = '';
+                this.settings = BooksTts.normalizeSettings(this.settings, this.extraVoicesByProvider);
+                this.saveSettings();
+                this.syncTtsControls();
+                this.updateApiKeyUI();
+                this.renderAuditionBench();
+            });
+        }
         if (voiceEl) {
             voiceEl.addEventListener('change', () => {
                 this.settings.voice = voiceEl.value;
+                this.settings.customVoiceId = '';
                 this.saveSettings();
                 this.syncTtsControls();
+                this.renderAuditionBench();
             });
         }
         if (modelEl) {
             modelEl.addEventListener('change', () => {
                 this.settings.model = modelEl.value;
-                this.settings = BooksTts.normalizeSettings(this.settings);
+                this.settings = BooksTts.normalizeSettings(this.settings, this.extraVoicesByProvider);
                 this.saveSettings();
                 this.syncTtsControls();
+                this.renderAuditionBench();
+            });
+        }
+        if (customVoiceEl) {
+            customVoiceEl.addEventListener('input', () => {
+                this.settings.customVoiceId = customVoiceEl.value.trim();
+                this.saveSettings();
+                const summaryEl = document.getElementById('currentVoiceSummary');
+                if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
+                this.renderVoiceMismatchBanner();
+                this.renderAuditionBench();
             });
         }
         for (const button of document.querySelectorAll('[data-tts-speed-step]')) {
@@ -544,6 +793,7 @@ class BooksController {
                 this.settings.accent = accentEl.value;
                 this.saveSettings();
                 this.syncTtsControls();
+                this.renderAuditionBench();
             });
         }
         if (styleEl) {
@@ -551,6 +801,7 @@ class BooksController {
                 this.settings.style = styleEl.value;
                 this.saveSettings();
                 this.syncTtsControls();
+                this.renderAuditionBench();
             });
         }
         if (instructionsEl) {
@@ -558,7 +809,8 @@ class BooksController {
                 this.settings.instructions = instructionsEl.value;
                 this.saveSettings();
                 const summaryEl = document.getElementById('currentVoiceSummary');
-                if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings);
+                if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
+                this.renderVoiceMismatchBanner();
             });
         }
         const voiceSampleGrid = document.getElementById('voiceSampleGrid');
@@ -569,6 +821,527 @@ class BooksController {
                 if (voice) void this.playVoiceSample(voice);
             });
         }
+        this.bindButton('loadProviderVoicesBtn', () => this.loadProviderVoicesFromApi());
+        this.bindButton('createGeminiVoiceBtn', () => this.createGeminiDesignedVoice());
+        this.bindButton('regenerateChapterBtn', () => this.regenerateViewedOrListeningChapter());
+        this.bindButton('regenerateBookBtn', () => this.regenerateEntireBook());
+        this.bindButton('jumpToCompareVoicesBtn', () => this.jumpToVoiceCompare());
+    }
+
+    async loadProviderVoicesFromApi() {
+        const provider = BooksTts.requireProvider(this.settings.provider);
+        const statusEl = document.getElementById('providerCatalogStatus');
+        if (!provider.supportsCatalogFetch) {
+            if (statusEl) statusEl.textContent = `${provider.label} uses its built-in voices.`;
+            return;
+        }
+        if (!this.hasTtsCredentials(provider.id)) {
+            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
+            this.showApiKeyOverlay(keyProvider, () => { void this.loadProviderVoicesFromApi(); });
+            return;
+        }
+        const accentFilterEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('elevenLabsAccentFilter'));
+        const accentFilter = provider.id === 'elevenlabs' ? (accentFilterEl?.value || '') : '';
+        if (statusEl) statusEl.textContent = `Loading ${provider.shortLabel} voices...`;
+        try {
+            const fetched = await BooksTts.fetchProviderVoices(provider.id, this.getTtsApiKey(provider.id), { accentFilter });
+            const existingDesigned = (this.extraVoicesByProvider[provider.id] || []).filter(item => item.source === 'designed');
+            const byId = new Map();
+            for (const voice of existingDesigned) byId.set(voice.id, voice);
+            for (const voice of fetched) {
+                if (!byId.has(voice.id)) byId.set(voice.id, voice);
+            }
+            this.extraVoicesByProvider[provider.id] = Array.from(byId.values());
+            this.saveExtraVoices();
+            this.syncTtsControls();
+            this.renderAuditionBench();
+            if (statusEl) statusEl.textContent = `Loaded ${fetched.length} ${provider.shortLabel} voices.`;
+            this.log('info', `Loaded ${fetched.length} voices for ${provider.label}`);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (statusEl) statusEl.textContent = `Could not load voices: ${message}`;
+            this.log('error', `Voice catalog load failed (${provider.label}): ${message}`);
+        }
+    }
+
+    async createGeminiDesignedVoice() {
+        const nameEl = /** @type {HTMLInputElement | null} */ (document.getElementById('geminiDesignName'));
+        const langEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('geminiDesignLang'));
+        const genderEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('geminiDesignGender'));
+        const promptEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('geminiDesignPrompt'));
+        const statusEl = document.getElementById('geminiDesignStatus');
+
+        if (!this.hasTtsCredentials('gemini')) {
+            this.showApiKeyOverlay('gemini', () => { void this.createGeminiDesignedVoice(); });
+            return;
+        }
+        const displayName = nameEl?.value.trim() || '';
+        const prompt = promptEl?.value.trim() || '';
+        const languageCode = langEl?.value || 'en-GB';
+        const gender = genderEl?.value || 'female';
+        if (statusEl) statusEl.textContent = 'Creating Gemini prompted voice...';
+        try {
+            const created = await BooksTts.createGeminiPromptedVoice(this.getTtsApiKey('gemini'), {
+                displayName,
+                languageCode,
+                gender,
+                prompt,
+                model: this.settings.provider === 'gemini' ? this.settings.model : 'gemini-3.8-flash-tts'
+            });
+            const existing = this.extraVoicesByProvider.gemini || [];
+            this.extraVoicesByProvider.gemini = [created, ...existing.filter(item => item.id !== created.id)];
+            this.saveExtraVoices();
+            this.settings.provider = 'gemini';
+            this.settings.voice = created.id;
+            this.settings.customVoiceId = '';
+            this.saveSettings();
+            this.syncTtsControls();
+            this.renderAuditionBench();
+            if (statusEl) statusEl.textContent = `Saved & selected "${created.label}" (${created.id}).`;
+            this.log('info', `Created Gemini Voice Design voice: ${created.label} (${created.id})`);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (statusEl) statusEl.textContent = `Voice Design failed: ${message}`;
+            this.log('error', `Gemini Voice Design failed: ${message}`);
+        }
+    }
+
+    jumpToVoiceCompare() {
+        const details = /** @type {HTMLDetailsElement | null} */ (document.getElementById('voiceCompareDetails'));
+        if (!details) return;
+        details.open = true;
+        this.renderAuditionBench();
+        details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    renderVoiceMismatchBanner() {
+        const banner = document.getElementById('voiceMismatchBanner');
+        const textEl = document.getElementById('voiceMismatchText');
+        const chapterBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('regenerateChapterBtn'));
+        const bookBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('regenerateBookBtn'));
+        if (!banner || !textEl) return;
+        if (!this.currentBook || this.segments.length === 0) {
+            banner.hidden = true;
+            return;
+        }
+        const targetSectionId = this.viewedSectionId || this.getListeningSectionId() || this.sections[0]?.id || '';
+        const chapterPlayable = this.segments.filter(segment => segment.sectionId === targetSectionId && this.isSegmentPlayable(segment));
+        const bookPlayable = this.segments.filter(segment => this.isSegmentPlayable(segment));
+        const chapterMismatch = chapterPlayable.find(segment => !BooksTts.settingsMatchForNarration(segment.audioSettings, this.settings, this.extraVoicesByProvider));
+        const bookMismatch = bookPlayable.find(segment => !BooksTts.settingsMatchForNarration(segment.audioSettings, this.settings, this.extraVoicesByProvider));
+
+        if (!chapterMismatch && !bookMismatch) {
+            banner.hidden = true;
+            return;
+        }
+        const sample = chapterMismatch || bookMismatch;
+        const oldSummary = BooksTts.settingsSummary(sample?.audioSettings, this.extraVoicesByProvider);
+        const newSummary = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
+        textEl.textContent = `Existing audio uses "${oldSummary}". Current voice is "${newSummary}".`;
+        if (chapterBtn) chapterBtn.hidden = !chapterMismatch;
+        if (bookBtn) bookBtn.hidden = !bookMismatch;
+        banner.hidden = false;
+    }
+
+    async regenerateViewedOrListeningChapter() {
+        if (!this.currentBook || !this.storage) return;
+        const sectionId = this.viewedSectionId || this.getListeningSectionId() || this.sections[0]?.id || '';
+        const chapterSegments = this.segments.filter(segment => segment.sectionId === sectionId);
+        if (chapterSegments.length === 0) return;
+
+        this.stopGeneration();
+        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        const loadedSegment = this.getSegmentById(audio?.dataset.segmentId || '');
+        if (audio && loadedSegment && loadedSegment.sectionId === sectionId) {
+            audio.pause();
+            audio.removeAttribute('src');
+            audio.removeAttribute('data-segment-id');
+            this.releaseAudioUrls();
+            this.showListenPlayer(false);
+        }
+        for (const segment of chapterSegments) {
+            if (this.isSegmentPlayable(segment)) await this.clearSegmentAudio(segment);
+        }
+        await this.recalculateBookGeneration();
+        this.renderWorkspace();
+        this.playWhenSegmentReadyId = chapterSegments[0].id;
+        await this.generateSegments(chapterSegments, false);
+    }
+
+    async regenerateEntireBook() {
+        if (!this.currentBook) return;
+        this.stopGeneration();
+        await this.deleteBookAudio(this.currentBook.id);
+        await this.generateAllRemaining();
+    }
+
+    initAuditions() {
+        for (const provider of BooksTts.providers()) {
+            this.auditions[provider.id] = {
+                state: 'idle',
+                statusText: '',
+                blob: null,
+                sizeBytes: 0,
+                durationSec: 0,
+                elapsedMs: 0,
+                convertedFrom: null,
+                settings: null
+            };
+        }
+    }
+
+    setupAuditionUI() {
+        this.bindButton('auditionSourceChapterBtn', () => this.setAuditionSource('chapter'));
+        this.bindButton('auditionSourceSampleBtn', () => this.setAuditionSource('sample'));
+        this.bindButton('generateAllAuditionsBtn', () => this.generateAllAuditions());
+        this.bindButton('stopAuditionsBtn', () => this.stopAuditions());
+
+        const kokoroToggle = /** @type {HTMLInputElement | null} */ (document.getElementById('includeKokoroAuditionToggle'));
+        if (kokoroToggle) {
+            kokoroToggle.addEventListener('change', () => this.renderAuditionBench());
+        }
+
+        const optionList = document.getElementById('auditionOptionList');
+        if (optionList) {
+            optionList.addEventListener('click', event => {
+                const target = event.target instanceof HTMLElement ? event.target : null;
+                const button = target?.closest('[data-audition-action][data-audition-provider]');
+                if (!button) return;
+                const action = button.getAttribute('data-audition-action');
+                const providerId = /** @type {TtsProviderId | null} */ (button.getAttribute('data-audition-provider'));
+                if (!providerId) return;
+                if (action === 'add-key') {
+                    const keyProvider = BooksTts.apiKeyProviderFor(providerId);
+                    if (keyProvider) this.showApiKeyOverlay(keyProvider, null);
+                } else if (action === 'generate') {
+                    void this.generateAuditionForProvider(providerId, { batch: false });
+                } else if (action === 'play') {
+                    void this.playAudition(providerId);
+                } else if (action === 'download') {
+                    this.downloadAudition(providerId);
+                } else if (action === 'use') {
+                    this.useAuditionOption(providerId);
+                }
+            });
+        }
+    }
+
+    /** @param {'chapter' | 'sample'} source */
+    setAuditionSource(source) {
+        if (source === 'chapter' && (!this.currentBook || this.sections.length === 0)) return;
+        this.auditionSource = source;
+        this.renderAuditionPassageInfo();
+    }
+
+    getAuditionPassageText() {
+        if (this.auditionSource === 'chapter' && this.currentBook && this.sections.length > 0) {
+            const section = this.getViewedSection() || this.sections.find(item => item.id === this.getListeningSectionId()) || this.sections[0];
+            if (section?.text) {
+                return BooksTts.extractOneMinuteExcerpt(section.text, this.settings.speed);
+            }
+        }
+        return AUDITION_PASSAGE_TEXT;
+    }
+
+    renderAuditionPassageInfo() {
+        const chapterBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('auditionSourceChapterBtn'));
+        const sampleBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('auditionSourceSampleBtn'));
+        const metaEl = document.getElementById('auditionPassageMeta');
+        const textEl = document.getElementById('auditionPassageText');
+
+        const hasChapter = Boolean(this.currentBook && this.sections.some(item => item.text?.trim()));
+        if (!hasChapter && this.auditionSource === 'chapter') this.auditionSource = 'sample';
+        if (chapterBtn) {
+            chapterBtn.disabled = !hasChapter;
+            chapterBtn.classList.toggle('selected', this.auditionSource === 'chapter');
+        }
+        if (sampleBtn) {
+            sampleBtn.classList.toggle('selected', this.auditionSource === 'sample');
+        }
+
+        const passage = this.getAuditionPassageText();
+        const words = passage ? passage.split(/\s+/).filter(Boolean).length : 0;
+        const estSec = Math.max(1, Math.round(words / ((155 * (this.settings.speed || 1)) / 60)));
+        if (metaEl) {
+            const sourceLabel = this.auditionSource === 'chapter'
+                ? `Current chapter (${this.getChapterLabel(this.getViewedSection() || this.sections[0])})`
+                : 'Built-in audition passage';
+            metaEl.textContent = `${sourceLabel} · ${words} words · ${passage.length.toLocaleString()} chars (~${this.formatDuration(estSec)} at ${BooksTts.formatSpeed(this.settings.speed)}x)`;
+        }
+        if (textEl) textEl.textContent = passage;
+    }
+
+    renderAuditionBench() {
+        this.renderAuditionPassageInfo();
+        const listEl = document.getElementById('auditionOptionList');
+        const summaryEl = document.getElementById('voiceCompareSummary');
+        const generateAllBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('generateAllAuditionsBtn'));
+        const stopBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('stopAuditionsBtn'));
+        const includeKokoro = /** @type {HTMLInputElement | null} */ (document.getElementById('includeKokoroAuditionToggle'))?.checked ?? true;
+
+        const providers = BooksTts.providers();
+        const readyCount = providers.filter(p => this.hasTtsCredentials(p.id) && (p.id !== 'kokoro' || includeKokoro)).length;
+        const doneCount = providers.filter(p => this.auditions[p.id]?.state === 'done').length;
+
+        if (summaryEl) {
+            summaryEl.textContent = doneCount > 0
+                ? `${doneCount}/${providers.length} 1m clips ready · ${readyCount} enabled`
+                : `${readyCount}/${providers.length} options ready`;
+        }
+        if (generateAllBtn) generateAllBtn.disabled = this.auditionRunning || readyCount === 0;
+        if (stopBtn) stopBtn.hidden = !this.auditionRunning;
+        if (!listEl) return;
+
+        listEl.innerHTML = providers.map(provider => {
+            const entry = this.auditions[provider.id] || { state: 'idle', statusText: '', blob: null, sizeBytes: 0, durationSec: 0, elapsedMs: 0, convertedFrom: null, settings: null };
+            const sampleSettings = entry.settings || BooksTts.auditionSettingsForProvider(provider.id, this.settings, this.extraVoicesByProvider);
+            const hasKey = this.hasTtsCredentials(provider.id);
+            const isSelected = this.settings.provider === provider.id;
+            const voiceId = BooksTts.effectiveVoiceId(sampleSettings);
+            const voiceMeta = BooksTts.voiceFor(provider.id, voiceId, this.extraVoicesByProvider);
+            const voiceLabel = voiceMeta?.label || voiceId;
+
+            let statusText = 'Needs API key';
+            let statusClass = 'audition-row-status';
+            if (entry.state === 'generating') {
+                statusText = entry.statusText || 'Generating 1m clip...';
+            } else if (entry.state === 'error') {
+                statusText = entry.statusText || 'Generation failed';
+                statusClass += ' is-error';
+            } else if (entry.state === 'done' && entry.blob) {
+                const durText = entry.durationSec > 0 ? `${this.formatDuration(entry.durationSec)} · ` : '';
+                const convText = entry.convertedFrom ? ` (${entry.convertedFrom.toUpperCase()} -> MP3)` : '';
+                const genSec = `${(entry.elapsedMs / 1000).toFixed(1)}s gen`;
+                statusText = `Done · ${durText}${this.formatFileSize(entry.sizeBytes)} MP3${convText} · ${genSec}`;
+                statusClass += ' is-done';
+            } else if (hasKey) {
+                statusText = provider.id === 'kokoro' && !includeKokoro ? 'Ready (unchecked for batch)' : 'Ready';
+            }
+
+            const isPlaying = this.auditionPlayingProvider === provider.id && this.auditionAudio && !this.auditionAudio.paused;
+            const buttons = [];
+            if (!hasKey && provider.apiKeyProvider) {
+                buttons.push(`<button class="panel-action-btn" type="button" data-audition-action="add-key" data-audition-provider="${escapeHtml(provider.id)}">Add key</button>`);
+            } else {
+                const genLabel = entry.state === 'done' ? 'Re-generate 1m' : 'Generate 1m';
+                buttons.push(`<button class="secondary-btn" type="button" data-audition-action="generate" data-audition-provider="${escapeHtml(provider.id)}"${this.auditionRunning ? ' disabled' : ''}>${genLabel}</button>`);
+            }
+            if (entry.state === 'done' && entry.blob) {
+                buttons.push(`<button class="vf-btn${isPlaying ? ' playing' : ''}" type="button" data-audition-action="play" data-audition-provider="${escapeHtml(provider.id)}">${isPlaying ? 'Pause' : 'Play'}</button>`);
+                buttons.push(`<button class="panel-action-btn" type="button" data-audition-action="download" data-audition-provider="${escapeHtml(provider.id)}">MP3</button>`);
+                buttons.push(`<button class="primary-btn" type="button" data-audition-action="use" data-audition-provider="${escapeHtml(provider.id)}">${isSelected ? 'Selected' : 'Use this'}</button>`);
+            }
+
+            return `
+                <div class="audition-row${isSelected ? ' is-active-provider' : ''}" data-audition-row="${escapeHtml(provider.id)}">
+                    <div class="audition-row-head">
+                        <span class="audition-row-title">${escapeHtml(provider.label)}</span>
+                        <span class="audition-row-voice">${escapeHtml(voiceLabel)}</span>
+                    </div>
+                    <div class="audition-row-summary">${escapeHtml(provider.summary)}</div>
+                    <div class="${statusClass}">${escapeHtml(statusText)}</div>
+                    <div class="audition-row-actions">${buttons.join('')}</div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    /** @param {string} message @param {'info' | 'warn' | 'error'} [level] */
+    setAuditionBanner(message, level = 'info') {
+        const banner = document.getElementById('auditionStatusBanner');
+        if (!banner) return;
+        const clean = message.trim();
+        banner.hidden = !clean;
+        banner.textContent = clean;
+        banner.classList.toggle('is-warn', level === 'warn');
+        banner.classList.toggle('is-error', level === 'error');
+    }
+
+    /** @param {Blob} blob @returns {Promise<number>} */
+    measureAudioBlobDuration(blob) {
+        return new Promise(resolve => {
+            if (typeof Audio === 'undefined') {
+                resolve(0);
+                return;
+            }
+            const url = URL.createObjectURL(blob);
+            const probe = new Audio();
+            let settled = false;
+            const finish = duration => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                probe.removeAttribute('src');
+                URL.revokeObjectURL(url);
+                resolve(Number.isFinite(duration) && duration > 0 ? duration : 0);
+            };
+            const timer = setTimeout(() => finish(0), 1500);
+            probe.addEventListener('loadedmetadata', () => finish(probe.duration));
+            probe.addEventListener('error', () => finish(0));
+            probe.src = url;
+        });
+    }
+
+    /**
+     * @param {TtsProviderId} providerId
+     * @param {{ batch?: boolean, signal?: AbortSignal | null }} [options]
+     */
+    async generateAuditionForProvider(providerId, options = {}) {
+        const provider = BooksTts.requireProvider(providerId);
+        if (!this.hasTtsCredentials(providerId)) {
+            if (!options.batch && provider.apiKeyProvider) {
+                this.showApiKeyOverlay(provider.apiKeyProvider, () => {
+                    void this.generateAuditionForProvider(providerId, { batch: false });
+                });
+            }
+            return;
+        }
+        if (this.auditionPlayingProvider === providerId) this.stopAuditionAudio();
+        const sampleSettings = BooksTts.auditionSettingsForProvider(providerId, this.settings, this.extraVoicesByProvider);
+        const passage = this.getAuditionPassageText();
+        const entry = this.auditions[providerId];
+        entry.state = 'generating';
+        entry.statusText = 'Starting...';
+        entry.settings = sampleSettings;
+        if (!options.batch) this.setAuditionBanner(`Generating 1-minute sample for ${provider.label}...`, 'info');
+        this.renderAuditionBench();
+
+        try {
+            const result = await BooksTts.synthesizeToMp3(passage, sampleSettings, {
+                apiKey: this.getTtsApiKey(providerId),
+                signal: options.signal || null,
+                extraVoicesByProvider: this.extraVoicesByProvider,
+                onProgress: msg => {
+                    entry.statusText = msg;
+                    this.renderAuditionBench();
+                }
+            });
+            const durationSec = await this.measureAudioBlobDuration(result.blob);
+            entry.state = 'done';
+            entry.blob = result.blob;
+            entry.sizeBytes = result.blob.size;
+            entry.durationSec = durationSec;
+            entry.elapsedMs = result.elapsedMs;
+            entry.convertedFrom = result.convertedFrom;
+            entry.statusText = 'Ready';
+            if (!options.batch) this.setAuditionBanner(`${provider.label} 1-minute MP3 ready (${this.formatFileSize(result.blob.size)}).`, 'info');
+            this.log('info', `Audition ready (${provider.label}): ${this.formatFileSize(result.blob.size)}, ${(result.elapsedMs / 1000).toFixed(1)}s`);
+        } catch (error) {
+            const cancelled = Boolean(options.signal?.aborted) || (error instanceof Error && error.name === 'AbortError');
+            entry.state = cancelled ? 'idle' : 'error';
+            entry.statusText = cancelled ? '' : (error instanceof Error ? error.message : String(error));
+            if (!cancelled) {
+                if (!options.batch) this.setAuditionBanner(`${provider.label} failed: ${entry.statusText}`, 'error');
+                this.log('error', `Audition failed (${provider.label}): ${entry.statusText}`);
+            }
+        }
+        this.renderAuditionBench();
+    }
+
+    async generateAllAuditions() {
+        if (this.auditionRunning) return;
+        const includeKokoro = /** @type {HTMLInputElement | null} */ (document.getElementById('includeKokoroAuditionToggle'))?.checked ?? true;
+        const targets = BooksTts.providers().filter(provider => {
+            if (provider.id === 'kokoro' && !includeKokoro) return false;
+            return this.hasTtsCredentials(provider.id);
+        });
+        if (targets.length === 0) {
+            this.setAuditionBanner('Add at least one cloud API key or enable On-phone Kokoro to run 1-minute comparisons.', 'warn');
+            return;
+        }
+        const abort = new AbortController();
+        this.auditionAbort = abort;
+        this.auditionRunning = true;
+        this.renderAuditionBench();
+        let completed = 0;
+        let failed = 0;
+        try {
+            for (let i = 0; i < targets.length; i++) {
+                if (abort.signal.aborted) break;
+                const provider = targets[i];
+                this.setAuditionBanner(`Generating 1m clips: ${i + 1}/${targets.length} (${provider.label})...`, 'info');
+                await this.generateAuditionForProvider(provider.id, { batch: true, signal: abort.signal });
+                if (this.auditions[provider.id]?.state === 'done') completed++;
+                else if (this.auditions[provider.id]?.state === 'error') failed++;
+            }
+            if (abort.signal.aborted) {
+                this.setAuditionBanner(`Stopped 1-minute audition batch (${completed} ready).`, 'warn');
+            } else {
+                const level = failed > 0 ? (completed > 0 ? 'warn' : 'error') : 'info';
+                this.setAuditionBanner(`1-minute audition complete: ${completed} ready${failed ? `, ${failed} failed` : ''}.`, level);
+            }
+        } finally {
+            this.auditionRunning = false;
+            this.auditionAbort = null;
+            this.renderAuditionBench();
+        }
+    }
+
+    stopAuditions() {
+        this.auditionAbort?.abort();
+    }
+
+    /** @param {TtsProviderId} providerId */
+    async playAudition(providerId) {
+        const entry = this.auditions[providerId];
+        if (!entry?.blob) return;
+        if (this.auditionPlayingProvider === providerId && this.auditionAudio && !this.auditionAudio.paused) {
+            this.stopAuditionAudio();
+            this.renderAuditionBench();
+            return;
+        }
+        const bookAudio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        if (bookAudio && !bookAudio.paused) bookAudio.pause();
+        this.clearVoiceSampleAudio();
+        this.stopAuditionAudio();
+
+        this.auditionAudioUrl = URL.createObjectURL(entry.blob);
+        this.auditionAudio = new Audio(this.auditionAudioUrl);
+        this.auditionAudio.volume = AudioVolume.MEDIA_GAIN;
+        this.auditionPlayingProvider = providerId;
+        this.auditionAudio.addEventListener('ended', () => {
+            this.stopAuditionAudio();
+            this.renderAuditionBench();
+        });
+        this.renderAuditionBench();
+        try {
+            await this.auditionAudio.play();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.stopAuditionAudio();
+            this.setAuditionBanner(`Could not play audition clip: ${message}`, 'error');
+            this.renderAuditionBench();
+        }
+    }
+
+    stopAuditionAudio() {
+        if (this.auditionAudio) this.auditionAudio.pause();
+        if (this.auditionAudioUrl) URL.revokeObjectURL(this.auditionAudioUrl);
+        this.auditionAudio = null;
+        this.auditionAudioUrl = null;
+        this.auditionPlayingProvider = null;
+    }
+
+    /** @param {TtsProviderId} providerId */
+    downloadAudition(providerId) {
+        const entry = this.auditions[providerId];
+        if (!entry?.blob) return;
+        this.downloadBlob(entry.blob, `books-audition-${providerId}.mp3`);
+    }
+
+    /** @param {TtsProviderId} providerId */
+    useAuditionOption(providerId) {
+        this.stopAuditionAudio();
+        const entry = this.auditions[providerId];
+        const chosen = entry?.settings || BooksTts.auditionSettingsForProvider(providerId, this.settings, this.extraVoicesByProvider);
+        this.settings = BooksTts.normalizeSettings({ ...chosen, speakAiAnswers: this.settings.speakAiAnswers }, this.extraVoicesByProvider);
+        this.saveSettings();
+        this.syncTtsControls();
+        this.updateApiKeyUI();
+        this.renderAuditionBench();
+        const provider = BooksTts.requireProvider(providerId);
+        this.setAuditionBanner(`Active Books voice switched to ${provider.label}.`, 'info');
+        this.updateStatus(`Books voice set to ${provider.label}`);
     }
 
     setupLibraryUI() {
@@ -600,6 +1373,7 @@ class BooksController {
         }
         this.bindButton('shelfActiveBtn', () => this.setArchiveView(false));
         this.bindButton('shelfArchiveBtn', () => this.setArchiveView(true));
+        this.bindButton('openShelfVoiceCompareBtn', () => this.jumpToVoiceCompare());
         this.setupUrlImportUI();
     }
 
@@ -879,6 +1653,7 @@ class BooksController {
         this.showWorkspace(false);
         this.updateStatus('Bookshelf');
         this.renderLibrary();
+        this.renderAuditionBench();
     }
 
     toggleReaderFullscreen() {
@@ -1646,6 +2421,7 @@ class BooksController {
         this.loadListeningPart();
         this.renderWorkspace();
         this.renderLibrary();
+        this.renderAuditionBench();
         this.updateStatus(`Opened ${book.title}`);
         await this.narrateIfMarked();
     }
@@ -1682,6 +2458,8 @@ class BooksController {
         this.renderAiResearchHistory();
         this.syncCurrentBookArchiveButton();
         this.renderGenerationProgress();
+        this.renderVoiceMismatchBanner();
+        this.renderAuditionPassageInfo();
         if (this.activeView === 'manage') this.renderHistoryPanel();
     }
 
@@ -1700,6 +2478,7 @@ class BooksController {
         this.renderReaderFooter();
         this.renderPlayerNow();
         this.updatePlayerItems();
+        this.renderVoiceMismatchBanner();
     }
 
     renderWorkspaceMeta() {
@@ -1823,7 +2602,7 @@ class BooksController {
         const costEl = document.getElementById('conversionCostText');
         if (!costEl) return;
         const done = this.segments.filter(segment => this.isSegmentPlayable(segment));
-        costEl.textContent = `${this.formatCurrency(BooksTts.estimateConversionCost(done, this.settings.model))} est`;
+        costEl.textContent = `${this.formatCurrency(BooksTts.estimateConversionCost(done, this.settings))} est`;
     }
 
     renderAdvancedParts() {
@@ -1895,6 +2674,8 @@ class BooksController {
         this.renderToc();
         this.renderReaderSearchResults();
         this.renderReader();
+        this.renderVoiceMismatchBanner();
+        this.renderAuditionPassageInfo();
         if (options.scrollToTop) {
             const pane = document.getElementById('booksViewRead');
             if (pane) pane.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -2147,10 +2928,12 @@ class BooksController {
     /** @param {AudioSegment[]} selected @param {boolean} automatic */
     async generateSegments(selected, automatic) {
         const terms = this.getAudioUnitTerms();
-        if (!this.apiKey) {
+        const activeProvider = BooksTts.requireProvider(this.settings.provider);
+        if (!this.hasTtsCredentials(activeProvider.id)) {
             if (!automatic) {
-                this.showApiKeyOverlay(() => { void this.generateSegments(selected, false); });
-                this.updateStatus('API key required to generate audio');
+                const keyProvider = BooksTts.apiKeyProviderFor(activeProvider.id) || 'gemini';
+                this.showApiKeyOverlay(keyProvider, () => { void this.generateSegments(selected, false); });
+                this.updateStatus(`${activeProvider.label} API key required to generate audio`);
             }
             return;
         }
@@ -2240,9 +3023,13 @@ class BooksController {
                     this.renderSegmentStatus(segment);
                     this.renderToc();
                     this.renderGenerationProgress();
-                    const response = await BooksTts.fetchSpeech(this.apiKey, segment.text, this.settings, this.generationAbort.signal);
-                    const blob = await response.blob();
-                    if (!blob || blob.size === 0) throw new Error('OpenAI returned empty audio data');
+                    const synth = await BooksTts.synthesizeToMp3(segment.text, this.settings, {
+                        apiKey: this.getTtsApiKey(this.settings.provider),
+                        signal: this.generationAbort.signal,
+                        extraVoicesByProvider: this.extraVoicesByProvider
+                    });
+                    const blob = synth.blob;
+                    if (!blob || blob.size === 0) throw new Error('Provider returned empty audio data');
                     segment.blob = blob;
                     segment.audioSize = blob.size;
                     segment.status = 'done';
@@ -2476,12 +3263,16 @@ class BooksController {
                 textEl.textContent = errorText;
                 errorBox.appendChild(textEl);
                 if (this.isAuthSpeechError(errorText)) {
-                    const keyBtn = document.createElement('button');
-                    keyBtn.type = 'button';
-                    keyBtn.className = 'panel-action-btn';
-                    keyBtn.textContent = 'Update OpenAI key';
-                    keyBtn.addEventListener('click', () => this.showApiKeyOverlay());
-                    errorBox.appendChild(keyBtn);
+                    const keyProvider = BooksTts.apiKeyProviderFor(this.settings.provider);
+                    if (keyProvider) {
+                        const providerLabel = BooksTts.requireProvider(this.settings.provider).shortLabel;
+                        const keyBtn = document.createElement('button');
+                        keyBtn.type = 'button';
+                        keyBtn.className = 'panel-action-btn';
+                        keyBtn.textContent = `Update ${providerLabel} key`;
+                        keyBtn.addEventListener('click', () => this.showApiKeyOverlay(keyProvider));
+                        errorBox.appendChild(keyBtn);
+                    }
                 }
             }
         }
@@ -2495,7 +3286,8 @@ class BooksController {
             return `${raw} — Try Contents -> Advanced audio parts -> Rebuild audio plan.`;
         }
         if (this.isAuthSpeechError(raw)) {
-            return `${raw} — Update your OpenAI API key.`;
+            const label = BooksTts.requireProvider(this.settings.provider).label;
+            return `${raw} — Update your ${label} API key.`;
         }
         return raw;
     }
@@ -2552,9 +3344,11 @@ class BooksController {
             this.playSection(section.id);
             return;
         }
-        if (!this.apiKey) {
-            this.setPlayerNotice('Add your OpenAI API key to generate and play audio.', 'warn');
-            this.showApiKeyOverlay(() => { void this.playOrGenerateViewedSection(); });
+        if (!this.hasTtsCredentials(this.settings.provider)) {
+            const provider = BooksTts.requireProvider(this.settings.provider);
+            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
+            this.setPlayerNotice(`Add your ${provider.label} API key to generate and play audio.`, 'warn');
+            this.showApiKeyOverlay(keyProvider, () => { void this.playOrGenerateViewedSection(); });
             return;
         }
         const pending = this.segments.filter(segment => segment.sectionId === section.id && this.isSegmentPending(segment));
@@ -2577,10 +3371,12 @@ class BooksController {
             this.updateStatus('No readable text in this book');
             return;
         }
-        if (!this.apiKey) {
-            this.setPlayerNotice('Add your OpenAI API key to generate and play audio.', 'warn');
-            this.updateStatus('API key required to generate and play audio');
-            this.showApiKeyOverlay(() => { void this.playFromProgress(); });
+        if (!this.hasTtsCredentials(this.settings.provider)) {
+            const provider = BooksTts.requireProvider(this.settings.provider);
+            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
+            this.setPlayerNotice(`Add your ${provider.label} API key to generate and play audio.`, 'warn');
+            this.updateStatus(`${provider.label} API key required to generate and play audio`);
+            this.showApiKeyOverlay(keyProvider, () => { void this.playFromProgress(); });
             return;
         }
         const preferredSectionId = this.getListeningSectionId() || this.viewedSectionId || this.sections[0]?.id || '';
@@ -2682,6 +3478,10 @@ class BooksController {
             this.updateStatus('That segment has not been generated yet');
             return;
         }
+        this.clearVoiceSampleAudio();
+        this.stopAuditionAudio();
+        this.renderVoiceSampleButtons();
+        this.renderAuditionBench();
         this.repairPlayableSegmentMetadata(segment).catch(error => {
             const message = error instanceof Error ? error.message : String(error);
             this.log('warn', `Could not repair MP3 metadata: ${message}`);
@@ -2753,7 +3553,7 @@ class BooksController {
         const ready = this.isSegmentPlayable(segment);
         const section = this.sections.find(item => item.id === segment.sectionId);
         const chapterLabel = section ? this.getChapterLabel(section) : this.getSectionTitle(segment.sectionId);
-        const voiceNote = ready ? ` · Voice: ${BooksTts.settingsSummary(segment.audioSettings)}` : ' · audio not generated';
+        const voiceNote = ready ? ` · Voice: ${BooksTts.settingsSummary(segment.audioSettings, this.extraVoicesByProvider)}` : ' · audio not generated';
         el.textContent = `${chapterLabel} · ${this.formatDuration(position)} / ${this.formatDuration(total)}${voiceNote}`;
     }
 
@@ -2836,6 +3636,8 @@ class BooksController {
 
     handleAudioPlay() {
         const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        this.clearVoiceSampleAudio();
+        this.stopAuditionAudio();
         this.setPlayerNotice('');
         this.lastAudioTimeForHistory = audio?.currentTime || 0;
         this.lastListenHistoryAt = Date.now();
@@ -2912,7 +3714,7 @@ class BooksController {
     }
 
     ensureGeneratedAhead() {
-        if (!this.autoGenerateAhead || !this.apiKey) return;
+        if (!this.autoGenerateAhead || !this.hasTtsCredentials(this.settings.provider)) return;
         const ahead = this.generatedAheadSeconds();
         if (ahead < AUTO_AHEAD_SECONDS) void this.generateNextDuration(AUTO_AHEAD_SECONDS - ahead, true);
     }
@@ -2960,6 +3762,8 @@ class BooksController {
 
     resetAudioPlayerForBookSwitch() {
         this.stopGeneration();
+        this.clearVoiceSampleAudio();
+        this.stopAuditionAudio();
         this.setPlayerNotice('');
         this.activeReadAlongSegmentId = null;
         this.rebuildAudioPlanArmed = false;
@@ -3052,9 +3856,10 @@ class BooksController {
             this.updateAiQuestionStatus('Type a question first.');
             return;
         }
-        if (!this.apiKey) {
-            this.showApiKeyOverlay(() => { void this.askAiQuestion(question); });
-            this.updateAiQuestionStatus('OpenAI API key required.');
+        const researchKey = this.getResearchApiKey();
+        if (!researchKey) {
+            this.showApiKeyOverlay('openai', () => { void this.askAiQuestion(question); });
+            this.updateAiQuestionStatus('OpenAI API key required for AI Research.');
             return;
         }
         if (!this.aiQuestionSegmentId) this.prepareAiQuestion(false);
@@ -3076,7 +3881,7 @@ class BooksController {
         if (answerContainer) answerContainer.hidden = true;
         try {
             const requestBody = this.buildAiQuestionRequest(question, segment);
-            const data = await BooksResearch.send(this.apiKey, requestBody, abort.signal);
+            const data = await BooksResearch.send(researchKey, requestBody, abort.signal);
             if (abort.signal.aborted || this.currentBook?.id !== segment.bookId) return;
             const result = BooksResearch.readResult(data);
             const elapsed = this.stopAiQuestionTimer();
@@ -4009,6 +4814,10 @@ class BooksController {
         return lower.includes('invalid api key')
             || lower.includes('incorrect api key')
             || lower.includes('invalid_api_key')
+            || lower.includes('api key not valid')
+            || lower.includes('api_key_invalid')
+            || lower.includes('invalid x-api-key')
+            || lower.includes('unauthorized')
             || lower.includes('authentication')
             || lower.includes('http 401')
             || lower.includes('api key is empty')

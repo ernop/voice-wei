@@ -4,17 +4,30 @@
 // Single read/write/remove path for provider API keys in localStorage.
 //-----------------------------------------------------------------------
 
+/** @typedef {'claude' | 'openai' | 'gemini' | 'elevenlabs' | 'inworld' | 'deepgram' | 'cartesia'} ApiKeyProvider */
+
 const ApiKeysStore = (function () {
     'use strict';
 
-    /** @typedef {'claude' | 'openai'} ApiProvider */
+    /** @type {Readonly<Record<ApiKeyProvider, string>>} */
+    const PROVIDER_STORAGE_KEYS = Object.freeze({
+        claude: StorageKeys.API_CLAUDE,
+        openai: StorageKeys.API_OPENAI,
+        gemini: StorageKeys.API_GEMINI,
+        elevenlabs: StorageKeys.API_ELEVENLABS,
+        inworld: StorageKeys.API_INWORLD,
+        deepgram: StorageKeys.API_DEEPGRAM,
+        cartesia: StorageKeys.API_CARTESIA
+    });
 
-    /** @param {ApiProvider} provider */
+    /** @param {ApiKeyProvider} provider */
     function storageKey(provider) {
-        return provider === 'claude' ? StorageKeys.API_CLAUDE : StorageKeys.API_OPENAI;
+        const key = PROVIDER_STORAGE_KEYS[provider];
+        if (!key) throw new Error(`Unknown API provider: ${String(provider)}`);
+        return key;
     }
 
-    /** @param {ApiProvider} provider */
+    /** @param {ApiKeyProvider} provider */
     function get(provider) {
         const legacy = LegacyStorageKeys[storageKey(provider)];
         const raw = localStorage.getItem(storageKey(provider))
@@ -24,7 +37,7 @@ const ApiKeysStore = (function () {
         return raw;
     }
 
-    /** @param {ApiProvider} provider @param {string} apiKey */
+    /** @param {ApiKeyProvider} provider @param {string} apiKey */
     function set(provider, apiKey) {
         const key = storageKey(provider);
         localStorage.setItem(key, apiKey.trim());
@@ -32,7 +45,7 @@ const ApiKeysStore = (function () {
         if (legacy) localStorage.removeItem(legacy);
     }
 
-    /** @param {ApiProvider} provider */
+    /** @param {ApiKeyProvider} provider */
     function remove(provider) {
         const key = storageKey(provider);
         localStorage.removeItem(key);
@@ -40,13 +53,13 @@ const ApiKeysStore = (function () {
         if (legacy) localStorage.removeItem(legacy);
     }
 
-    /** @param {ApiProvider} provider */
+    /** @param {ApiKeyProvider} provider */
     function has(provider) {
         return get(provider).length > 0;
     }
 
     /**
-     * OpenAI POST endpoints (/v1/audio/speech, /v1/responses) omit
+     * OpenAI POST endpoints (/v1/responses, /v1/chat/completions) omit
      * Access-Control-Allow-Origin on edge-rejected 401 responses, so browsers
      * reject fetch() with an opaque TypeError ("Failed to fetch"). GET
      * /v1/models still returns Access-Control-Allow-Origin: * on both 200 and

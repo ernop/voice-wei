@@ -405,9 +405,12 @@ and at the beginning of every later replay. Each played video's plays and
 seconds heard live in the `songListening` store, keyed by `videoId`; they
 are records, not settings, and no control changes them.
 
-## Books (`ebookSettings`, API key in `openaiApiKey`, library in IndexedDB)
+## Books (`ebookSettings`, provider API keys, cached voices, library in IndexedDB)
 
-Books persists TTS preferences and the OpenAI API key in browser localStorage.
+Books persists TTS preferences (`voice-wei:ebook-settings`), cached API / Voice
+Design voices (`voice-wei:ebook-voices`), and per-provider API keys
+(`voice-wei:api-key:gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`,
+plus `openai` for AI Research) in browser localStorage.
 Large book data is stored in IndexedDB (`voice-wei-books`) with original upload
 files (`bookFiles`) and generated MP3s (`segmentAudio`) separated into
 write-once stores so frequent read/listen progress and decoded-duration saves
@@ -422,28 +425,41 @@ retention stays best-effort or browser storage nears quota.
 
 | Setting | Default | Values | Behavior |
 |---------|---------|--------|----------|
-| voice | alloy | alloy, ash, ballad, cedar, coral, echo, fable, marin, nova, onyx, sage, shimmer, verse | immediate for the next preview/conversion request; legacy TTS models show their supported subset |
-| model | gpt-4o-mini-tts | gpt-4o-mini-tts, gpt-4o-mini-tts-2025-12-15, tts-1, tts-1-hd | immediate for the next preview/conversion request; UI displays current OpenAI reference pricing |
-| speed | 1.0 | 0.25..4.0 in 0.1 button steps | immediate for the next preview/conversion request |
-| accent | default | default, American English, British English, Australian English, Irish English, Scottish English, Indian English, New York English, Southern US English | composed into GPT-4o mini TTS instructions; disabled for legacy TTS models |
-| style | audiobook | audiobook narrator, neutral, dramatic suspense, warm storyteller, documentary, calm bedtime, whisper | composed into GPT-4o mini TTS instructions; disabled for legacy TTS models |
-| instructions | empty | text | appended to accent/style instructions for GPT-4o mini TTS preview/conversion requests; disabled for legacy TTS models |
+| provider | gemini | gemini, elevenlabs, inworld, deepgram, cartesia, kokoro | immediate for the next sample, audition, or generation batch; legacy retired OpenAI TTS configs migrate cleanly to gemini on load |
+| model | gemini-3.8-flash-tts | provider-specific (`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `eleven_v4_turbo`, `eleven_v4`, `eleven_flash_v2_5`, `inworld-tts-2`, `inworld-tts-2-flash`, `aura-2`, `sonic-3.6`, `sonic-3`, `kokoro-82m-q8`) | immediate for the next sample/conversion request; UI displays current provider reference pricing |
+| voice | Kore | provider catalog voices (16 curated Gemini, ElevenLabs curated + fetched/shared accents, Inworld curated + catalog, 10 Deepgram Aura-2 US/British/Australian voices, Cartesia voices, 28 local US/British Kokoro voices) plus any Gemini Voice Design voice | immediate; clicking a voice sample pill both selects that voice and synthesizes a sample MP3 |
+| customVoiceId | empty | optional provider voice ID override | overrides `voice` when set (for clonable / shared / newly released provider voice IDs) |
+| speed | 1.0 | 0.25..4.0 in 0.1 button steps | immediate for the next sample/conversion request (clamped when a provider enforces tighter bounds, e.g. Cartesia 0.6–1.5) |
+| accent | default | default, American English, British English, Scottish English, Irish English, Australian English, Indian English, New York English, Southern US English, French-accented English, German-accented English, South African English | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts; inactive on models without instruction/tag steering |
+| style | audiobook | audiobook narrator, neutral, dramatic suspense, warm storyteller, documentary, calm bedtime, whisper | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts when supported by the model |
+| instructions | empty | text | appended to accent/style prompts when supported by the model |
 | speakAiAnswers | false | true / false | evaluated when each AI Research response returns (not snapshotted at send time); when enabled, the answer is read through browser-native speech synthesis; the answer's local Play/Stop button remains available either way |
 
-Displayed reference pricing:
+Displayed reference pricing (and browser format path):
 
-- `gpt-4o-mini-tts` and `gpt-4o-mini-tts-2025-12-15`: $0.60 / 1M
-  text input tokens + $12 / 1M audio output tokens, roughly $0.015 per
-  generated minute.
-- `tts-1`: $15 / 1M characters ($0.015 / 1K characters).
-- `tts-1-hd`: $30 / 1M characters ($0.030 / 1K characters).
+- `gemini-3.8-flash-tts`: ~$0.81/hr ($0.50/1M text input + $9/1M audio tokens,
+  free tier in AI Studio); returns WAV, converted in-browser to MP3 via `lamejs`.
+- `gemini-3.8-flash-lite-tts`: ~$0.54/hr ($0.50/1M input + $6/1M audio tokens);
+  WAV converted in-browser to MP3.
+- `eleven_v4_turbo` / `eleven_flash_v2_5`: $40 / 1M characters (~$2.16/hr);
+  `eleven_v4`: $80 / 1M characters (~$4.32/hr). Native MP3.
+- `inworld-tts-2`: $25 / 1M characters (~$1.35/hr); `inworld-tts-2-flash`:
+  $15 / 1M characters (~$0.81/hr). Base64 MP3.
+- `aura-2` (Deepgram): $30 / 1M characters (~$1.62/hr). Native MP3.
+- `sonic-3.6` / `sonic-3` (Cartesia): ~$49 / 1M characters (~$2.65/hr). Native MP3.
+- `kokoro-82m-q8`: Free local on-phone/browser synthesis via `kokoro-js`
+  (~92 MB cached WebGPU/WASM model, no key); Float32 PCM converted in-browser to MP3.
 
-The Voice settings disclosure includes voice sample buttons for every voice
-available to the selected model. A sample uses the user's OpenAI key and the
-current model, narration speed, and instructions, sending a short fixed sample
-text instead of book content: "it was a dark and stormy night. The datacenter
-was centrally located in the data plains of Torrenthia, humming along as usual,
-blotting out the sound of scraping from beneath."
+The Voice settings disclosure includes **Voice samples** buttons for available
+voices (clicking both selects the voice and generates a sample MP3 using
+current settings) and the **Compare voices (1m)** bench lets one click synthesize
+~1-minute MP3 clips across every ready/keyed provider (and optionally Kokoro)
+over either the open chapter excerpt or the fixed sample passage: "It was a dark
+and stormy night. The datacenter was centrally located in the data plains of
+Torrenthia, humming along as usual, blotting out the sound of scraping from
+beneath." (extended to ~1 minute for 1-minute auditions). Changing narration
+settings on a book with already-generated audio raises the inline mismatch
+banner with **Regenerate chapter** / **Regenerate book**.
 
 Actions: import creates a saved book plus chapter and internal audio-part
 records. Each row in the **Contents** table of contents opens that chapter in

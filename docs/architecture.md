@@ -248,7 +248,7 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `practice-controls.js` | Steppers, segmented option groups, checkbox toggles, pressed-button toggles (`syncPressed`: selected look, `aria-pressed`, optional on/off label) | - |
 | `settings-store.js` | Versioned persistence (typed merge, legacy migration) | - |
 | `storage-keys.js` | Namespaced localStorage key registry | - |
-| `api-keys-store.js` | Claude/OpenAI API key read/write/remove + OpenAI CORS-stripped POST error diagnosis via `/v1/models` | - |
+| `api-keys-store.js` | Multi-provider API key read/write/remove (`openai`, `claude`, `gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`) + OpenAI CORS-stripped POST error diagnosis via `/v1/models` | - |
 | `html-escape.js` | `escapeHtml`, the one escape for text placed into markup; quotes included, so it is safe in quoted attributes (Books, Lyrics, Deploys) | - |
 | `app-version.js` | Runtime release version label | - |
 | `practice-audio.js` | Thin shared piano playback wrapper | - |
@@ -752,9 +752,10 @@ Failures always log to the console as `[voice-wei persistence] ...`.
 | `PLAYER_LYRICS_CACHE` | Retired (lyrics moved to IndexedDB `lyricStates`); name stays reserved |
 | `PLAYER_LYRICS_VIEW` | Lyrics overlay preferences |
 | `EBOOK_SETTINGS` | Books TTS settings |
+| `EBOOK_VOICES` | Cached API catalog and Gemini Voice Design voices for Books |
 | `ARTICLES_SETTINGS` | Retired with the Articles tab (2026-10-06); name stays reserved |
 | `PRACTICE_PROGRESS` | Scored take history (cap 1000) |
-| `API_CLAUDE` / `API_OPENAI` | API keys (plain strings via `api-keys-store.js`) |
+| `API_*` | API keys (`API_CLAUDE`, `API_OPENAI`, `API_GEMINI`, `API_ELEVENLABS`, `API_INWORLD`, `API_DEEPGRAM`, `API_CARTESIA` via `api-keys-store.js`) |
 | `PANEL_*` | Pitch test panel options per page |
 
 Legacy unprefixed keys are listed in `LegacyStorageKeys` and migrated on
@@ -821,10 +822,10 @@ libraries hold everything that does not need page state, each loaded before it:
 |--------|------|
 | `ebook-storage.js` | `BooksStorage`, the only IndexedDB access for Books (lint-enforced), and the stored record shapes |
 | `ebook-parse.js` | `BooksParse`: files and fetched pages to sections and audio parts, chapter-label inference (`inferChapterLabels`, `formatChapterLabel`); pdf.js and JSZip |
-| `ebook-tts.js` | `BooksTts`: speech models, voices, accents, styles, saved Books settings, voice summaries, conversion cost estimates, and the speech request |
-| `ebook-research.js` | `BooksResearch`: the Ask AI request, reading its result, and rendering answer, sources and images |
+| `ebook-tts.js` | `BooksTts`: 6 phone-ready TTS providers (Gemini 3.8, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, and local on-phone `kokoro-js`), in-browser WAV/PCM-to-MP3 conversion (`lamejs`), sub-chunk splitting, live voice catalog / Gemini Voice Design, 1-minute audition excerpts, saved settings normalization, and cost estimates |
+| `ebook-research.js` | `BooksResearch`: the Ask AI request (OpenAI Responses API), reading its result, and rendering answer, sources and images |
 
-Only `ebook-tts.js` and `ebook-research.js` call OpenAI (lint-enforced).
+Only `ebook-tts.js` calls the cloud TTS APIs (Gemini, ElevenLabs, Inworld, Deepgram, Cartesia), only `ebook-research.js` calls OpenAI Responses for Books, and retired OpenAI `/v1/audio/speech` calls are blocked across non-test code (all lint-enforced via ast-grep).
 
 The open-book workspace keeps a persistent top Listen bar (with an on-demand
 live generation progress/error bar right beneath it) above a four-view switcher
@@ -879,16 +880,17 @@ page's estimated duration is at most `LINKED_PAGE_NARRATION_MAX_SECONDS`
 deleting the book's audio clears it. There is still no
 account identity or server-side audit trail; the site's usage statistics count
 Books only as active time (see Usage statistics). The durable
-history is browser-local and serves navigation/progress UI. The OpenAI key and
-TTS settings use `api-keys-store.js` and `StorageKeys.EBOOK_SETTINGS`. The
+history is browser-local and serves navigation/progress UI. Provider API keys,
+cached catalog voices, and TTS settings use `api-keys-store.js`,
+`StorageKeys.EBOOK_VOICES`, and `StorageKeys.EBOOK_SETTINGS`. The
 visible Log panel is DOM state only and is lost on refresh/navigation.
 
 Books AI Research takes a typed question and uses `voice-output.js` for
 optional spoken replies. The request
 snapshot is the active audio-part ID plus its complete stored text; playback time
-is not used to narrow or transcribe that text. The browser sends a direct
-OpenAI Responses request using the same browser-local key as TTS, with required
-web/image search. One request builder owns both the actual body and its UI
+is not used to narrow or transcribe that text. When an OpenAI API key is saved,
+the browser sends a direct OpenAI Responses request (`gpt-5.6`) with required
+web/image search (independent of whichever TTS provider narrates the book). One request builder owns both the actual body and its UI
 preview; the preview replaces only the separately shown source text with a
 size-labeled placeholder, preventing prompt/configuration drift. Response
 annotations become clickable citations/source links and image results become
@@ -1608,8 +1610,8 @@ One picker kind per value kind, everywhere:
   multi-value picker, and deliberately distinct.
 
 The practice pages have no `<select>`. Books is a deliberately distinct
-non-practice tool and keeps its own selects for OpenAI TTS voice/model
-choices.
+non-practice tool and keeps its own selects for TTS provider, model, accent,
+style, and voice choices.
 
 ### Grouping rule (visual separability)
 

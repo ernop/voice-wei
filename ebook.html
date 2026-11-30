@@ -8,10 +8,10 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Books - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=391">
-    <link rel="stylesheet" href="practice-controls.css?v=391">
-    <link rel="stylesheet" href="media-player.css?v=391">
-    <link rel="stylesheet" href="ebook.css?v=391">
+    <link rel="stylesheet" href="style.css?v=392">
+    <link rel="stylesheet" href="practice-controls.css?v=392">
+    <link rel="stylesheet" href="media-player.css?v=392">
+    <link rel="stylesheet" href="ebook.css?v=392">
 </head>
 
 <body data-page="books" data-settings-button="true">
@@ -21,8 +21,14 @@
         <div class="settings-panel" id="settingsPanel" hidden>
             <h2>Settings</h2>
 
+            <div class="setting-item provider-keys-section">
+                <label>Narration API Keys (Books audio):</label>
+                <p class="setting-description">Stored only in this browser's localStorage and sent directly to the provider you choose. On-phone Kokoro-82M needs no API key.</p>
+                <div class="tts-provider-keys-list" id="ttsProviderKeysList"></div>
+            </div>
+
             <div class="setting-item api-key-section">
-                <label for="openaiApiKeyInput">OpenAI API Key:</label>
+                <label for="openaiApiKeyInput">OpenAI API Key (AI Research only):</label>
                 <div class="api-key-status" id="apiKeyStatus"></div>
                 <div class="api-key-input-row" id="apiKeyInputRow" hidden>
                     <input type="password" id="openaiApiKeyInput" placeholder="sk-..." class="text-input api-key-input" />
@@ -33,7 +39,7 @@
                     <button id="changeApiKeyBtn" class="panel-action-btn" type="button">Change</button>
                     <button id="removeApiKeyBtn" class="panel-action-btn danger" type="button">Remove</button>
                 </div>
-                <p class="setting-description">Stored only in this browser's localStorage. Sent only to OpenAI.</p>
+                <p class="setting-description">Stored only in this browser's localStorage. Sent only to OpenAI for Books AI Research.</p>
             </div>
 
             <div class="setting-item">
@@ -49,15 +55,14 @@
 
         <div class="api-key-overlay" id="apiKeyOverlay" hidden>
             <div class="api-key-overlay-content">
-                <h2>OpenAI API Key Required</h2>
-                <p>Books uses OpenAI text-to-speech for chapter audio and Responses API for AI research. Add your key from <a
-                        href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>.</p>
+                <h2 id="apiKeyOverlayTitle">API Key Required</h2>
+                <p id="apiKeyOverlayDescription">Add your API key to continue.</p>
                 <div class="api-key-input-row">
-                    <input type="password" id="openaiApiKeyOverlayInput" placeholder="sk-..." class="text-input api-key-input" />
+                    <input type="password" id="providerApiKeyOverlayInput" placeholder="Paste API key..." class="text-input api-key-input" />
                     <button id="saveApiKeyOverlayBtn" class="primary-btn" type="button">Save</button>
                     <button id="closeApiKeyOverlayBtn" class="panel-action-btn" type="button">Close</button>
                 </div>
-                <p class="api-key-privacy-note">Stored only in this browser's localStorage and sent only to OpenAI.</p>
+                <p class="api-key-privacy-note" id="apiKeyOverlayPrivacy">Stored only in this browser's localStorage and sent only to the selected provider.</p>
             </div>
         </div>
 
@@ -121,6 +126,7 @@
                             <button id="shelfActiveBtn" class="vf-btn selected" type="button" data-shelf-scope="active">Active</button>
                             <button id="shelfArchiveBtn" class="vf-btn" type="button" data-shelf-scope="archive">Archive</button>
                         </div>
+                        <button id="openShelfVoiceCompareBtn" class="panel-action-btn" type="button">1m Voice Compare</button>
                     </div>
 
                     <div class="shelf-summary-bar">
@@ -155,7 +161,7 @@
                     </header>
 
                     <div class="books-inline-notice is-warn" id="apiKeyMissingBanner" hidden>
-                        <span>OpenAI API key is not set on this device. Audio generation and AI research need an OpenAI key.</span>
+                        <span id="apiKeyMissingText">Narration API key is not set on this device.</span>
                         <button id="openApiKeyOverlayBtn" class="panel-action-btn" type="button">Add key</button>
                     </div>
 
@@ -226,6 +232,14 @@
                                     </label>
                                 </div>
 
+                                <div class="books-inline-notice is-warn voice-mismatch-banner" id="voiceMismatchBanner" hidden>
+                                    <span id="voiceMismatchText"></span>
+                                    <div class="voice-mismatch-actions">
+                                        <button id="regenerateChapterBtn" class="panel-action-btn" type="button">Regenerate chapter</button>
+                                        <button id="regenerateBookBtn" class="panel-action-btn" type="button">Regenerate book</button>
+                                    </div>
+                                </div>
+
                                 <details class="books-disclosure" id="voiceConfigDetails">
                                     <summary>
                                         <span class="disclosure-title">Voice settings</span>
@@ -234,14 +248,36 @@
                                     <div class="books-disclosure-body">
                                         <div class="conversion-options-grid">
                                             <label>
-                                                Voice
-                                                <select id="generatorTtsVoice" class="books-select"></select>
+                                                Provider
+                                                <select id="generatorTtsProvider" class="books-select"></select>
                                             </label>
                                             <label>
                                                 Model
                                                 <select id="generatorTtsModel" class="books-select"></select>
                                             </label>
                                             <p class="conversion-options-wide model-pricing-line" id="generatorModelPricingDescription"></p>
+                                            <label>
+                                                Voice
+                                                <select id="generatorTtsVoice" class="books-select"></select>
+                                            </label>
+                                            <label id="customVoiceIdField">
+                                                Custom voice ID (optional)
+                                                <input type="text" id="generatorCustomVoiceId" class="text-input custom-voice-id-input" placeholder="Paste any voice ID..." autocomplete="off" />
+                                            </label>
+                                            <div class="conversion-options-wide provider-catalog-row" id="providerCatalogRow" hidden>
+                                                <select id="elevenLabsAccentFilter" class="books-select accent-filter-select" aria-label="Filter ElevenLabs library by accent">
+                                                    <option value="">Your account voices</option>
+                                                    <option value="british">British English library</option>
+                                                    <option value="scottish">Scottish English library</option>
+                                                    <option value="irish">Irish English library</option>
+                                                    <option value="australian">Australian English library</option>
+                                                    <option value="indian">Indian English library</option>
+                                                    <option value="american">American English library</option>
+                                                    <option value="african">African English library</option>
+                                                </select>
+                                                <button id="loadProviderVoicesBtn" class="panel-action-btn" type="button">Load voices from API</button>
+                                                <span id="providerCatalogStatus" class="catalog-status-text"></span>
+                                            </div>
                                             <div class="step-field">
                                                 <span class="step-label">Narration speed</span>
                                                 <button class="step-btn" type="button" data-tts-speed-step="-0.1" aria-label="Slow narration down">-</button>
@@ -262,13 +298,55 @@
                                             </label>
                                         </div>
                                         <p class="voice-help-line" id="generatorVoiceDescription"></p>
+                                        <div class="voice-design-card" id="geminiVoiceDesignBox" hidden>
+                                            <div class="voice-samples-header">
+                                                <strong>Gemini Voice Design</strong>
+                                                <span>Prompt a new saved accent or persona</span>
+                                            </div>
+                                            <div class="voice-design-grid">
+                                                <label>
+                                                    Voice name
+                                                    <input type="text" id="geminiDesignName" class="text-input" placeholder="e.g. Dry Scottish Historian" />
+                                                </label>
+                                                <label>
+                                                    Accent / locale
+                                                    <select id="geminiDesignLang" class="books-select">
+                                                        <option value="en-GB">British (en-GB)</option>
+                                                        <option value="en-IE">Irish (en-IE)</option>
+                                                        <option value="en-AU">Australian (en-AU)</option>
+                                                        <option value="en-IN">Indian (en-IN)</option>
+                                                        <option value="en-ZA">South African (en-ZA)</option>
+                                                        <option value="en-US">American (en-US)</option>
+                                                        <option value="en-SG">Singaporean (en-SG)</option>
+                                                    </select>
+                                                </label>
+                                                <label>
+                                                    Gender
+                                                    <select id="geminiDesignGender" class="books-select">
+                                                        <option value="female">Female</option>
+                                                        <option value="male">Male</option>
+                                                    </select>
+                                                </label>
+                                                <label class="conversion-options-wide">
+                                                    Persona description
+                                                    <textarea id="geminiDesignPrompt" class="text-input tts-instructions-input" rows="2" placeholder="Example: A dry 60-year-old Scottish historian speaking in an unhurried, gravelly baritone."></textarea>
+                                                </label>
+                                            </div>
+                                            <div class="voice-design-actions">
+                                                <button id="createGeminiVoiceBtn" class="secondary-btn" type="button">Design &amp; save voice</button>
+                                                <span id="geminiDesignStatus" class="catalog-status-text"></span>
+                                            </div>
+                                        </div>
                                         <div class="voice-samples-card">
                                             <div class="voice-samples-header">
-                                                <strong>Voice samples</strong>
-                                                <span>Short MP3 via OpenAI</span>
+                                                <strong>Voices (tap to select &amp; sample)</strong>
+                                                <span id="voiceSamplesHint">Short MP3 sample</span>
                                             </div>
                                             <div class="voice-sample-grid" id="voiceSampleGrid"></div>
-                                            <div class="voice-sample-status" id="voiceSampleStatus">Choose a voice to hear a short sample.</div>
+                                            <div class="voice-sample-status" id="voiceSampleStatus">Tap a voice to select it and hear a short sample.</div>
+                                        </div>
+                                        <div class="voice-compare-jump-row">
+                                            <button id="jumpToCompareVoicesBtn" class="panel-action-btn" type="button">Compare 1-minute samples across all 6 options</button>
                                         </div>
                                     </div>
                                 </details>
@@ -426,6 +504,39 @@
                         </div>
                     </section>
                 </section>
+
+                <!-- 1-Minute Voice Audition Comparator (accessible from Bookshelf and Open Book) -->
+                <details class="books-disclosure voice-compare-details" id="voiceCompareDetails">
+                    <summary>
+                        <span class="disclosure-title">1-Minute Voice Compare</span>
+                        <span class="disclosure-summary-value" id="voiceCompareSummary">6 options · 5 cloud APIs + on-phone Kokoro</span>
+                    </summary>
+                    <div class="books-disclosure-body">
+                        <div class="audition-toolbar">
+                            <div class="segment-row" role="group" aria-label="Audition passage source">
+                                <button id="auditionSourceChapterBtn" class="vf-btn" type="button" data-audition-source="chapter" disabled>Current chapter (~1m)</button>
+                                <button id="auditionSourceSampleBtn" class="vf-btn selected" type="button" data-audition-source="sample">Built-in passage (~1m)</button>
+                            </div>
+                            <label class="display-toggle">
+                                <input type="checkbox" id="includeKokoroAuditionToggle" checked />
+                                <span>Include on-phone Kokoro (~92 MB first download)</span>
+                            </label>
+                            <div class="audition-toolbar-actions">
+                                <button id="generateAllAuditionsBtn" class="primary-btn" type="button">Generate 1m for all ready</button>
+                                <button id="stopAuditionsBtn" class="secondary-btn danger" type="button" hidden>Stop</button>
+                            </div>
+                        </div>
+                        <div class="audition-passage-meta" id="auditionPassageMeta"></div>
+                        <details class="books-disclosure audition-text-disclosure">
+                            <summary><span class="disclosure-title">Exact ~1-minute audition text</span></summary>
+                            <div class="books-disclosure-body">
+                                <p id="auditionPassageText" class="audition-passage-text"></p>
+                            </div>
+                        </details>
+                        <div class="books-inline-notice" id="auditionStatusBanner" role="status" hidden></div>
+                        <div class="audition-option-list" id="auditionOptionList"></div>
+                    </div>
+                </details>
             </section>
 
             <footer class="page-footer">
@@ -437,23 +548,24 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="dev-error-monitor.js?v=391"></script>
-    <script src="fuseki-stats.js?v=391"></script>
-    <script src="usage-stats.js?v=391"></script>
-    <script src="app-version.js?v=391"></script>
-    <script src="storage-keys.js?v=391"></script>
-    <script src="audio-volume.js?v=391"></script>
-    <script src="settings-store.js?v=391"></script>
-    <script src="api-keys-store.js?v=391"></script>
-    <script src="voice-output.js?v=391"></script>
-    <script src="shared-header.js?v=391"></script>
-    <script src="media-player.js?v=391"></script>
-    <script src="html-escape.js?v=391"></script>
-    <script src="ebook-storage.js?v=391"></script>
-    <script src="ebook-parse.js?v=391"></script>
-    <script src="ebook-tts.js?v=391"></script>
-    <script src="ebook-research.js?v=391"></script>
-    <script src="ebook.js?v=391"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+    <script src="dev-error-monitor.js?v=392"></script>
+    <script src="fuseki-stats.js?v=392"></script>
+    <script src="usage-stats.js?v=392"></script>
+    <script src="app-version.js?v=392"></script>
+    <script src="storage-keys.js?v=392"></script>
+    <script src="audio-volume.js?v=392"></script>
+    <script src="settings-store.js?v=392"></script>
+    <script src="api-keys-store.js?v=392"></script>
+    <script src="voice-output.js?v=392"></script>
+    <script src="shared-header.js?v=392"></script>
+    <script src="media-player.js?v=392"></script>
+    <script src="html-escape.js?v=392"></script>
+    <script src="ebook-storage.js?v=392"></script>
+    <script src="ebook-parse.js?v=392"></script>
+    <script src="ebook-tts.js?v=392"></script>
+    <script src="ebook-research.js?v=392"></script>
+    <script src="ebook.js?v=392"></script>
 </body>
 
 </html>

@@ -1,5 +1,5 @@
 id: llm-fetch-in-owner-modules
-message: Calls to the Anthropic/OpenAI HTTP APIs belong in their owner modules (player-ai.js for the music LLM, ebook-tts.js for Books narration, ebook-research.js for Books research).
+message: Calls to LLM and TTS HTTP APIs belong in their owner modules (player-ai.js for the music LLM, ebook-tts.js for Books narration, ebook-research.js for Books research).
 severity: error
 language: javascript
 files:
@@ -13,5 +13,16 @@ rule:
   any:
     - pattern: fetch('https://api.anthropic.com/v1/messages', $$$ARGS)
     - pattern: fetch('https://api.openai.com/v1/responses', $$$ARGS)
-    - pattern: fetch('https://api.openai.com/v1/audio/speech', $$$ARGS)
+    - pattern: fetch('https://generativelanguage.googleapis.com/v1beta/interactions', $$$ARGS)
+    - pattern: fetch('https://generativelanguage.googleapis.com/v1beta/voices', $$$ARGS)
+    - pattern: fetch('https://api.elevenlabs.io/v1/voices', $$$ARGS)
+    - pattern: fetch('https://api.inworld.ai/tts/v1/voice', $$$ARGS)
+    - pattern: fetch('https://api.inworld.ai/voices/v1/voices', $$$ARGS)
+    - pattern: fetch('https://api.cartesia.ai/tts/bytes', $$$ARGS)
+    - pattern: fetch('https://api.cartesia.ai/voices', $$$ARGS)
+    - all:
+        - pattern: fetch($URL, $$$ARGS)
+        - has:
+            kind: template_string
+            regex: "https://(api\\.elevenlabs\\.io|api\\.deepgram\\.com)/"
 note: "Keeps API endpoints, auth headers, model lists, and error handling in one place per provider concern instead of scattered hardcoded fetches."

@@ -902,10 +902,16 @@ Other surfaces on the page:
 ## Books
 
 Local ebook library, interactive Table of Contents, one-chapter-at-a-time
-reader, OpenAI audiobook generator, MP3 player, and AI research companion. The
-OpenAI key is entered in Settings or the dismissible key overlay and stored in
-this browser's localStorage as `voice-wei:api-key:openai`; requests go directly
-from the browser to OpenAI. When no key is saved, an open book shows an inline
+reader, phone-ready 6-engine audiobook generator, MP3 player, 1-minute voice
+comparison bench, and AI research companion. Provider API keys for cloud TTS
+engines (`gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`) and the
+optional OpenAI key for AI Research (`voice-wei:api-key:openai`) are entered in
+Settings or the dismissible key overlay and stored in this browser's
+localStorage; **On-phone Kokoro-82M** requires no API key and runs locally inside
+the browser via WebGPU/WASM (~92 MB cached model). Cloud requests go straight
+from the phone/desktop browser to the selected TTS provider, and WAV or Float32
+PCM outputs (Gemini / Kokoro) are converted in-browser to MP3 (`lamejs`). When
+a selected cloud TTS engine has no saved key, an open book shows an inline
 warning banner with an **Add key** button, and saving a key from the overlay
 automatically resumes the action that requested it.
 
@@ -984,11 +990,10 @@ title, author, chapter count, read %, generated/total audio) above four parts:
    - Shows live job progress (`done/total`, queued count, total ready),
      **Cancel** while active (preserving finished MP3s), and **Dismiss** once
      settled.
-   - Any OpenAI failure shows red/amber styling and the exact error banner
-     (using `ApiKeysStore.diagnoseOpenAiPostError` via `GET /v1/models` to
-     unmask CORS-stripped `Failed to fetch` responses into invalid-key,
-     missing-model, or network errors), with an inline **Update OpenAI key**
-     button for auth errors or a rebuild hint for token-cap errors.
+   - Any synthesis failure shows red/amber styling and the provider's exact
+     HTTP/network error banner (plus non-JSON HTML error safety), with an
+     inline **Update &lt;Provider&gt; key** button for auth errors or a
+     **Rebuild audio plan** hint for length-cap errors.
 3. **View switcher (`Contents` | `Read` | `Research` | `Manage`)**:
    - On wide screens (`>= 980px`), selecting **Contents** or **Read** shows the
      **Table of Contents** beside the **Reader** in a two-column split (TOC
@@ -1014,12 +1019,24 @@ title, author, chapter count, read %, generated/total audio) above four parts:
   cost so far. Generation is a deduped FIFO queue; auth, quota, rate-limit,
   model, network, or 3 consecutive failures stop remaining parts as pending for
   retry.
-- **Voice settings** (collapsible disclosure showing current summary): OpenAI
-  model (`gpt-4o-mini-tts`, pinned, `tts-1`, `tts-1-hd` with reference
-  pricing), voice, narration speed stepper (`0.25x`–`4x`), accent, style, extra
-  instructions (disabled for legacy models), and per-voice **Voice samples**
-  buttons that synthesize a short sample MP3 through OpenAI using current
-  settings.
+- **Voice settings** (collapsible disclosure showing current summary):
+  provider (`gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`, or local
+  `kokoro`), model with reference pricing, voice selector with **Load voices from
+  API** (including ElevenLabs' English accent filter for British, Scottish, Irish,
+  Australian, Indian, American, and African accents), optional custom voice ID,
+  **Gemini Voice Design** (`POST /v1beta/voices` custom prompted voices saved
+  in this browser), narration speed stepper (`0.25x`–`4x`), accent, style, extra
+  instructions (active for prompt/tag-capable models), and clickable **Voice
+  samples** buttons that both select the clicked voice and preview a sample MP3.
+- **Voice mismatch recovery**: whenever the active Voice settings differ from
+  already-generated chapters on an open book, an inline banner offers one-click
+  **Regenerate chapter** or **Regenerate book**.
+- **1-Minute Voice Compare** (`#openShelfVoiceCompareBtn` on the shelf and inside
+  **Contents**): generates ~1-minute MP3 comparisons across every ready/keyed
+  cloud provider plus optional **On-phone Kokoro** from either the open chapter's
+  first ~1-minute excerpt or a built-in ~1-minute passage via **Generate 1m for
+  all ready**, plays auditions without overlapping the main book player,
+  downloads MP3s, and switches active narration settings with **Use this**.
 - **Advanced audio parts** (collapsed by default): per-chapter clickable audio
   part dots (status/error tooltips, click to play), **Generate 1 part**,
   **Download current part**, **Download all parts**, **Delete current part**,
@@ -1050,7 +1067,9 @@ title, author, chapter count, read %, generated/total audio) above four parts:
 
 - Uses the active audio part's full text as context with the OpenAI Responses
   API (`gpt-5.6` / GPT-5.6 Sol, reasoning `high`, required high-context
-  `web_search` with text + up to 6 image results, 12,000 max output tokens).
+  `web_search` with text + up to 6 image results, 12,000 max output tokens),
+  using the optional OpenAI API key (`voice-wei:api-key:openai`) independently of
+  the active audiobook TTS provider.
 - Instructs plain spoken-ready prose in ordinary literal English under George
   Orwell's six rules verbatim, treating book claims critically rather than as
   canonical truth.

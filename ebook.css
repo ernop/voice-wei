@@ -898,6 +898,219 @@
     font-size: 0.8rem;
 }
 
+/* Provider API keys in Settings */
+.tts-provider-keys-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.tts-provider-key-row {
+    padding: 8px 10px;
+    border-radius: var(--radius-group);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(0, 0, 0, 0.22);
+    display: grid;
+    gap: 6px;
+}
+
+.tts-provider-key-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px 10px;
+    color: #fff;
+    font-size: 0.84rem;
+}
+
+.tts-provider-key-head strong {
+    color: #a7f3d0;
+}
+
+.tts-provider-key-link {
+    color: #86efac;
+    font-size: 0.78rem;
+}
+
+.tts-provider-key-row .api-key-input-row,
+.tts-provider-key-row .api-key-actions {
+    margin-top: 0;
+}
+
+/* Voice mismatch regeneration notice */
+.voice-mismatch-banner {
+    margin-bottom: 8px;
+}
+
+.voice-mismatch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* Provider voice catalog + Gemini Voice Design */
+.provider-catalog-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+
+.accent-filter-select {
+    flex: 1 1 180px;
+}
+
+.catalog-status-text {
+    color: #fff;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
+.custom-voice-id-input {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.86rem;
+}
+
+.voice-design-card {
+    padding: 8px;
+    border-radius: var(--radius-group);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(74, 222, 128, 0.22);
+    display: grid;
+    gap: 8px;
+}
+
+.voice-design-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    align-items: end;
+}
+
+.voice-design-grid label {
+    display: grid;
+    gap: 4px;
+    color: #fff;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.voice-design-actions,
+.voice-compare-jump-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 1-Minute Voice Compare */
+.voice-compare-details {
+    margin-top: 10px;
+}
+
+.audition-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+}
+
+.audition-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.audition-passage-meta {
+    color: #fff;
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.audition-passage-text {
+    margin: 0;
+    color: #fff;
+    font-size: 0.86rem;
+    line-height: 1.45;
+}
+
+.audition-option-list {
+    display: grid;
+    gap: 8px;
+}
+
+.audition-row {
+    padding: 10px;
+    border-radius: var(--radius-group);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.24);
+    display: grid;
+    gap: 6px;
+}
+
+.audition-row.is-active-provider {
+    border-color: rgba(74, 222, 128, 0.56);
+    background: rgba(20, 83, 45, 0.34);
+}
+
+.audition-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
+.audition-row-title {
+    color: #a7f3d0;
+    font-size: 0.94rem;
+    font-weight: 800;
+}
+
+.audition-row-voice {
+    color: #fff;
+    font-size: 0.84rem;
+    font-weight: 700;
+}
+
+.audition-row-summary {
+    color: #fff;
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+
+.audition-row-status {
+    color: #fff;
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.audition-row-status.is-error {
+    color: #fca5a5;
+}
+
+.audition-row-status.is-done {
+    color: #86efac;
+}
+
+.audition-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.audition-row .vf-btn.playing {
+    background: rgba(251, 191, 36, 0.24);
+    border-color: rgba(251, 191, 36, 0.65);
+    color: #fde68a;
+}
+
 /* Advanced audio parts */
 .advanced-part-actions {
     display: flex;
@@ -1694,7 +1907,8 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .conversion-options-grid {
+    .conversion-options-grid,
+    .voice-design-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 }
