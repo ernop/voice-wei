@@ -8,11 +8,11 @@ const { BASE_URL, launch, collectErrors, installGrayTextScan, createReporter } =
 
 async function clearBooksDb(page) {
     await page.evaluate(async () => {
-        await new Promise(resolve => {
+        window.booksController?.storage?.close();
+        await new Promise((resolve, reject) => {
             const deleteRequest = indexedDB.deleteDatabase('voice-wei-books');
             deleteRequest.onsuccess = () => resolve(undefined);
-            deleteRequest.onerror = () => resolve(undefined);
-            deleteRequest.onblocked = () => resolve(undefined);
+            deleteRequest.onerror = () => reject(deleteRequest.error || new Error('Failed to delete voice-wei-books'));
         });
     });
 }
@@ -2140,10 +2140,9 @@ async function countBookRecords(page, bookId) {
     {
         const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
         collectErrors(page, 'books-v5-migration', report.errors);
-        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await page.goto(`${BASE_URL}/index.html`, { waitUntil: 'load' });
         await clearBooksDb(page);
         await page.evaluate(async () => {
-            window.booksController?.storage?.close();
             await new Promise((resolve, reject) => {
                 const req = indexedDB.open('voice-wei-books', 5);
                 req.onupgradeneeded = () => {
@@ -2240,7 +2239,7 @@ async function countBookRecords(page, bookId) {
             });
         });
 
-        await page.reload({ waitUntil: 'load' });
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
         await page.waitForSelector('.saved-book-item[data-book-id="book-v5-legacy"]');
 
         const migrated = await page.evaluate(async () => {
@@ -2275,6 +2274,7 @@ async function countBookRecords(page, bookId) {
             const audio = /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer'));
             Object.defineProperty(audio, 'duration', { configurable: true, get: () => 417 });
             audio.currentTime = 42;
+            window.booksController.lastProgressSavedAt = 0;
             audio.dispatchEvent(new Event('loadedmetadata'));
             audio.dispatchEvent(new Event('timeupdate'));
         });
@@ -2446,7 +2446,6 @@ async function countBookRecords(page, bookId) {
                 const req = indexedDB.deleteDatabase('voice-wei-books');
                 req.onsuccess = () => resolve(undefined);
                 req.onerror = () => reject(req.error);
-                req.onblocked = () => reject(new Error('deleteDatabase blocked by open connection'));
             });
         });
         await page.waitForFunction(() => !document.querySelector('#storageRescueBanner')?.hidden);
