@@ -511,8 +511,10 @@ and the player register hardware play/pause/next handlers through
 `media-session-core.js`, which is the ONLY writer of
 `navigator.mediaSession` and `document.title` (ast-grep enforced). The one
 exception is Books, which never loads `media-session-core.js`: its shared media
-player owns the Media Session there (title "Book · Chapter", position,
-play/pause/seek, previous/next generated part) and does not write
+player owns the Media Session there (title "Book · Chapter" or "Book" when
+unsubdivided, continuous timeline position, play/pause/seek, previous/next
+author-native chapter/page via `MediaPlayer.attach` and `BookChapterSource`) and
+does not write
 `document.title`; `tests/test-media-player.js` fails if a page loads both. The core
 composes stable track identity/artwork, changing primary and secondary display
 lines, true media position, and playback state without letting one concern
@@ -775,30 +777,32 @@ described under Music player durable history.
 Scored practice persists via `progress-store.js` → `PRACTICE_PROGRESS`.
 
 Books keeps large user files in browser IndexedDB (`voice-wei-books`), not
-localStorage. Schema v6 uses seven object stores so frequently updated records
-never carry or rewrite binary `Blob` payloads (an earlier v5 schema embedded
-`rawFile` in `books` and `blob` in `segments`, forcing Chrome to churn external
-`.indexeddb.blob` files every 5 seconds during playback; `onupgradeneeded`
-atomically migrates v5 records, and `assertMetadataHasNoBlobs` blocks any
+localStorage. Schema v7 (replacing pre-v7 chunk stores cleanly in
+`onupgradeneeded`) uses seven object stores so frequently updated records never
+carry or rewrite binary `Blob` payloads (`assertMetadataHasNoBlobs` blocks any
 `Blob` write to metadata stores):
 
-- `books`: title/author/format metadata, sizes, estimated duration, read/listen
-  progress, and generated coverage (metadata only — no Blobs).
-- `bookFiles`: write-once original upload `rawFile` (and any legacy audio)
-  keyed by `bookId`.
-- `sections`: parsed book text sections keyed by book; EPUB/HTML sections also
+- `books`: title/author/format metadata, sizes, `unitCount` / dominant
+  `unitKind`, calibrated estimated/generated/played durations, read/listen unit
+  and character cursors (metadata only — no Blobs).
+- `bookFiles`: write-once original upload `rawFile` keyed by `bookId`.
+- `units`: author-native text divisions (`chapter`, `section`, `page`,
+  `article`, or `book`) with source `[charStart, charEnd)`, word counts,
+  estimated duration, and subheading / `Page N` markers; EPUB/HTML units also
   keep sanitized reader markup, with EPUB package images embedded as data URLs
   where possible.
-- `segments`: internal API-sized audio parts with status, exact source offsets,
-  and estimated/decoded duration (metadata only — no Blobs).
-- `segmentAudio`: write-once generated MP3 `blob` records keyed by segment key
-  and indexed by `bookId`.
-- `history`: local read/listen events (play/pause, segment transitions, jumps,
-  30s listening samples coalesced in place per segment/day and flushed on
+- `audioSpans`: internal engine-native `[charStart, charEnd)` span records
+  generated on-demand or in batches, carrying exact/estimated `durationSec`,
+  `durationVerified`, audio byte size, and captured voice settings snapshot
+  (metadata only — no Blobs).
+- `spanAudio`: write-once generated MP3 `blob` records keyed by span key and
+  indexed by `bookId`.
+- `history`: local read/listen events (play/pause, unit transitions, seeks,
+  30s listening samples coalesced in place per unit/day and flushed on
   pause/end/hide, capped at 2,000 oldest-trimmed rows).
-- `research`: complete per-book AI Research request/results: source text,
-  question, answer, citations, images, model/configuration, elapsed time, and
-  whether speech was enabled at return.
+- `research`: complete per-book AI Research request/results: multi-paragraph
+  context window, unit/offset, question, answer, citations, images,
+  model/configuration, elapsed time, and whether speech was enabled at return.
 
 Every IndexedDB owner (`BooksStorage`, `PlayerHistoryDB`, and
 `coolness-combine.js`) settles write transactions only on `tx.oncomplete` and
@@ -808,21 +812,23 @@ cleanly without blocking. Long-lived connections (`BooksStorage`,
 closing errors; `PlayerHistoryDB` reconnects automatically, while Books checks
 whether the open book survived and, if Chrome cleared the store mid-session,
 halts generation, warns not to reload, and lets the user restore the open book
-from RAM (copying blobs via `arrayBuffer()` per item so unlinked backing files
-reset cleanly) or download its audio/original.
+(copying `bookFiles` and `spanAudio` blobs cleanly via `arrayBuffer()` per item
+alongside `books`, `units`, and `audioSpans`) or download its audio/original.
 
 `dev-error-monitor.js` keeps `First (#1)` alongside `Latest (#N)` (and collapses
 identical repeats as `repeated Nx`) so repeating follow-on errors cannot erase
 the root cause from the overlay.
 
-Books code: `ebook.js` is the page controller (state, views, and UI). Four
-libraries hold everything that does not need page state, each loaded before it:
+Books code: `ebook.js` is the page controller (state, views, generation worker,
+and UI). Five libraries hold everything that does not need page state, each
+loaded before it:
 
 | Module | Owns |
 |--------|------|
-| `ebook-storage.js` | `BooksStorage`, the only IndexedDB access for Books (lint-enforced), and the stored record shapes |
-| `ebook-parse.js` | `BooksParse`: files and fetched pages to sections and audio parts, chapter-label inference (`inferChapterLabels`, `formatChapterLabel`); pdf.js and JSZip |
-| `ebook-tts.js` | `BooksTts`: 6 phone-ready TTS providers (Gemini 3.8, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, and local on-phone `kokoro-js`), in-browser WAV/PCM-to-MP3 conversion (`lamejs`), sub-chunk splitting, live voice catalog / Gemini Voice Design, 1-minute audition excerpts, saved settings normalization, and cost estimates |
+| `ebook-storage.js` | `BooksStorage`, the only IndexedDB access for Books (lint-enforced), schema v7 stores, Blob-free metadata enforcement, and stored record shapes |
+| `ebook-parse.js` | `BooksParse`: author-native `BookUnit` builders (`buildBookUnits`, EPUB `#fragment` TOC splitting, PDF outline + `Page N` markers vs `Page 1..N`, HTML `<h1>`/`<h2>` vs `article`, TXT/Markdown/Roman vs single `book`), `snapToSentenceStart`, `extractSpanSlice`, `extractResearchWindow`, `splitParagraphsWithOffsets`, `inferChapterLabels`, `unitDisplayTerms`; pdf.js and JSZip |
+| `ebook-tts.js` | `BooksTts`: 6 phone-ready TTS providers (Gemini 3.8, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, and local on-phone `kokoro-js`), engine-native `spanBudgetFor` budgets, in-browser WAV/PCM-to-MP3 conversion (`lamejs`), `mergeMp3Blobs`, live voice catalog / Gemini Voice Design, 1-minute audition excerpts, saved settings normalization, and cost estimates |
+| `ebook-timeline.js` | `BooksTimeline` (calibrated speaking-rate calculation, non-overlapping `[0, totalSec]` unit timeline composition, buffered range mapping, `snapGapSeekChar`, `planNextGapSlice`, `computeBookTotals`) and `BookChapterSource extends MediaPlayer.Source` (continuous virtual playback over `<audio id="audioPlayer">` + next-span preload for `MediaPlayer.attach`) |
 | `ebook-research.js` | `BooksResearch`: the Ask AI request (OpenAI Responses API), reading its result, and rendering answer, sources and images |
 
 Only `ebook-tts.js` calls the cloud TTS APIs (Gemini, ElevenLabs, Inworld, Deepgram, Cartesia), only `ebook-research.js` calls OpenAI Responses for Books, and retired OpenAI `/v1/audio/speech` calls are blocked across non-test code (all lint-enforced via ast-grep).
@@ -830,74 +836,75 @@ Only `ebook-tts.js` calls the cloud TTS APIs (Gemini, ElevenLabs, Inworld, Deepg
 The open-book workspace keeps a persistent top Listen bar (with an on-demand
 live generation progress/error bar right beneath it) above a four-view switcher
 (`Contents`, `Read`, `Research`, `Manage`). At `>= 980px`, `Contents` and `Read`
-render side-by-side in `.workspace-split` (sticky TOC beside the single-chapter
+render side-by-side in `.workspace-split` (sticky TOC beside the single-unit
 reader); below `980px`, they switch cleanly one pane at a time. `Read` renders
-only the viewed chapter (`viewedSectionId`) — EPUB/HTML sections render their
-sanitized HTML once with no duplicate plain-text dump — while whole-book search
-scans all `sections` and exposes clickable chapter match chips.
+only the viewed unit (`viewedUnitId`) — EPUB/HTML units render their sanitized
+HTML once with no duplicate plain-text dump, while plain-text/PDF/web units
+render `<p class="reader-paragraph">` blocks — and whole-book search scans all
+`units` and exposes clickable unit match chips.
 
 Reading and listening positions stay cleanly separated with no ambiguous third
 cursor:
 
-- **Saved reading bookmark** (`book.readingSectionId`, `book.readingCharOffset`):
-  updated only by explicit reading navigation (tapping a TOC chapter row,
-  stepping Prev/Next chapter, or tapping text inside Read).
-- **Viewed chapter** (`viewedSectionId`): what the Reader pane currently shows.
-  Explicit jumps (**Playing**, whole-book search chips) move `viewedSectionId`
-  without overwriting `book.readingSectionId`, so **Latest read** always
-  returns to the saved bookmark.
-- **Listening position** (`audio.dataset.segmentId` while loaded;
-  `book.listeningSegmentId`, `book.listeningOffsetSec` persisted): updated only
-  by audio playback and explicit audio actions (TOC **Play**, Listen bar,
-  MediaPlayer part navigation, Advanced part clicks). Playback never calls
-  `scrollIntoView`.
+- **Saved reading bookmark** (`book.readingUnitId`, `book.readingCharOffset`):
+  updated only by explicit reading navigation (tapping a TOC row, stepping
+  Prev/Next, or tapping a paragraph inside Read).
+- **Viewed unit** (`viewedUnitId`): what the Reader pane currently shows.
+  Explicit jumps (**Playing**, whole-book search chips) move `viewedUnitId`
+  without overwriting `book.readingUnitId`, so **Latest read** always returns
+  to the saved bookmark.
+- **Listening position** (`audio.dataset.spanId` / `audio.dataset.unitId` while
+  attached; `book.listeningUnitId`, `book.listeningCharOffset`,
+  `book.listeningTimeSec` persisted): updated only by `BookChapterSource`
+  playback/seeks and explicit audio actions (TOC **Play**, Listen bar,
+  MediaPlayer chapter/page navigation). Playback never calls `scrollIntoView`.
 
-This makes Books a browser-local reader/player/generator rather than a
-one-shot converter: generation can stop after some audio parts, preserve completed
-MP3s, and resume next session. Duration buttons (+15 min / +1 hour) extend from
-the listening playhead and skip already-queued work so repeated presses enqueue
-further ahead; failed parts in that range remain pending for retry. Interrupted
-"generating" states are reset on book open. EPUB imports prefer official
-`nav`/NCX table of contents labels, and PDF imports use outline entries when
-available, so chapter rows in Contents hide the part storage model during
-normal use. Single hard-wrapped newlines are not generation boundaries;
-sentence-ending punctuation (including closing quotes) is preferred below both
-the 4,096-character limit and a 1,500-token budget. TXT chapter extraction
-keeps the final occurrence of duplicated chapter headings, which removes
-contents-list duplicates before section assembly. Audio plan v2 marks upgraded
-books; rebuild atomically replaces book/section/part records and maps listening
-by source character independently of reading progress.
+This makes Books a browser-local reader/player/generator with a continuous
+unit-level clock: `BookChapterSource` presents spans and ungenerated gaps inside
+each unit as one `[0, totalSec]` media timeline to `MediaPlayer.attach`,
+seamlessly handing off across internal span seams without emitting `ended` (and
+ignoring `ended` when paused). Seeking into an ungenerated gap snaps back to
+`snapToSentenceStart`, displays an inline notice, enqueues a `priority: true`
+target ahead of active batch work, and auto-plays as soon as that span arrives.
+`runGenerationWorker` snapshots active TTS settings per span, calibrates
+remaining gap durations via `computeCalibratedWps` as MP3 lengths decode, and
+extends repeated **+15 min** / **+1 hour** presses in place without gaps or
+duplicates. Single hard-wrapped newlines are never sentence boundaries; TXT
+heading detection keeps the final occurrence of duplicated TOC headings and
+leaves unheaded text as one `'book'` unit.
 
 A Books link (`ebook.html?url=<page>`, `addLinkedPage`) runs once storage is
 open: it finds a book by `sourceUrl` or reads the page and saves it through
 `saveWebBook`, the same record builder web import uses, with no linked pages.
 The book's `narrateWhenOpen` flag is what keeps it narrated: `openBook` (and
-saving a key) queues every part without audio when the flag is set, so
-narration interrupted by a closed or frozen tab resumes at the next opening
-rather than leaving a silent gap in the car. The link sets the flag when the
-page's estimated duration is at most `LINKED_PAGE_NARRATION_MAX_SECONDS`
+saving a key) queues remaining ungenerated text (`generateAllRemaining`) when the
+flag is set, so narration interrupted by a closed or frozen tab resumes at the
+next opening rather than leaving a silent gap in the car. The link sets the flag
+when the page's estimated duration is at most `LINKED_PAGE_NARRATION_MAX_SECONDS`
 (3 hours), the most a link anyone can craft may spend on the owner's key;
-deleting the book's audio clears it. There is still no
-account identity or server-side audit trail; the site's usage statistics count
-Books only as active time (see Usage statistics). The durable
-history is browser-local and serves navigation/progress UI. Provider API keys,
-cached catalog voices, and TTS settings use `api-keys-store.js`,
-`StorageKeys.EBOOK_VOICES`, and `StorageKeys.EBOOK_SETTINGS`. The
-visible Log panel is DOM state only and is lost on refresh/navigation.
+deleting the book's audio clears it. There is still no account identity or
+server-side audit trail; the site's usage statistics count Books only as active
+time cleanly via `!media.paused` on `<audio id="audioPlayer">` (see Usage
+statistics). Provider API keys, cached catalog voices, and TTS settings use
+`api-keys-store.js`, `StorageKeys.EBOOK_VOICES`, and
+`StorageKeys.EBOOK_SETTINGS`. The visible Log panel is DOM state only and is
+lost on refresh/navigation.
 
 Books AI Research takes a typed question and uses `voice-output.js` for
-optional spoken replies. The request
-snapshot is the active audio-part ID plus its complete stored text; playback time
-is not used to narrow or transcribe that text. When an OpenAI API key is saved,
-the browser sends a direct OpenAI Responses request (`gpt-5.6`) with required
-web/image search (independent of whichever TTS provider narrates the book). One request builder owns both the actual body and its UI
-preview; the preview replaces only the separately shown source text with a
-size-labeled placeholder, preventing prompt/configuration drift. Response
-annotations become clickable citations/source links and image results become
-source-linked cards. The whole record is committed to the `research` store
-before optional speech starts. `VoiceOutput` exposes native boundary events so
-Books can highlight the current answer sentence without generating audio;
-sentence/paragraph/page buttons move the same explicit answer cursor.
+optional spoken replies. The request snapshot captures the listening/reading
+unit ID, character offset, timeline position, and a clean multi-paragraph
+window (`extractResearchWindow`, up to 6,000 chars); playback time never narrows
+by fixed TTS chunk cuts. When an OpenAI API key is saved, the browser sends a
+direct OpenAI Responses request (`gpt-5.6`) with required web/image search
+(independent of whichever TTS provider narrates the book). One request builder
+owns both the actual body and its UI preview; the preview replaces only the
+separately shown source text with a size-labeled placeholder, preventing
+prompt/configuration drift. Response annotations become clickable
+citations/source links and image results become source-linked cards. The whole
+record is committed to the `research` store before optional speech starts.
+`VoiceOutput` exposes native boundary events so Books can highlight the current
+answer sentence without generating audio; sentence/paragraph/page buttons move
+the same explicit answer cursor.
 
 Reading and listening ownership is described above; all visibility toggling on
 Books uses the `hidden` attribute (`style.css` owns `[hidden]`).

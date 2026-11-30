@@ -411,14 +411,19 @@ Books persists TTS preferences (`voice-wei:ebook-settings`), cached API / Voice
 Design voices (`voice-wei:ebook-voices`), and per-provider API keys
 (`voice-wei:api-key:gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`,
 plus `openai` for AI Research) in browser localStorage.
-Large book data is stored in IndexedDB (`voice-wei-books`) with original upload
-files (`bookFiles`) and generated MP3s (`segmentAudio`) separated into
-write-once stores so frequent read/listen progress and decoded-duration saves
-write only lightweight metadata (`books`, `segments`). Parsed book-section
-records (including sanitized EPUB/HTML reader markup), coalesced local history
-events (capped at 2,000 rows), and complete AI Research records persist in the
-same database. EPUB imports prefer the official `nav`/NCX table of contents for
-chapter names; PDF imports use outline entries when available. The visible Log
+Large book data is stored in IndexedDB (`voice-wei-books` v7) with original upload
+files (`bookFiles`) and generated MP3s (`spanAudio`) separated into write-once
+stores so frequent read/listen progress and decoded-duration saves write only
+lightweight Blob-free metadata (`books`, `units`, `audioSpans`). Author-native
+unit records (`chapter`, `section`, `page`, `article`, or single unsubdivided
+`book`, including sanitized EPUB/HTML reader markup and subheading / `Page N`
+markers), coalesced local history events (capped at 2,000 rows), and complete
+AI Research records persist in the same database. EPUB imports use the official
+`nav`/NCX table of contents including `#fragment` anchors; PDF imports use
+outline entries (`Front matter` + chapters with `Page N` markers) or `Page 1..N`
+pages; HTML splits on `<h1>`/`<h2>` headings (or stays one `article`); TXT
+splits only on genuine author headings (`CHAPTER`, Markdown `#`, sequential
+Roman numerals), keeping unheaded text as one `Full book` unit. The visible Log
 panel is page-session state and is cleared on reload. Books requests persistent
 browser storage automatically where supported and shows an inline warning when
 retention stays best-effort or browser storage nears quota.
@@ -461,37 +466,45 @@ beneath." (extended to ~1 minute for 1-minute auditions). Changing narration
 settings on a book with already-generated audio raises the inline mismatch
 banner with **Regenerate chapter** / **Regenerate book**.
 
-Actions: import creates a saved book plus chapter and internal audio-part
-records. Each row in the **Contents** table of contents opens that chapter in
-**Read** (updating the reading bookmark) and offers **Play** / **Generate** /
-**Finish** on the right without moving the reader. Batch actions (**+15 min**,
-**+1 hour**, **Whole book**, and **Keep 1h ahead**) extend from the listening
-position, skipping audio parts already queued or generating. Each part persists
-as it finishes; **Cancel** in the live generation bar preserves completed work.
-Low-level part dots, single-part generation/download/delete, and the two-click
-**Rebuild audio plan** action (which deletes existing generated audio before
-replanning) live inside collapsed **Advanced audio parts**.
+Actions: import creates a saved book plus author-native `BookUnit` records with
+zero pre-cut audio chunks. Each row in the **Contents** table of contents opens
+that unit in **Read** (updating the reading bookmark) and offers **Play** /
+**Generate** / **Finish** on the right without moving the reader. Batch
+actions (**+15 min**, **+1 hour**, **Whole book**, and **Keep 1h ahead**)
+extend contiguously from the active generation frontier using engine-native
+`AudioSpan` budgets (e.g. small ~320–440 char spans for Kokoro, ~1.4k–4.2k char
+spans for Gemini) so different engines mix cleanly without gaps, overlaps, or
+any manual rebuild step. Seeking into an ungenerated timeline region snaps back
+to the nearest sentence start and synthesizes immediately ahead of background
+work (`priority: true`). Each span persists and updates calibrated speaking
+rate as its MP3 duration decodes; **Cancel** in the live generation bar
+preserves completed work. User-facing chunk dots and **Rebuild audio plan** are
+removed.
 
 **Ask AI** pauses playback and opens the **Research** view with the typed
 question box focused (no spoken input). The view discloses the complete
-Responses API request body with only the separately disclosed full audio-part
-text replaced by a size-labeled placeholder. Requests use `gpt-5.6` (GPT-5.6
-Sol), reasoning `high`, `web_search` with high context, required tool use,
-text + image search, up to six image results, and a 12,000-token budget.
-Incomplete provider responses report as failures. Answers render clickable
-citations, source links, and public-HTTPS images, persist per book in
-IndexedDB under **Saved research**, and support 7-button sentence/paragraph/page
-navigation plus local browser speech playback.
+Responses API request body with only the separately disclosed multi-paragraph
+context window (`extractResearchWindow`, up to 6,000 chars around the active
+reading/listening position) replaced by a size-labeled placeholder. Requests use
+`gpt-5.6` (GPT-5.6 Sol), reasoning `high`, `web_search` with high context,
+required tool use, text + image search, up to six image results, and a
+12,000-token budget. Incomplete provider responses report as failures. Answers
+render clickable citations, source links, and public-HTTPS images, persist per
+book in IndexedDB under **Saved research**, and support 7-button
+sentence/paragraph/page navigation plus local browser speech playback.
 
-**Read** displays one chapter at a time with `Prev` / `Next` chapter controls,
-whole-book search (listing matching chapters as clickable chips), **Latest
-read** and **Playing** explicit jumps, **Fullscreen**, and a bottom chapter
-audio button. The reader never automatically scrolls the whole browser window
-during playback, and reading/listening positions persist independently.
-**Manage** owns **Original file**, **Current chapter audio**, and **Full
-generated audio** downloads, **Move to archive** / **Restore to main list**,
-**Delete all audio** (preserves original/research), two-click **Delete book**
-(removes all local records), listening/reading history, and the session log.
+**Read** displays one unit at a time with `Prev` / `Next` controls (or
+`Full book` on single-unit books), whole-book search (listing matching units as
+clickable chips), **Latest read** and **Playing** explicit jumps,
+**Fullscreen**, and a bottom unit audio button. Plain-text/PDF/web units
+render `<p>` paragraphs with tap-to-bookmark and live read-along highlighting.
+The reader never automatically scrolls the whole browser window during playback,
+and reading/listening positions persist independently. **Manage** owns
+**Original file**, **Current chapter audio**, and **Full generated audio**
+downloads (merged seamlessly across spans), **Move to archive** / **Restore to
+main list**, **Delete all audio** (preserves original/research), two-click
+**Delete book** (removes all 7 stores for that book), listening/reading
+history, and the session log.
 
 Listening speed and volume belong to the shared media player (architecture.md),
 not to `ebookSettings`. They are remembered in this browser under the player's
@@ -501,7 +514,7 @@ own keys, `media-player:speed:audio` and `media-player:volume`.
 |----------------|---------|--------|----------|
 | playback speed | 1x | 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3 | immediate; - and + or `[` and `]`; changes playback only, unlike the narration `speed` above, which is baked into generated MP3s |
 | volume | the site level, `AudioVolume.MEDIA_GAIN` (50%) | 0..100%, 5% steps by key | immediate; until the listener changes it Books plays at the site level, and unmuting from 0 returns there |
-| repeat | off | on, off | R or the repeat button; the part plays again from its start each time it ends instead of going on to the next; not remembered, so each visit starts with it off |
+| repeat | off | on, off | R or the repeat button; the active unit replays from its start when its timeline ends instead of advancing to the next unit; not remembered, so each visit starts with it off |
 
 The listening position stays Books' own (per book, in IndexedDB), so the
 player's remembered positions are off on this page.

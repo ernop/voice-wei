@@ -439,6 +439,20 @@ checked against this list, and new standing intent gets added here.
 The accumulated product intent for the Books tab (behavior reference:
 [tools.md](tools.md#books); construction: [architecture.md](architecture.md)).
 
+### Author-native structure and continuous timelines (the 2026-11-30 overhaul)
+
+1. **Author structure only — never expose chunks or parts to users.** Books
+   mirrors how the author organized the input (`chapters`, `sections`, `pages`,
+   `articles`, or one continuous `Full book` timeline when unsubdivided), with
+   zero synthetic `Part 1..N` splits, **Advanced audio parts**, or **Rebuild
+   audio plan** controls. Engine-native synthesis spans stay completely internal
+   and adapt per TTS engine without rebuilding the book.
+2. **Accurate, calibrated timing and seamless seeking.** Every unit has one
+   continuous timeline calibrated from decoded MP3 lengths (`Played X of Y` for
+   single-unit books; per-chapter + whole-book clocks when subdivided). Seeking
+   into ungenerated timeline regions snaps back to the sentence start and
+   generates ahead immediately.
+
 ### Layout and navigation (the 2026-11-27 redo)
 
 1. **Bookshelf uses the full width.** Importing a file or pasting a web URL sits
@@ -446,30 +460,27 @@ The accumulated product intent for the Books tab (behavior reference:
    readouts, and one-line-per-book rows fill the viewport cleanly at desktop
    and phone widths.
 2. **Listen stays at the top of an open book.** The shared driving-sized media
-   player (`media-player.js`), current chapter/time readout, `Ask AI` shortcut,
-   and an on-demand live generation progress/error bar stay reachable without
-   pushing reading or chapter navigation down the page. When no audio is loaded
-   yet, one primary action starts playback (generating the chapter first when
-   needed); once the player is open, it owns Play/Pause alone.
-3. **Table of Contents is a first-class surface.** Every book opens to a clear
-   one-line-per-chapter Contents list beside the chapter Reader on wide screens
+   player (`media-player.js`), current chapter/book time readout, `Ask AI`
+   shortcut, and an on-demand live generation progress/error bar stay reachable
+   without pushing reading or chapter navigation down the page. When no audio
+   is loaded yet, one primary action starts playback (generating on-demand
+   first when needed); once the player is open, it owns Play/Pause alone.
+3. **Table of Contents is a first-class surface.** Every subdivided book opens
+   to a clear one-line-per-unit Contents list beside the Reader on wide screens
    (and switches between `Contents`, `Read`, `Research`, and `Manage` tabs on
-   phones). Each chapter row shows its title, playing/read marker, and audio
-   duration/readiness:
-   - Tapping a chapter row opens that chapter in **Read** and updates the
-     reading bookmark.
-   - The row's `Play` / `Generate` / `Finish` chip controls audio for that
-     chapter without moving the reader.
-   - Batch generation (`+15 min`, `+1 hour`, `Whole book`, `Keep 1h ahead`),
-     Voice settings, and collapsed Advanced audio parts sit neatly under the
-     Contents list; redundant chapter-picker dropdowns and `-Chapter`/`+Chapter`
-     buttons are retired.
-4. **One chapter at a time in Read.** The Reader renders only the viewed
-   chapter, with `Prev` / `Next` chapter controls, whole-book search (listing
-   matching chapters as clickable chips), explicit `Latest read` and `Playing`
-   jumps, and fluid-width Fullscreen mode. EPUB/HTML chapters render their
-   sanitized markup once (no duplicated plain-text dump). Playback never
-   auto-scrolls the window.
+   phones). Each row shows its author-native title, playing/read marker, and
+   calibrated audio duration/readiness:
+   - Tapping a row opens that unit in **Read** and updates the reading bookmark.
+   - The row's `Play` / `Generate` / `Finish` chip controls audio for that unit
+     without moving the reader.
+   - Batch generation (`+15 min`, `+1 hour`, `Whole book`, `Keep 1h ahead`) and
+     Voice settings sit neatly under the Contents list; redundant
+     chapter-picker dropdowns and `-Chapter`/`+Chapter` buttons are retired.
+4. **One unit at a time in Read.** The Reader renders only the viewed unit,
+   with `Prev` / `Next` controls, whole-book search (listing matching units as
+   clickable chips), explicit `Latest read` and `Playing` jumps, and
+   fluid-width Fullscreen mode. EPUB/HTML units render their sanitized markup
+   once (no duplicated plain-text dump). Playback never auto-scrolls the window.
 5. **Research and Manage stay out of the way until opened.** `Ask AI` pauses
    audio and switches directly to **Research** with the question box focused.
    Downloads, listening/reading history, archive/delete actions, and the
@@ -487,9 +498,9 @@ The owner's request (2026-11-01), verbatim:
 
 1. **A link sends a page to Books.** Opening
    `ebook.html?url=<encoded page URL>` on the phone saves the page as a
-   one-chapter book, opens it, and narrates it; nothing else to press. The
-   parameter is the one the Lyrics page's linked-page link uses. Behavior in
-   [tools.md](tools.md#books).
+   single-unit article book, opens it, and narrates it; nothing else to press.
+   The parameter is the one the Lyrics page's linked-page link uses. Behavior
+   in [tools.md](tools.md#books).
 2. **What was sent is ready when it is played.** Narration that stops early
    (tab closed, browser froze the background tab, signal lost) resumes the
    next time the book is opened, because a silent gap in the car is the

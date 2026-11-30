@@ -1,11 +1,13 @@
 // @ts-check
-// Books page controller: local bookshelf, interactive table of contents,
-// one-chapter-at-a-time reader, audiobook generation queue, shared media
-// player, web/URL import, and AI Research. Parsing (ebook-parse.js), storage
-// (ebook-storage.js), narration (ebook-tts.js), and research
+// Books page controller: local bookshelf, author-native Table of Contents,
+// one-unit-at-a-time reader, continuous timeline generation queue,
+// MediaPlayer.Source playback, web/URL import, and AI Research.
+// Storage (ebook-storage.js), parsing (ebook-parse.js), narration
+// (ebook-tts.js), timeline/player adapter (ebook-timeline.js), and research
 // (ebook-research.js) own their domain logic.
 
 const AUTO_AHEAD_SECONDS = 60 * 60;
+const SEEK_DEMAND_LOOKAHEAD_SECONDS = 5 * 60;
 const LISTEN_HISTORY_INTERVAL_MS = 30000;
 // Direct Books link: ebook.html?url=<encoded page address>
 const BOOKS_LINK_URL_PARAM = 'url';
@@ -45,6 +47,17 @@ const SEEK_HISTORY_ACTIONS = Object.freeze({
  * @property {string} error
  */
 
+/**
+ * @typedef {Object} GenerationTarget
+ * @property {string} unitId
+ * @property {number} charOffset
+ * @property {number} endCharLimit
+ * @property {number} targetDurationSec
+ * @property {number} generatedSoFarSec
+ * @property {boolean} playWhenReady
+ * @property {boolean} [priority]
+ */
+
 class BooksController {
     constructor() {
         /** @type {BooksStorage | null} */
@@ -55,15 +68,24 @@ class BooksController {
         this.currentBook = null;
         /** @type {BookFileRecord | null} */
         this.currentBookFile = null;
-        /** @type {BookSection[]} */
-        this.sections = [];
-        /** @type {AudioSegment[]} */
-        this.segments = [];
+        /** @type {BookUnit[]} */
+        this.units = [];
+        /** @type {AudioSpan[]} */
+        this.audioSpans = [];
+        /** @type {Map<string, UnitTimeline>} */
+        this.unitTimelines = new Map();
+        this.bookTotals = {
+            calibratedWps: 155 / 60,
+            totalSec: 0,
+            generatedSec: 0,
+            playedSec: 0,
+            percentReady: 0
+        };
         /** @type {Map<string, string>} */
         this.inferredLabels = new Map();
         /** @type {BooksView} */
         this.activeView = 'contents';
-        this.viewedSectionId = '';
+        this.viewedUnitId = '';
         /** @type {BooksSettings} */
         this.settings = { ...BOOKS_SETTINGS_DEFAULTS };
         /** @type {Record<string, TtsVoiceSpec[]>} */
@@ -79,42 +101,34 @@ class BooksController {
         /** @type {UrlImportState | null} */
         this.urlImport = null;
 
-        // Audio generation queue
+        // Time-targeted audio generation queue
         /** @type {AbortController | null} */
         this.generationAbort = null;
         this.isGenerating = false;
         this.autoGenerateAhead = false;
-        /** @type {string[]} Segment IDs awaiting generation (FIFO). */
+        /** @type {GenerationTarget[]} */
         this.generationQueue = [];
-        this.generationDone = 0;
-        this.generationTotal = 0;
+        /** @type {GenerationTarget | null} */
+        this.activeGenerationTarget = null;
+        this.generationCompletedSec = 0;
+        this.generationTotalEstSec = 0;
         this.generationFailed = 0;
         this.generationConsecutiveErrors = 0;
         this.generationLastError = '';
         this.generationStoppedReason = '';
-        /** @type {string | null} */
-        this.generatingSegmentId = null;
         this.generationCancelled = false;
         this.generationBarDismissed = false;
         /** @type {Promise<void> | null} */
         this.generationRun = null;
 
-        // Playback & preloading
+        // Continuous timeline player state
         /** @type {MediaPlayerInstance | null} */
         this.mediaPlayer = null;
-        /** @type {string | null} */
-        this.currentAudioUrl = null;
-        /** @type {HTMLAudioElement | null} */
-        this.preloadAudio = null;
-        /** @type {string | null} */
-        this.preloadSegmentId = null;
-        /** @type {string | null} */
-        this.preloadUrl = null;
-        /** @type {string | null} */
-        this.activeReadAlongSegmentId = null;
-        /** @type {string | null} */
-        this.playWhenSegmentReadyId = null;
+        /** @type {BookChapterSource | null} */
+        this.chapterSource = null;
+        this.activeReadAlongKey = '';
         this.lastProgressSavedAt = 0;
+        this.lastSavedListenKey = '';
 
         // Voice samples
         /** @type {HTMLAudioElement | null} */
@@ -139,10 +153,9 @@ class BooksController {
         /** @type {string | null} */
         this.auditionPlayingProvider = null;
 
-        // Pending actions & armed destructive confirmations
+        // Pending actions & confirmations
         /** @type {(() => void) | null} */
         this.pendingActionAfterApiKey = null;
-        this.rebuildAudioPlanArmed = false;
         this.deleteBookArmed = false;
 
         // History & AI Research
@@ -154,8 +167,8 @@ class BooksController {
         this.lastAudioTimeForHistory = 0;
         this.lastReadHistoryAt = 0;
         this.lastReadWordOffset = 0;
-        /** @type {string | null} */
-        this.aiQuestionSegmentId = null;
+        /** @type {{ unitId: string, charOffset: number, timeSec: number, bookText: string } | null} */
+        this.aiQuestionContext = null;
         this.aiQuestionInFlight = false;
         /** @type {AbortController | null} */
         this.aiQuestionAbort = null;
@@ -170,7 +183,6 @@ class BooksController {
         this.storageWiped = false;
         /** @type {Promise<void> | null} */
         this.storageRecoveryPromise = null;
-        this.lastSavedListenKey = '';
         this.lastStorageErrorKey = '';
 
         this.init();
@@ -200,35 +212,34 @@ class BooksController {
         });
         await this.storage.open();
         await this.keepStorageByDefault();
-        await this.migrateLegacyBooks();
         await this.refreshLibrary();
         await this.updateStorageEstimate();
         this.log('info', 'Books library ready');
     }
 
     // =========================================================================
-    // API KEYS & SETTINGS
+    // MULTI-PROVIDER API KEYS & VOICE SETTINGS
     // =========================================================================
 
     /** @param {ApiKeyProvider} provider */
     getProviderApiKey(provider) {
-        return ApiKeysStore.get(provider).trim();
+        return ApiKeysStore.get(provider);
     }
 
-    /** @param {string} [providerId] */
+    /** @param {TtsProviderId} [providerId] */
     getTtsApiKey(providerId = this.settings.provider) {
         const keyProvider = BooksTts.apiKeyProviderFor(providerId);
-        return keyProvider ? this.getProviderApiKey(keyProvider) : '';
+        return keyProvider ? ApiKeysStore.get(keyProvider) : '';
     }
 
-    /** @param {string} [providerId] */
+    /** @param {TtsProviderId} [providerId] */
     hasTtsCredentials(providerId = this.settings.provider) {
-        const provider = BooksTts.requireProvider(providerId);
-        return !provider.requiresApiKey || Boolean(this.getTtsApiKey(providerId));
+        const spec = BooksTts.requireProvider(providerId);
+        return !spec.requiresApiKey || this.getTtsApiKey(providerId).length > 0;
     }
 
     getResearchApiKey() {
-        return this.getProviderApiKey('openai');
+        return ApiKeysStore.get('openai');
     }
 
     /** @param {ApiKeyProvider} provider */
@@ -314,23 +325,23 @@ class BooksController {
     renderProviderKeysSettings() {
         const container = document.getElementById('ttsProviderKeysList');
         if (!container) return;
-        const providers = BooksTts.providers().filter(item => item.requiresApiKey && item.apiKeyProvider);
-        container.innerHTML = providers.map(provider => {
-            const keyProvider = /** @type {TtsApiKeyProvider} */ (provider.apiKeyProvider);
+        container.innerHTML = BooksTts.providers().filter(p => p.apiKeyProvider).map(provider => {
+            const keyProvider = /** @type {ApiKeyProvider} */ (provider.apiKeyProvider);
             const saved = this.getProviderApiKey(keyProvider);
-            const configured = Boolean(saved);
-            const masked = configured ? `Configured: ${saved.slice(0, 6)}...${saved.slice(-4)}` : 'Not configured';
-            const statusClass = configured ? 'api-key-status configured' : 'api-key-status not-configured';
+            const configured = saved.length > 0;
+            const preview = configured ? `${saved.slice(0, 6)}...${saved.slice(-4)}` : 'Not set';
             return `
-                <div class="tts-provider-key-row" data-key-provider="${escapeHtml(keyProvider)}">
-                    <div class="tts-provider-key-head">
-                        <strong>${escapeHtml(provider.label)}</strong>
-                        <a class="tts-provider-key-link" href="${escapeHtml(provider.keyUrl)}" target="_blank" rel="noopener">Get key</a>
+                <div class="provider-key-card" data-key-card="${escapeHtml(keyProvider)}">
+                    <div class="provider-key-head">
+                        <div class="provider-key-title">
+                            <strong>${escapeHtml(provider.label)}</strong>
+                            <span>${escapeHtml(provider.keyHint)}</span>
+                        </div>
+                        <span class="api-key-status ${configured ? 'configured' : 'not-configured'}">${escapeHtml(preview)}</span>
                     </div>
-                    <div class="${statusClass}" data-key-status="${escapeHtml(keyProvider)}">${escapeHtml(masked)}</div>
                     <div class="api-key-input-row" data-key-input-row="${escapeHtml(keyProvider)}"${configured ? ' hidden' : ''}>
-                        <input type="password" data-key-input="${escapeHtml(keyProvider)}" placeholder="${escapeHtml(provider.keyPlaceholder)}" class="text-input api-key-input" />
-                        <button class="panel-action-btn" type="button" data-key-action="save" data-key-provider="${escapeHtml(keyProvider)}">Save</button>
+                        <input type="password" class="text-input" data-key-input="${escapeHtml(keyProvider)}" placeholder="${escapeHtml(provider.keyPlaceholder)}" autocomplete="off" />
+                        <button class="secondary-btn" type="button" data-key-action="save" data-key-provider="${escapeHtml(keyProvider)}">Save</button>
                     </div>
                     <div class="api-key-actions" data-key-actions="${escapeHtml(keyProvider)}"${configured ? '' : ' hidden'}>
                         <button class="panel-action-btn" type="button" data-key-action="show" data-key-provider="${escapeHtml(keyProvider)}">Show</button>
@@ -363,35 +374,37 @@ class BooksController {
                 link.href = 'https://platform.openai.com/api-keys';
                 link.target = '_blank';
                 link.rel = 'noopener';
-                link.textContent = 'platform.openai.com';
-                descEl.append(link, '.');
+                link.textContent = 'OpenAI Platform';
+                descEl.appendChild(link);
+                descEl.appendChild(document.createTextNode('.'));
             }
             if (overlayInput) overlayInput.placeholder = 'sk-...';
-            if (privacyEl) privacyEl.textContent = "Stored only in this browser's localStorage and sent only to OpenAI.";
+            if (privacyEl) privacyEl.textContent = 'Saved in this browser and sent only to OpenAI for Ask AI research.';
         } else {
-            const spec = BooksTts.requireProvider(provider);
-            if (titleEl) titleEl.textContent = `${spec.label} API Key Required`;
+            const spec = BooksTts.findProvider(provider) || BooksTts.requireProvider('gemini');
+            if (titleEl) titleEl.textContent = `${spec.label} API Key`;
             if (descEl) {
-                descEl.textContent = `${spec.keyHint}. Get a key at `;
+                descEl.textContent = `${spec.keyHint}. Create a key at `;
                 const link = document.createElement('a');
                 link.href = spec.keyUrl;
                 link.target = '_blank';
                 link.rel = 'noopener';
-                link.textContent = spec.keyUrl.replace(/^https?:\/\//, '');
-                descEl.append(link, '.');
+                link.textContent = new URL(spec.keyUrl).hostname.replace(/^www\./, '');
+                descEl.appendChild(link);
+                descEl.appendChild(document.createTextNode('.'));
             }
-            if (overlayInput) overlayInput.placeholder = spec.keyPlaceholder || 'Paste API key...';
-            if (privacyEl) privacyEl.textContent = `Stored only in this browser's localStorage and sent directly to ${spec.label}.`;
+            if (overlayInput) overlayInput.placeholder = spec.keyPlaceholder || 'API key...';
+            if (privacyEl) {
+                privacyEl.textContent = `Stored only in this browser and sent directly to ${spec.shortLabel} for narration.`;
+            }
         }
-
         if (overlay) overlay.hidden = false;
         if (overlayInput) {
             overlayInput.value = '';
-            overlayInput.focus();
+            setTimeout(() => overlayInput.focus(), 20);
         }
     }
 
-    /** @param {boolean} [clearPending] */
     hideApiKeyOverlay(clearPending = true) {
         if (clearPending) this.pendingActionAfterApiKey = null;
         const overlay = document.getElementById('apiKeyOverlay');
@@ -435,59 +448,71 @@ class BooksController {
         const styleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsStyle'));
         const instructionsEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('generatorTtsInstructions'));
         const speedValueEl = document.getElementById('generatorTtsSpeedValue');
+        const summaryEl = document.getElementById('currentVoiceSummary');
+        const voiceDescEl = document.getElementById('generatorVoiceDescription');
+        const samplesHintEl = document.getElementById('voiceSamplesHint');
 
         if (providerEl) {
-            providerEl.innerHTML = BooksTts.providers()
-                .map(provider => `<option value="${escapeHtml(provider.id)}">${escapeHtml(provider.label)}</option>`)
-                .join('');
+            if (providerEl.options.length !== TTS_PROVIDERS.length) {
+                providerEl.innerHTML = BooksTts.providers().map(p =>
+                    `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`
+                ).join('');
+            }
             providerEl.value = this.settings.provider;
         }
         if (modelEl) {
             const models = BooksTts.modelsForProvider(this.settings.provider);
-            modelEl.innerHTML = models
-                .map(model => `<option value="${escapeHtml(model.id)}">${escapeHtml(model.label)} · ${escapeHtml(model.price)}</option>`)
-                .join('');
+            modelEl.innerHTML = models.map(m =>
+                `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)} (${escapeHtml(m.price)})</option>`
+            ).join('');
             modelEl.value = this.settings.model;
         }
-        const voices = BooksTts.voicesForProvider(this.settings.provider, this.extraVoicesByProvider);
         if (voiceEl) {
-            voiceEl.innerHTML = voices
-                .map(voice => `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.label)} - ${escapeHtml(voice.description)}</option>`)
-                .join('');
+            const voices = BooksTts.voicesForProvider(this.settings.provider, this.extraVoicesByProvider);
+            if (!voices.some(v => v.id === this.settings.voice)) {
+                voices.unshift({
+                    id: this.settings.voice,
+                    label: `${this.settings.voice} (Custom / Designed)`,
+                    accent: 'Custom',
+                    description: 'Saved custom voice ID',
+                    source: 'designed'
+                });
+            }
+            voiceEl.innerHTML = voices.map(v =>
+                `<option value="${escapeHtml(v.id)}">${escapeHtml(v.label)}</option>`
+            ).join('');
             voiceEl.value = this.settings.voice;
         }
         if (customVoiceField) customVoiceField.hidden = !providerSpec.supportsCustomVoiceId;
         if (customVoiceInput) customVoiceInput.value = this.settings.customVoiceId || '';
         if (catalogRow) catalogRow.hidden = !providerSpec.supportsCatalogFetch;
-        if (accentFilterEl) accentFilterEl.hidden = providerSpec.id !== 'elevenlabs';
+        if (accentFilterEl) accentFilterEl.hidden = this.settings.provider !== 'elevenlabs';
         if (voiceDesignBox) voiceDesignBox.hidden = !providerSpec.supportsVoiceDesign;
-
-        const supportsInstructions = BooksTts.supportsInstructions(this.settings.provider, this.settings.model);
         if (accentEl) {
-            accentEl.innerHTML = TTS_ACCENTS
-                .map(accent => `<option value="${escapeHtml(accent.id)}">${escapeHtml(accent.label)}</option>`)
-                .join('');
+            if (accentEl.options.length === 0) {
+                accentEl.innerHTML = TTS_ACCENTS.map(a =>
+                    `<option value="${escapeHtml(a.id)}">${escapeHtml(a.label)}</option>`
+                ).join('');
+            }
             accentEl.value = this.settings.accent;
-            accentEl.disabled = !supportsInstructions;
         }
         if (styleEl) {
-            styleEl.innerHTML = TTS_STYLES
-                .map(style => `<option value="${escapeHtml(style.id)}">${escapeHtml(style.label)}</option>`)
-                .join('');
+            if (styleEl.options.length === 0) {
+                styleEl.innerHTML = TTS_STYLES.map(s =>
+                    `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`
+                ).join('');
+            }
             styleEl.value = this.settings.style;
-            styleEl.disabled = !supportsInstructions;
         }
+        const canPrompt = BooksTts.supportsInstructions(this.settings.provider, this.settings.model);
+        if (accentEl) accentEl.disabled = !canPrompt;
+        if (styleEl) styleEl.disabled = !canPrompt;
         if (instructionsEl) {
-            instructionsEl.value = this.settings.instructions;
-            instructionsEl.disabled = !supportsInstructions;
-        }
-        if (speedValueEl) {
-            speedValueEl.textContent = `${BooksTts.formatSpeed(this.settings.speed)}x`;
-        }
-        for (const button of document.querySelectorAll('[data-tts-speed-step]')) {
-            if (!(button instanceof HTMLButtonElement)) continue;
-            const step = parseFloat(button.getAttribute('data-tts-speed-step') || '0');
-            button.disabled = step < 0 ? this.settings.speed <= 0.25 : this.settings.speed >= 4;
+            instructionsEl.disabled = !canPrompt;
+            instructionsEl.value = this.settings.instructions || '';
+            instructionsEl.placeholder = canPrompt
+                ? 'Example: Gentle British storyteller with calm pauses.'
+                : `Voice direction is not used by ${BooksTts.modelFor(this.settings.provider, this.settings.model).label} — pick accent from the Voice dropdown.`;
         }
 
         const model = BooksTts.modelFor(this.settings.provider, this.settings.model);
@@ -495,52 +520,55 @@ class BooksController {
         if (pricingEl) {
             pricingEl.textContent = `${providerSpec.label} (${model.label}): ${model.price}. ${providerSpec.summary}.`;
         }
-        const descEl = document.getElementById('generatorVoiceDescription');
-        if (descEl) {
-            const voiceMeta = BooksTts.voiceFor(this.settings.provider, BooksTts.effectiveVoiceId(this.settings), this.extraVoicesByProvider);
-            const voiceLine = this.settings.customVoiceId
-                ? `Using custom voice ID "${this.settings.customVoiceId}".`
-                : (voiceMeta ? `${voiceMeta.label}: ${voiceMeta.description}` : '');
-            const note = supportsInstructions
-                ? 'Accent, style, and extra instructions apply to new audio parts.'
-                : 'This engine uses each voice\'s built-in accent (accent/style prompts are disabled).';
-            descEl.textContent = [voiceLine, note].filter(Boolean).join(' ');
+        if (voiceDescEl) {
+            const selectedVoice = BooksTts.voiceFor(
+                this.settings.provider,
+                BooksTts.effectiveVoiceId(this.settings),
+                this.extraVoicesByProvider
+            );
+            voiceDescEl.textContent = selectedVoice
+                ? `${selectedVoice.label}: ${selectedVoice.description}`
+                : `Using voice ID ${BooksTts.effectiveVoiceId(this.settings)}`;
         }
-        const summaryEl = document.getElementById('currentVoiceSummary');
+        if (samplesHintEl) {
+            samplesHintEl.textContent = this.settings.provider === 'kokoro'
+                ? 'On-phone sample (free)'
+                : `Short ${providerSpec.shortLabel} sample`;
+        }
+        if (speedValueEl) speedValueEl.textContent = `${BooksTts.formatSpeed(this.settings.speed)}x`;
         if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
-        const hintEl = document.getElementById('voiceSamplesHint');
-        if (hintEl) hintEl.textContent = `Short MP3 via ${providerSpec.shortLabel}`;
         this.renderVoiceSampleButtons();
         this.renderVoiceMismatchBanner();
+        this.updateApiKeyUI();
     }
 
     /** @param {number} speed */
     setTtsSpeed(speed) {
-        const stepped = Math.round(speed * 10) / 10;
-        this.settings.speed = Math.max(0.25, Math.min(4, stepped));
+        this.settings.speed = Math.round(Math.max(0.25, Math.min(4, speed)) * 100) / 100;
         this.saveSettings();
         this.syncTtsControls();
-        this.renderAuditionPassageInfo();
+        this.renderAuditionBench();
     }
 
     renderVoiceSampleButtons() {
         const grid = document.getElementById('voiceSampleGrid');
         if (!grid) return;
         const voices = BooksTts.voicesForProvider(this.settings.provider, this.extraVoicesByProvider);
-        const activeVoice = BooksTts.effectiveVoiceId(this.settings);
+        const selectedId = BooksTts.effectiveVoiceId(this.settings);
         grid.innerHTML = voices.map(voice => {
-            const selected = voice.id === activeVoice ? ' selected' : '';
-            const playing = voice.id === this.voiceSampleVoice && this.voiceSampleAudio && !this.voiceSampleAudio.paused ? ' playing' : '';
-            return `<button class="vf-btn${selected}${playing}" type="button" data-voice-sample="${escapeHtml(voice.id)}" title="${escapeHtml(voice.description)}">${escapeHtml(voice.label)}</button>`;
+            const isSelected = voice.id === selectedId && !this.settings.customVoiceId;
+            const playing = this.voiceSampleVoice === voice.id && Boolean(this.voiceSampleAudio && !this.voiceSampleAudio.paused);
+            const cls = `vf-btn${isSelected ? ' selected' : ''}${playing ? ' playing' : ''}`;
+            return `<button type="button" class="${cls}" data-voice-sample="${escapeHtml(voice.id)}" title="${escapeHtml(voice.description)}">${escapeHtml(voice.label)}</button>`;
         }).join('');
     }
 
     /** @param {string} voice */
     async playVoiceSample(voice) {
-        const voiceMeta = BooksTts.voiceFor(this.settings.provider, voice, this.extraVoicesByProvider);
-        if (!voiceMeta) return;
+        const wasSamePlaying = this.voiceSampleVoice === voice && Boolean(this.voiceSampleAudio && !this.voiceSampleAudio.paused);
+        const voiceMeta = BooksTts.voiceFor(this.settings.provider, voice, this.extraVoicesByProvider) || { id: voice, label: voice };
 
-        const wasSamePlaying = Boolean(this.voiceSampleAudio && this.voiceSampleVoice === voice && !this.voiceSampleAudio.paused);
+        // Clicking a voice pill always selects that voice for generation too.
         this.settings.voice = voice;
         this.settings.customVoiceId = '';
         this.saveSettings();
@@ -562,8 +590,7 @@ class BooksController {
             return;
         }
 
-        const bookAudio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (bookAudio && !bookAudio.paused) bookAudio.pause();
+        if (this.chapterSource && !this.chapterSource.paused) this.chapterSource.pause();
         this.stopAuditionAudio();
         this.clearVoiceSampleAudio();
 
@@ -618,75 +645,86 @@ class BooksController {
         if (closeSettingsBtn && settingsPanel) {
             closeSettingsBtn.addEventListener('click', () => { settingsPanel.hidden = true; });
         }
+
+        this.setupStorageRecoveryUI();
         this.setupApiKeyUI();
         this.setupTtsUI();
         this.setupAuditionUI();
         this.setupLibraryUI();
+        this.setupUrlImportUI();
         this.setupWorkspaceUI();
         this.setupPlayerUI();
         this.setupAiQuestionUI();
-        this.setupStorageRecoveryUI();
+        this.log('info', 'Books ready');
     }
 
     setupStorageRecoveryUI() {
+        this.bindButton('retryStoragePersistenceBtn', async () => {
+            await this.keepStorageByDefault();
+        });
         this.bindButton('rescueRestoreBookBtn', () => this.rescueOpenBookToStorage());
         this.bindButton('rescueDownloadAudioBtn', () => this.rescueDownloadAudio());
         this.bindButton('rescueDownloadOriginalBtn', () => this.rescueDownloadOriginal());
         this.bindButton('rescueRetryBtn', () => this.retryStorageConnection());
         this.bindButton('rescueDismissBtn', () => this.dismissStorageRescue());
-        this.bindButton('retryStoragePersistenceBtn', () => this.keepStorageByDefault());
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) this.flushPlaybackStateOnHide();
-        });
-        window.addEventListener('pagehide', () => this.flushPlaybackStateOnHide());
     }
 
     setupApiKeyUI() {
         const providerKeysList = document.getElementById('ttsProviderKeysList');
         if (providerKeysList) {
-            providerKeysList.addEventListener('click', event => {
-                const target = event.target instanceof HTMLElement ? event.target : null;
+            providerKeysList.addEventListener('click', e => {
+                const target = e.target instanceof HTMLElement ? e.target : null;
                 const button = target?.closest('[data-key-action][data-key-provider]');
                 if (!button) return;
                 const action = button.getAttribute('data-key-action');
-                const provider = /** @type {TtsApiKeyProvider | null} */ (button.getAttribute('data-key-provider'));
+                const provider = /** @type {ApiKeyProvider | null} */ (button.getAttribute('data-key-provider'));
                 if (!provider) return;
-                const row = button.closest('[data-key-provider]');
-                if (!row) return;
                 if (action === 'save') {
-                    const input = /** @type {HTMLInputElement | null} */ (row.querySelector(`[data-key-input="${provider}"]`));
-                    if (input) this.saveProviderApiKey(provider, input.value.trim());
+                    const input = /** @type {HTMLInputElement | null} */ (providerKeysList.querySelector(`[data-key-input="${provider}"]`));
+                    if (input) {
+                        this.saveProviderApiKey(provider, input.value.trim());
+                        input.value = '';
+                    }
                 } else if (action === 'show') {
-                    const statusEl = row.querySelector(`[data-key-status="${provider}"]`);
-                    if (!statusEl) return;
+                    const status = providerKeysList.querySelector(`[data-key-card="${provider}"] .api-key-status`);
+                    const saved = this.getProviderApiKey(provider);
+                    if (!status || !saved) return;
                     if (button.textContent === 'Show') {
-                        statusEl.textContent = this.getProviderApiKey(provider);
+                        status.textContent = saved;
                         button.textContent = 'Hide';
                     } else {
-                        this.renderProviderKeysSettings();
+                        status.textContent = `${saved.slice(0, 6)}...${saved.slice(-4)}`;
+                        button.textContent = 'Show';
                     }
                 } else if (action === 'change') {
-                    const inputRow = /** @type {HTMLElement | null} */ (row.querySelector(`[data-key-input-row="${provider}"]`));
-                    const actionsRow = /** @type {HTMLElement | null} */ (row.querySelector(`[data-key-actions="${provider}"]`));
-                    if (inputRow) inputRow.hidden = false;
-                    if (actionsRow) actionsRow.hidden = true;
+                    const inputRow = providerKeysList.querySelector(`[data-key-input-row="${provider}"]`);
+                    const actionsRow = providerKeysList.querySelector(`[data-key-actions="${provider}"]`);
+                    const input = /** @type {HTMLInputElement | null} */ (providerKeysList.querySelector(`[data-key-input="${provider}"]`));
+                    if (inputRow instanceof HTMLElement && actionsRow instanceof HTMLElement) {
+                        inputRow.hidden = false;
+                        actionsRow.hidden = true;
+                        input?.focus();
+                    }
                 } else if (action === 'remove') {
                     this.removeProviderApiKey(provider);
                 }
             });
-            providerKeysList.addEventListener('keydown', event => {
-                if (event.key !== 'Enter') return;
-                const target = event.target instanceof HTMLInputElement ? event.target : null;
-                const provider = /** @type {TtsApiKeyProvider | null} */ (target?.getAttribute('data-key-input'));
-                if (provider && target) this.saveProviderApiKey(provider, target.value.trim());
+            providerKeysList.addEventListener('keydown', e => {
+                if (e.key !== 'Enter') return;
+                const target = e.target instanceof HTMLInputElement ? e.target : null;
+                const provider = /** @type {ApiKeyProvider | null} */ (target?.getAttribute('data-key-input'));
+                if (provider && target) {
+                    this.saveProviderApiKey(provider, target.value.trim());
+                    target.value = '';
+                }
             });
         }
 
         const saveBtn = document.getElementById('saveApiKeyBtn');
+        const inputEl = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
         const showBtn = document.getElementById('showApiKeyBtn');
         const changeBtn = document.getElementById('changeApiKeyBtn');
         const removeBtn = document.getElementById('removeApiKeyBtn');
-        const inputEl = /** @type {HTMLInputElement | null} */ (document.getElementById('openaiApiKeyInput'));
         const overlay = document.getElementById('apiKeyOverlay');
         const overlayInput = /** @type {HTMLInputElement | null} */ (document.getElementById('providerApiKeyOverlayInput'));
         const overlaySaveBtn = document.getElementById('saveApiKeyOverlayBtn');
@@ -718,63 +756,67 @@ class BooksController {
                     statusEl.textContent = this.getResearchApiKey();
                     showBtn.textContent = 'Hide';
                 } else {
-                    this.updateApiKeyUI();
                     showBtn.textContent = 'Show';
+                    this.updateApiKeyUI();
                 }
             });
         }
-        if (changeBtn) {
+        if (changeBtn && inputEl) {
             changeBtn.addEventListener('click', () => {
                 const inputRow = document.getElementById('apiKeyInputRow');
                 const actionsRow = document.getElementById('apiKeyActions');
-                if (inputRow) inputRow.hidden = false;
-                if (actionsRow) actionsRow.hidden = true;
+                if (inputRow && actionsRow) {
+                    inputRow.hidden = false;
+                    actionsRow.hidden = true;
+                    inputEl.focus();
+                }
             });
         }
         if (removeBtn) removeBtn.addEventListener('click', () => this.removeProviderApiKey('openai'));
     }
 
     setupTtsUI() {
-        const providerEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsProvider'));
-        const voiceEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsVoice'));
-        const modelEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsModel'));
-        const customVoiceEl = /** @type {HTMLInputElement | null} */ (document.getElementById('generatorCustomVoiceId'));
-        const accentEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsAccent'));
-        const styleEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsStyle'));
-        const instructionsEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('generatorTtsInstructions'));
+        const providerSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsProvider'));
+        const modelSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsModel'));
+        const voiceSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsVoice'));
+        const customVoiceInput = /** @type {HTMLInputElement | null} */ (document.getElementById('generatorCustomVoiceId'));
+        const accentSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsAccent'));
+        const styleSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('generatorTtsStyle'));
+        const instructionsInput = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('generatorTtsInstructions'));
+        const sampleGrid = document.getElementById('voiceSampleGrid');
 
-        if (providerEl) {
-            providerEl.addEventListener('change', () => {
-                this.settings.provider = /** @type {TtsProviderId} */ (providerEl.value);
+        if (providerSelect) {
+            providerSelect.addEventListener('change', () => {
+                this.settings.provider = /** @type {TtsProviderId} */ (providerSelect.value);
                 this.settings.customVoiceId = '';
                 this.settings = BooksTts.normalizeSettings(this.settings, this.extraVoicesByProvider);
                 this.saveSettings();
                 this.syncTtsControls();
-                this.updateApiKeyUI();
+                this.renderAuditionBench();
+                const status = document.getElementById('providerCatalogStatus');
+                if (status) status.textContent = '';
+            });
+        }
+        if (modelSelect) {
+            modelSelect.addEventListener('change', () => {
+                this.settings.model = modelSelect.value;
+                this.saveSettings();
+                this.syncTtsControls();
                 this.renderAuditionBench();
             });
         }
-        if (voiceEl) {
-            voiceEl.addEventListener('change', () => {
-                this.settings.voice = voiceEl.value;
+        if (voiceSelect) {
+            voiceSelect.addEventListener('change', () => {
+                this.settings.voice = voiceSelect.value;
                 this.settings.customVoiceId = '';
                 this.saveSettings();
                 this.syncTtsControls();
                 this.renderAuditionBench();
             });
         }
-        if (modelEl) {
-            modelEl.addEventListener('change', () => {
-                this.settings.model = modelEl.value;
-                this.settings = BooksTts.normalizeSettings(this.settings, this.extraVoicesByProvider);
-                this.saveSettings();
-                this.syncTtsControls();
-                this.renderAuditionBench();
-            });
-        }
-        if (customVoiceEl) {
-            customVoiceEl.addEventListener('input', () => {
-                this.settings.customVoiceId = customVoiceEl.value.trim();
+        if (customVoiceInput) {
+            customVoiceInput.addEventListener('input', () => {
+                this.settings.customVoiceId = customVoiceInput.value.trim();
                 this.saveSettings();
                 const summaryEl = document.getElementById('currentVoiceSummary');
                 if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
@@ -784,124 +826,119 @@ class BooksController {
         }
         for (const button of document.querySelectorAll('[data-tts-speed-step]')) {
             button.addEventListener('click', () => {
-                const step = parseFloat(button.getAttribute('data-tts-speed-step') || '0');
-                this.setTtsSpeed(this.settings.speed + step);
+                const step = Number(button.getAttribute('data-tts-speed-step') || 0);
+                this.setTtsSpeed((this.settings.speed || 1) + step);
             });
         }
-        if (accentEl) {
-            accentEl.addEventListener('change', () => {
-                this.settings.accent = accentEl.value;
+        if (accentSelect) {
+            accentSelect.addEventListener('change', () => {
+                this.settings.accent = accentSelect.value;
                 this.saveSettings();
                 this.syncTtsControls();
                 this.renderAuditionBench();
             });
         }
-        if (styleEl) {
-            styleEl.addEventListener('change', () => {
-                this.settings.style = styleEl.value;
+        if (styleSelect) {
+            styleSelect.addEventListener('change', () => {
+                this.settings.style = styleSelect.value;
                 this.saveSettings();
                 this.syncTtsControls();
                 this.renderAuditionBench();
             });
         }
-        if (instructionsEl) {
-            instructionsEl.addEventListener('input', () => {
-                this.settings.instructions = instructionsEl.value;
+        if (instructionsInput) {
+            instructionsInput.addEventListener('input', () => {
+                this.settings.instructions = instructionsInput.value;
                 this.saveSettings();
                 const summaryEl = document.getElementById('currentVoiceSummary');
                 if (summaryEl) summaryEl.textContent = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
                 this.renderVoiceMismatchBanner();
             });
         }
-        const voiceSampleGrid = document.getElementById('voiceSampleGrid');
-        if (voiceSampleGrid) {
-            voiceSampleGrid.addEventListener('click', event => {
-                const target = event.target instanceof HTMLElement ? event.target : null;
+        if (sampleGrid) {
+            sampleGrid.addEventListener('click', e => {
+                const target = e.target instanceof HTMLElement ? e.target : null;
                 const voice = target?.closest('[data-voice-sample]')?.getAttribute('data-voice-sample');
                 if (voice) void this.playVoiceSample(voice);
             });
         }
+
         this.bindButton('loadProviderVoicesBtn', () => this.loadProviderVoicesFromApi());
         this.bindButton('createGeminiVoiceBtn', () => this.createGeminiDesignedVoice());
-        this.bindButton('regenerateChapterBtn', () => this.regenerateViewedOrListeningChapter());
-        this.bindButton('regenerateBookBtn', () => this.regenerateEntireBook());
         this.bindButton('jumpToCompareVoicesBtn', () => this.jumpToVoiceCompare());
+        this.bindButton('openShelfVoiceCompareBtn', () => this.jumpToVoiceCompare());
+        this.bindButton('regenerateChapterBtn', () => this.regenerateViewedOrListeningUnit());
+        this.bindButton('regenerateBookBtn', () => this.regenerateEntireBook());
     }
 
     async loadProviderVoicesFromApi() {
-        const provider = BooksTts.requireProvider(this.settings.provider);
+        const provider = this.settings.provider;
         const statusEl = document.getElementById('providerCatalogStatus');
-        if (!provider.supportsCatalogFetch) {
-            if (statusEl) statusEl.textContent = `${provider.label} uses its built-in voices.`;
-            return;
-        }
-        if (!this.hasTtsCredentials(provider.id)) {
-            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
+        if (!this.hasTtsCredentials(provider)) {
+            const keyProvider = BooksTts.apiKeyProviderFor(provider) || 'gemini';
             this.showApiKeyOverlay(keyProvider, () => { void this.loadProviderVoicesFromApi(); });
             return;
         }
-        const accentFilterEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('elevenLabsAccentFilter'));
-        const accentFilter = provider.id === 'elevenlabs' ? (accentFilterEl?.value || '') : '';
-        if (statusEl) statusEl.textContent = `Loading ${provider.shortLabel} voices...`;
+        const accentFilter = /** @type {HTMLSelectElement | null} */ (document.getElementById('elevenLabsAccentFilter'))?.value || '';
+        if (statusEl) statusEl.textContent = 'Loading voices...';
         try {
-            const fetched = await BooksTts.fetchProviderVoices(provider.id, this.getTtsApiKey(provider.id), { accentFilter });
-            const existingDesigned = (this.extraVoicesByProvider[provider.id] || []).filter(item => item.source === 'designed');
+            const fetched = await BooksTts.fetchProviderVoices(provider, this.getTtsApiKey(provider), { accentFilter });
+            const existingDesigned = (this.extraVoicesByProvider[provider] || []).filter(v => v.source === 'designed');
             const byId = new Map();
-            for (const voice of existingDesigned) byId.set(voice.id, voice);
-            for (const voice of fetched) {
+            for (const voice of [...existingDesigned, ...fetched]) {
                 if (!byId.has(voice.id)) byId.set(voice.id, voice);
             }
-            this.extraVoicesByProvider[provider.id] = Array.from(byId.values());
+            this.extraVoicesByProvider[provider] = Array.from(byId.values());
             this.saveExtraVoices();
             this.syncTtsControls();
             this.renderAuditionBench();
-            if (statusEl) statusEl.textContent = `Loaded ${fetched.length} ${provider.shortLabel} voices.`;
-            this.log('info', `Loaded ${fetched.length} voices for ${provider.label}`);
+            if (statusEl) {
+                statusEl.textContent = fetched.length > 0
+                    ? `Loaded ${fetched.length} voices${accentFilter ? ` (${accentFilter})` : ''}.`
+                    : 'No extra voices returned for this key.';
+            }
+            this.log('info', `Loaded ${fetched.length} API voices for ${provider}`);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            if (statusEl) statusEl.textContent = `Could not load voices: ${message}`;
-            this.log('error', `Voice catalog load failed (${provider.label}): ${message}`);
+            if (statusEl) statusEl.textContent = message;
+            this.log('error', `Could not load ${provider} voices: ${message}`);
         }
     }
 
     async createGeminiDesignedVoice() {
-        const nameEl = /** @type {HTMLInputElement | null} */ (document.getElementById('geminiDesignName'));
-        const langEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('geminiDesignLang'));
-        const genderEl = /** @type {HTMLSelectElement | null} */ (document.getElementById('geminiDesignGender'));
-        const promptEl = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('geminiDesignPrompt'));
         const statusEl = document.getElementById('geminiDesignStatus');
+        const nameInput = /** @type {HTMLInputElement | null} */ (document.getElementById('geminiDesignName'));
+        const langSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('geminiDesignLang'));
+        const genderSelect = /** @type {HTMLSelectElement | null} */ (document.getElementById('geminiDesignGender'));
+        const promptInput = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('geminiDesignPrompt'));
 
         if (!this.hasTtsCredentials('gemini')) {
             this.showApiKeyOverlay('gemini', () => { void this.createGeminiDesignedVoice(); });
             return;
         }
-        const displayName = nameEl?.value.trim() || '';
-        const prompt = promptEl?.value.trim() || '';
-        const languageCode = langEl?.value || 'en-GB';
-        const gender = genderEl?.value || 'female';
-        if (statusEl) statusEl.textContent = 'Creating Gemini prompted voice...';
+        if (statusEl) statusEl.textContent = 'Designing voice via Gemini...';
         try {
-            const created = await BooksTts.createGeminiPromptedVoice(this.getTtsApiKey('gemini'), {
-                displayName,
-                languageCode,
-                gender,
-                prompt,
-                model: this.settings.provider === 'gemini' ? this.settings.model : 'gemini-3.8-flash-tts'
+            const designed = await BooksTts.createGeminiPromptedVoice(this.getTtsApiKey('gemini'), {
+                displayName: nameInput?.value || '',
+                languageCode: langSelect?.value || 'en-GB',
+                gender: genderSelect?.value || 'female',
+                prompt: promptInput?.value || '',
+                model: this.settings.model
             });
-            const existing = this.extraVoicesByProvider.gemini || [];
-            this.extraVoicesByProvider.gemini = [created, ...existing.filter(item => item.id !== created.id)];
+            const existing = (this.extraVoicesByProvider.gemini || []).filter(v => v.id !== designed.id);
+            this.extraVoicesByProvider.gemini = [designed, ...existing];
             this.saveExtraVoices();
             this.settings.provider = 'gemini';
-            this.settings.voice = created.id;
+            this.settings.voice = designed.id;
             this.settings.customVoiceId = '';
             this.saveSettings();
             this.syncTtsControls();
             this.renderAuditionBench();
-            if (statusEl) statusEl.textContent = `Saved & selected "${created.label}" (${created.id}).`;
-            this.log('info', `Created Gemini Voice Design voice: ${created.label} (${created.id})`);
+            if (statusEl) statusEl.textContent = `Saved & selected "${designed.label}". Tap sample pills below or Compare 1m to audition.`;
+            this.log('info', `Created Gemini prompted voice: ${designed.label} (${designed.id})`);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            if (statusEl) statusEl.textContent = `Voice Design failed: ${message}`;
+            if (statusEl) statusEl.textContent = message;
             this.log('error', `Gemini Voice Design failed: ${message}`);
         }
     }
@@ -920,52 +957,60 @@ class BooksController {
         const chapterBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('regenerateChapterBtn'));
         const bookBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('regenerateBookBtn'));
         if (!banner || !textEl) return;
-        if (!this.currentBook || this.segments.length === 0) {
+        if (!this.currentBook || this.audioSpans.length === 0) {
             banner.hidden = true;
             return;
         }
-        const targetSectionId = this.viewedSectionId || this.getListeningSectionId() || this.sections[0]?.id || '';
-        const chapterPlayable = this.segments.filter(segment => segment.sectionId === targetSectionId && this.isSegmentPlayable(segment));
-        const bookPlayable = this.segments.filter(segment => this.isSegmentPlayable(segment));
-        const chapterMismatch = chapterPlayable.find(segment => !BooksTts.settingsMatchForNarration(segment.audioSettings, this.settings, this.extraVoicesByProvider));
-        const bookMismatch = bookPlayable.find(segment => !BooksTts.settingsMatchForNarration(segment.audioSettings, this.settings, this.extraVoicesByProvider));
+        const targetUnitId = this.viewedUnitId || this.getListeningUnitId() || this.units[0]?.id || '';
+        const unitSpans = this.audioSpans.filter(span => span.unitId === targetUnitId && Boolean(span.blob));
+        const bookSpans = this.audioSpans.filter(span => Boolean(span.blob));
+        const unitMismatch = unitSpans.find(span => !BooksTts.settingsMatchForNarration(span.audioSettings, this.settings, this.extraVoicesByProvider));
+        const bookMismatch = bookSpans.find(span => !BooksTts.settingsMatchForNarration(span.audioSettings, this.settings, this.extraVoicesByProvider));
 
-        if (!chapterMismatch && !bookMismatch) {
+        if (!unitMismatch && !bookMismatch) {
             banner.hidden = true;
             return;
         }
-        const sample = chapterMismatch || bookMismatch;
+        const sample = unitMismatch || bookMismatch;
         const oldSummary = BooksTts.settingsSummary(sample?.audioSettings, this.extraVoicesByProvider);
         const newSummary = BooksTts.settingsSummary(this.settings, this.extraVoicesByProvider);
         textEl.textContent = `Existing audio uses "${oldSummary}". Current voice is "${newSummary}".`;
-        if (chapterBtn) chapterBtn.hidden = !chapterMismatch;
-        if (bookBtn) bookBtn.hidden = !bookMismatch;
+        if (chapterBtn) {
+            chapterBtn.hidden = !unitMismatch;
+            const terms = BooksParse.unitDisplayTerms(this.currentBook.unitKind, this.units.length);
+            chapterBtn.textContent = this.units.length <= 1 ? 'Regenerate book' : `Regenerate ${terms.lowerSingular}`;
+        }
+        if (bookBtn) bookBtn.hidden = !bookMismatch || this.units.length <= 1;
         banner.hidden = false;
     }
 
-    async regenerateViewedOrListeningChapter() {
+    async regenerateViewedOrListeningUnit() {
         if (!this.currentBook || !this.storage) return;
-        const sectionId = this.viewedSectionId || this.getListeningSectionId() || this.sections[0]?.id || '';
-        const chapterSegments = this.segments.filter(segment => segment.sectionId === sectionId);
-        if (chapterSegments.length === 0) return;
+        const unitId = this.viewedUnitId || this.getListeningUnitId() || this.units[0]?.id || '';
+        const unit = this.units.find(u => u.id === unitId);
+        if (!unit) return;
 
         this.stopGeneration();
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        const loadedSegment = this.getSegmentById(audio?.dataset.segmentId || '');
-        if (audio && loadedSegment && loadedSegment.sectionId === sectionId) {
-            audio.pause();
-            audio.removeAttribute('src');
-            audio.removeAttribute('data-segment-id');
-            this.releaseAudioUrls();
+        if (this.chapterSource && this.getListeningUnitId() === unitId) {
+            this.chapterSource.reset();
             this.showListenPlayer(false);
         }
-        for (const segment of chapterSegments) {
-            if (this.isSegmentPlayable(segment)) await this.clearSegmentAudio(segment);
+        await this.storage.clearUnitAudio(this.currentBook.id, unitId);
+        this.audioSpans = this.audioSpans.filter(span => span.unitId !== unitId);
+        if (this.currentBook.listeningUnitId === unitId) {
+            this.currentBook.listeningCharOffset = 0;
+            this.currentBook.listeningTimeSec = 0;
         }
-        await this.recalculateBookGeneration();
+        await this.recalculateBookTotals(true);
         this.renderWorkspace();
-        this.playWhenSegmentReadyId = chapterSegments[0].id;
-        await this.generateSegments(chapterSegments, false);
+        await this.generateRange([{
+            unitId,
+            charOffset: 0,
+            endCharLimit: unit.text.length,
+            targetDurationSec: Infinity,
+            generatedSoFarSec: 0,
+            playWhenReady: true
+        }], false);
     }
 
     async regenerateEntireBook() {
@@ -1009,10 +1054,10 @@ class BooksController {
                 if (!button) return;
                 const action = button.getAttribute('data-audition-action');
                 const providerId = /** @type {TtsProviderId | null} */ (button.getAttribute('data-audition-provider'));
-                if (!providerId) return;
+                if (!action || !providerId) return;
                 if (action === 'add-key') {
                     const keyProvider = BooksTts.apiKeyProviderFor(providerId);
-                    if (keyProvider) this.showApiKeyOverlay(keyProvider, null);
+                    if (keyProvider) this.showApiKeyOverlay(keyProvider, () => this.renderAuditionBench());
                 } else if (action === 'generate') {
                     void this.generateAuditionForProvider(providerId, { batch: false });
                 } else if (action === 'play') {
@@ -1024,23 +1069,22 @@ class BooksController {
                 }
             });
         }
+        this.renderAuditionPassageInfo();
     }
 
     /** @param {'chapter' | 'sample'} source */
     setAuditionSource(source) {
-        if (source === 'chapter' && (!this.currentBook || this.sections.length === 0)) return;
-        this.auditionSource = source;
+        this.auditionSource = source === 'chapter' && this.hasOpenBookInWorkspace() ? 'chapter' : 'sample';
         this.renderAuditionPassageInfo();
     }
 
     getAuditionPassageText() {
-        if (this.auditionSource === 'chapter' && this.currentBook && this.sections.length > 0) {
-            const section = this.getViewedSection() || this.sections.find(item => item.id === this.getListeningSectionId()) || this.sections[0];
-            if (section?.text) {
-                return BooksTts.extractOneMinuteExcerpt(section.text, this.settings.speed);
-            }
+        if (this.auditionSource === 'chapter' && this.hasOpenBookInWorkspace()) {
+            const unit = this.getViewedUnit() || this.getListeningUnit();
+            const rawText = unit?.text || '';
+            if (rawText.trim()) return BooksTts.extractOneMinuteExcerpt(rawText, this.settings.speed);
         }
-        return AUDITION_PASSAGE_TEXT;
+        return BooksTts.extractOneMinuteExcerpt(AUDITION_PASSAGE_TEXT, this.settings.speed);
     }
 
     renderAuditionPassageInfo() {
@@ -1048,26 +1092,21 @@ class BooksController {
         const sampleBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('auditionSourceSampleBtn'));
         const metaEl = document.getElementById('auditionPassageMeta');
         const textEl = document.getElementById('auditionPassageText');
+        const hasOpenChapter = Boolean(this.hasOpenBookInWorkspace() && (this.getViewedUnit() || this.getListeningUnit())?.text);
+        if (chapterBtn) chapterBtn.disabled = !hasOpenChapter;
+        if (this.auditionSource === 'chapter' && !hasOpenChapter) this.auditionSource = 'sample';
 
-        const hasChapter = Boolean(this.currentBook && this.sections.some(item => item.text?.trim()));
-        if (!hasChapter && this.auditionSource === 'chapter') this.auditionSource = 'sample';
-        if (chapterBtn) {
-            chapterBtn.disabled = !hasChapter;
-            chapterBtn.classList.toggle('selected', this.auditionSource === 'chapter');
-        }
-        if (sampleBtn) {
-            sampleBtn.classList.toggle('selected', this.auditionSource === 'sample');
-        }
+        const usingChapter = this.auditionSource === 'chapter';
+        if (chapterBtn) chapterBtn.classList.toggle('selected', usingChapter);
+        if (sampleBtn) sampleBtn.classList.toggle('selected', !usingChapter);
 
         const passage = this.getAuditionPassageText();
-        const words = passage ? passage.split(/\s+/).filter(Boolean).length : 0;
-        const estSec = Math.max(1, Math.round(words / ((155 * (this.settings.speed || 1)) / 60)));
-        if (metaEl) {
-            const sourceLabel = this.auditionSource === 'chapter'
-                ? `Current chapter (${this.getChapterLabel(this.getViewedSection() || this.sections[0])})`
-                : 'Built-in audition passage';
-            metaEl.textContent = `${sourceLabel} · ${words} words · ${passage.length.toLocaleString()} chars (~${this.formatDuration(estSec)} at ${BooksTts.formatSpeed(this.settings.speed)}x)`;
-        }
+        const words = passage.split(/\s+/).filter(Boolean).length;
+        const estSec = BooksParse.estimateDuration(words, this.settings.speed);
+        const sourceLabel = usingChapter
+            ? `From ${(this.getViewedUnit() || this.getListeningUnit())?.title || 'current chapter'}`
+            : 'Built-in sample passage';
+        if (metaEl) metaEl.textContent = `${sourceLabel} · ${words} words (${passage.length} chars) · ~${this.formatDuration(estSec)} at ${BooksTts.formatSpeed(this.settings.speed)}x`;
         if (textEl) textEl.textContent = passage;
     }
 
@@ -1079,42 +1118,42 @@ class BooksController {
         const stopBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('stopAuditionsBtn'));
         const includeKokoro = /** @type {HTMLInputElement | null} */ (document.getElementById('includeKokoroAuditionToggle'))?.checked ?? true;
 
-        const providers = BooksTts.providers();
-        const readyCount = providers.filter(p => this.hasTtsCredentials(p.id) && (p.id !== 'kokoro' || includeKokoro)).length;
-        const doneCount = providers.filter(p => this.auditions[p.id]?.state === 'done').length;
-
+        const readyCount = BooksTts.providers().filter(p => (p.id !== 'kokoro' || includeKokoro) && this.hasTtsCredentials(p.id)).length;
+        const doneCount = Object.values(this.auditions).filter(item => item.state === 'done').length;
         if (summaryEl) {
             summaryEl.textContent = doneCount > 0
-                ? `${doneCount}/${providers.length} 1m clips ready · ${readyCount} enabled`
-                : `${readyCount}/${providers.length} options ready`;
+                ? `${doneCount} sample${doneCount === 1 ? '' : 's'} ready (${readyCount} enabled)`
+                : `${readyCount} of 6 ready`;
         }
         if (generateAllBtn) generateAllBtn.disabled = this.auditionRunning || readyCount === 0;
         if (stopBtn) stopBtn.hidden = !this.auditionRunning;
         if (!listEl) return;
 
-        listEl.innerHTML = providers.map(provider => {
-            const entry = this.auditions[provider.id] || { state: 'idle', statusText: '', blob: null, sizeBytes: 0, durationSec: 0, elapsedMs: 0, convertedFrom: null, settings: null };
-            const sampleSettings = entry.settings || BooksTts.auditionSettingsForProvider(provider.id, this.settings, this.extraVoicesByProvider);
+        listEl.innerHTML = BooksTts.providers().map(provider => {
+            const entry = this.auditions[provider.id];
+            const sampleSettings = BooksTts.auditionSettingsForProvider(provider.id, this.settings, this.extraVoicesByProvider);
+            const model = BooksTts.modelFor(provider.id, sampleSettings.model);
+            const voiceMeta = BooksTts.voiceFor(provider.id, BooksTts.effectiveVoiceId(sampleSettings), this.extraVoicesByProvider);
+            const voiceName = voiceMeta?.label || BooksTts.effectiveVoiceId(sampleSettings);
             const hasKey = this.hasTtsCredentials(provider.id);
             const isSelected = this.settings.provider === provider.id;
-            const voiceId = BooksTts.effectiveVoiceId(sampleSettings);
-            const voiceMeta = BooksTts.voiceFor(provider.id, voiceId, this.extraVoicesByProvider);
-            const voiceLabel = voiceMeta?.label || voiceId;
 
-            let statusText = 'Needs API key';
-            let statusClass = 'audition-row-status';
+            let badgeClass = '';
+            let statusText = '';
             if (entry.state === 'generating') {
-                statusText = entry.statusText || 'Generating 1m clip...';
-            } else if (entry.state === 'error') {
-                statusText = entry.statusText || 'Generation failed';
-                statusClass += ' is-error';
+                badgeClass = 'is-busy';
+                statusText = entry.statusText || 'Generating...';
             } else if (entry.state === 'done' && entry.blob) {
-                const durText = entry.durationSec > 0 ? `${this.formatDuration(entry.durationSec)} · ` : '';
-                const convText = entry.convertedFrom ? ` (${entry.convertedFrom.toUpperCase()} -> MP3)` : '';
-                const genSec = `${(entry.elapsedMs / 1000).toFixed(1)}s gen`;
-                statusText = `Done · ${durText}${this.formatFileSize(entry.sizeBytes)} MP3${convText} · ${genSec}`;
-                statusClass += ' is-done';
-            } else if (hasKey) {
+                badgeClass = 'is-done';
+                const convNote = entry.convertedFrom ? ` · ${entry.convertedFrom.toUpperCase()} -> MP3` : '';
+                const durNote = entry.durationSec > 0 ? this.formatDuration(entry.durationSec) : 'MP3';
+                statusText = `${durNote} · ${this.formatFileSize(entry.sizeBytes)} · ${(entry.elapsedMs / 1000).toFixed(1)}s${convNote}`;
+            } else if (entry.state === 'error') {
+                badgeClass = 'is-error';
+                statusText = entry.statusText || 'Failed';
+            } else if (!hasKey) {
+                statusText = 'Needs API key';
+            } else {
                 statusText = provider.id === 'kokoro' && !includeKokoro ? 'Ready (unchecked for batch)' : 'Ready';
             }
 
@@ -1123,10 +1162,10 @@ class BooksController {
             if (!hasKey && provider.apiKeyProvider) {
                 buttons.push(`<button class="panel-action-btn" type="button" data-audition-action="add-key" data-audition-provider="${escapeHtml(provider.id)}">Add key</button>`);
             } else {
-                const genLabel = entry.state === 'done' ? 'Re-generate 1m' : 'Generate 1m';
+                const genLabel = entry.state === 'done' ? 'Regen 1m' : 'Generate 1m';
                 buttons.push(`<button class="secondary-btn" type="button" data-audition-action="generate" data-audition-provider="${escapeHtml(provider.id)}"${this.auditionRunning ? ' disabled' : ''}>${genLabel}</button>`);
             }
-            if (entry.state === 'done' && entry.blob) {
+            if (entry.blob) {
                 buttons.push(`<button class="vf-btn${isPlaying ? ' playing' : ''}" type="button" data-audition-action="play" data-audition-provider="${escapeHtml(provider.id)}">${isPlaying ? 'Pause' : 'Play'}</button>`);
                 buttons.push(`<button class="panel-action-btn" type="button" data-audition-action="download" data-audition-provider="${escapeHtml(provider.id)}">MP3</button>`);
                 buttons.push(`<button class="primary-btn" type="button" data-audition-action="use" data-audition-provider="${escapeHtml(provider.id)}">${isSelected ? 'Selected' : 'Use this'}</button>`);
@@ -1135,11 +1174,12 @@ class BooksController {
             return `
                 <div class="audition-row${isSelected ? ' is-active-provider' : ''}" data-audition-row="${escapeHtml(provider.id)}">
                     <div class="audition-row-head">
-                        <span class="audition-row-title">${escapeHtml(provider.label)}</span>
-                        <span class="audition-row-voice">${escapeHtml(voiceLabel)}</span>
+                        <div class="audition-row-title">
+                            <strong>${escapeHtml(provider.label)}</strong>
+                            <span>${escapeHtml(voiceName)} · ${escapeHtml(model.price)}</span>
+                        </div>
+                        <span class="audition-status-pill ${badgeClass}">${escapeHtml(statusText)}</span>
                     </div>
-                    <div class="audition-row-summary">${escapeHtml(provider.summary)}</div>
-                    <div class="${statusClass}">${escapeHtml(statusText)}</div>
                     <div class="audition-row-actions">${buttons.join('')}</div>
                 </div>
             `;
@@ -1290,8 +1330,7 @@ class BooksController {
             this.renderAuditionBench();
             return;
         }
-        const bookAudio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (bookAudio && !bookAudio.paused) bookAudio.pause();
+        if (this.chapterSource && !this.chapterSource.paused) this.chapterSource.pause();
         this.clearVoiceSampleAudio();
         this.stopAuditionAudio();
 
@@ -1303,13 +1342,13 @@ class BooksController {
             this.stopAuditionAudio();
             this.renderAuditionBench();
         });
+        this.renderVoiceSampleButtons();
         this.renderAuditionBench();
         try {
             await this.auditionAudio.play();
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
             this.stopAuditionAudio();
-            this.setAuditionBanner(`Could not play audition clip: ${message}`, 'error');
+            this.setAuditionBanner(`Could not play sample: ${error instanceof Error ? error.message : String(error)}`, 'error');
             this.renderAuditionBench();
         }
     }
@@ -1373,30 +1412,22 @@ class BooksController {
         }
         this.bindButton('shelfActiveBtn', () => this.setArchiveView(false));
         this.bindButton('shelfArchiveBtn', () => this.setArchiveView(true));
-        this.bindButton('openShelfVoiceCompareBtn', () => this.jumpToVoiceCompare());
-        this.setupUrlImportUI();
     }
 
     setupUrlImportUI() {
         const urlInput = /** @type {HTMLInputElement | null} */ (document.getElementById('urlInput'));
+        const filter = /** @type {HTMLInputElement | null} */ (document.getElementById('urlImportFilter'));
+        const links = document.getElementById('urlImportLinks');
+
         this.bindButton('importUrlButton', () => this.startUrlImport());
-        if (urlInput) {
-            urlInput.addEventListener('keydown', e => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void this.startUrlImport();
-                }
-            });
-        }
-        this.bindButton('urlImportSubmitBtn', () => this.submitUrlImport());
-        this.bindButton('urlImportCancelBtn', () => this.cancelUrlImport());
+        if (urlInput) urlInput.addEventListener('keydown', e => { if (e.key === 'Enter') void this.startUrlImport(); });
         this.bindButton('urlImportSelectAll', () => this.setAllUrlImportLinks(true));
         this.bindButton('urlImportSelectNone', () => this.setAllUrlImportLinks(false));
         this.bindButton('urlImportInvert', () => this.invertUrlImportLinks());
-        const linksWrap = document.getElementById('urlImportLinks');
-        if (linksWrap) linksWrap.addEventListener('change', () => this.updateUrlImportSubmitLabel());
-        const filter = /** @type {HTMLInputElement | null} */ (document.getElementById('urlImportFilter'));
-        if (filter) filter.addEventListener('input', () => this.filterUrlImportLinks(filter.value.trim().toLowerCase()));
+        this.bindButton('urlImportSubmitBtn', () => this.submitUrlImport());
+        this.bindButton('urlImportCancelBtn', () => this.cancelUrlImport());
+        if (filter) filter.addEventListener('input', () => this.filterUrlImportLinks(filter.value));
+        if (links) links.addEventListener('change', () => this.updateUrlImportSubmitLabel());
     }
 
     setupWorkspaceUI() {
@@ -1412,20 +1443,13 @@ class BooksController {
         }
 
         const tocList = document.getElementById('tocList');
-        if (tocList) {
-            tocList.addEventListener('click', e => this.handleTocClick(e));
-        }
+        if (tocList) tocList.addEventListener('click', e => this.handleTocClick(e));
         const tocFilter = /** @type {HTMLInputElement | null} */ (document.getElementById('tocFilterInput'));
         if (tocFilter) {
             tocFilter.addEventListener('input', () => {
                 this.tocQuery = tocFilter.value.trim().toLowerCase();
                 this.renderToc();
             });
-        }
-
-        const advancedParts = document.getElementById('advancedPartsList');
-        if (advancedParts) {
-            advancedParts.addEventListener('click', e => this.handleAdvancedPartClick(e));
         }
 
         const readerView = document.getElementById('readerView');
@@ -1454,8 +1478,8 @@ class BooksController {
         if (readerSearchResults) {
             readerSearchResults.addEventListener('click', e => {
                 const target = e.target instanceof HTMLElement ? e.target : null;
-                const sectionId = target?.closest('[data-search-section-id]')?.getAttribute('data-search-section-id');
-                if (sectionId) this.openSectionInReader(sectionId, { markRead: false, switchView: true, scrollToTop: true });
+                const unitId = target?.closest('[data-search-unit-id]')?.getAttribute('data-search-unit-id');
+                if (unitId) this.openUnitInReader(unitId, { markRead: false, switchView: true, scrollToTop: true });
             });
         }
 
@@ -1486,31 +1510,26 @@ class BooksController {
 
         this.bindButton('backToLibraryBtn', () => this.backToLibrary());
         this.bindButton('readerShowTocBtn', () => this.setActiveView('contents'));
-        this.bindButton('readerPrevChapterBtn', () => this.stepViewedChapter(-1));
-        this.bindButton('readerNextChapterBtn', () => this.stepViewedChapter(1));
-        this.bindButton('readerFooterPrevBtn', () => this.stepViewedChapter(-1));
-        this.bindButton('readerFooterNextBtn', () => this.stepViewedChapter(1));
-        this.bindButton('readerFooterAudioBtn', () => this.playOrGenerateViewedSection());
+        this.bindButton('readerPrevChapterBtn', () => this.stepViewedUnit(-1));
+        this.bindButton('readerNextChapterBtn', () => this.stepViewedUnit(1));
+        this.bindButton('readerFooterPrevBtn', () => this.stepViewedUnit(-1));
+        this.bindButton('readerFooterNextBtn', () => this.stepViewedUnit(1));
+        this.bindButton('readerFooterAudioBtn', () => this.playOrGenerateViewedUnit());
         this.bindButton('goToLatestReadBtn', () => this.goToLatestRead());
-        this.bindButton('goToPlayingSectionBtn', () => this.goToPlayingSection());
+        this.bindButton('goToPlayingSectionBtn', () => this.goToPlayingUnit());
         this.bindButton('readerFullscreenBtn', () => this.toggleReaderFullscreen());
 
         this.bindButton('generateNext15Btn', () => this.generateNextDuration(15 * 60, false));
         this.bindButton('generateNext60Btn', () => this.generateNextDuration(60 * 60, false));
         this.bindButton('generateAllBtn', () => this.generateAllRemaining());
-        this.bindButton('generateCurrentChunkBtn', () => this.generateCurrentChunk());
         this.bindButton('cancelGenerationBtn', () => this.cancelGeneration());
         this.bindButton('dismissGenerationBtn', () => this.dismissGenerationBar());
 
         this.bindButton('downloadOriginalBtn', () => this.downloadCurrentOriginal());
-        this.bindButton('downloadCurrentChapterBtn', () => this.downloadCurrentChapter());
-        this.bindButton('downloadCurrentSegmentBtn', () => this.downloadCurrentSegment());
-        this.bindButton('downloadAllSegmentsBtn', () => this.downloadAllSegments());
-        this.bindButton('downloadCombinedBtn', () => this.downloadCombinedSegments());
+        this.bindButton('downloadCurrentChapterBtn', () => this.downloadCurrentUnitAudio());
+        this.bindButton('downloadCombinedBtn', () => this.downloadCombinedBookAudio());
         this.bindButton('toggleArchiveCurrentBookBtn', () => this.toggleCurrentBookArchive());
-        this.bindButton('deleteCurrentSegmentAudioBtn', () => this.deleteCurrentSegmentAudio());
         this.bindButton('deleteAllAudioBtn', () => this.deleteCurrentBookAudio());
-        this.bindButton('rebuildAudioPlanBtn', () => this.requestRebuildAudioPlan());
         this.bindButton('deleteBookBtn', () => this.requestDeleteCurrentBook());
         this.bindButton('clearLogBtn', () => this.clearLog());
     }
@@ -1519,14 +1538,28 @@ class BooksController {
         const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
         if (audio) {
             audio.volume = AudioVolume.MEDIA_GAIN;
-            this.mediaPlayer = MediaPlayer.enhance(audio, { title: 'Books', resume: false, halfJumps: true, skips: [30] });
-            audio.addEventListener('timeupdate', () => this.handleAudioTimeUpdate());
-            audio.addEventListener('ended', () => this.handleAudioEnded());
-            audio.addEventListener('loadedmetadata', () => { void this.handleAudioMetadataLoaded(); });
-            audio.addEventListener('play', () => this.handleAudioPlay());
-            audio.addEventListener('pause', () => this.handleAudioPause());
-            audio.addEventListener('error', () => this.handleAudioError());
-            audio.addEventListener('seeking', () => { this.lastAudioTimeForHistory = audio.currentTime || 0; });
+            this.chapterSource = new BookChapterSource({
+                audioElement: audio,
+                onNeedAudioAt: request => { void this.handleNeedAudioAt(request); },
+                onSpanDurationDecoded: (span, actualDurationSec) => { void this.handleSpanDurationDecoded(span, actualDurationSec); },
+                onPositionChanged: snapshot => this.handleSourcePositionChanged(snapshot),
+                onPlaybackError: (message, recoverable) => {
+                    this.setPlayerNotice(message, recoverable ? 'error' : 'info');
+                    this.updateStatus(message);
+                    if (recoverable) this.log('error', message);
+                }
+            });
+            this.mediaPlayer = MediaPlayer.attach(this.chapterSource, {
+                stage: audio,
+                kind: 'audio',
+                title: 'Books',
+                resume: false,
+                halfJumps: true,
+                skips: [30]
+            });
+            this.chapterSource.addEventListener('play', () => this.handleSourcePlay());
+            this.chapterSource.addEventListener('pause', () => this.handleSourcePause());
+            this.chapterSource.addEventListener('ended', () => { void this.handleSourceEnded(); });
         }
         const listenPlayer = document.getElementById('listenPlayer');
         if (listenPlayer) {
@@ -1626,7 +1659,7 @@ class BooksController {
         const contentsBtn = document.getElementById('tabContentsBtn');
         const researchBtn = document.getElementById('tabResearchBtn');
         if (contentsBtn) {
-            contentsBtn.textContent = this.sections.length ? `Contents (${this.sections.length})` : 'Contents';
+            contentsBtn.textContent = this.units.length > 1 ? `Contents (${this.units.length})` : 'Contents';
         }
         if (researchBtn) {
             researchBtn.textContent = this.researchEntries.length ? `Research (${this.researchEntries.length})` : 'Research';
@@ -1686,9 +1719,10 @@ class BooksController {
         this.currentBook = null;
         this.currentBookFile = null;
         this.lastSavedListenKey = '';
-        this.sections = [];
-        this.segments = [];
-        this.viewedSectionId = '';
+        this.units = [];
+        this.audioSpans = [];
+        this.unitTimelines = new Map();
+        this.viewedUnitId = '';
         this.updateStatus(this.showArchivedBooks ? 'Archive' : 'Bookshelf');
         this.renderLibrary();
     }
@@ -1792,8 +1826,7 @@ class BooksController {
         await this.storage.saveNewBook({
             book: imported.book,
             rawFile: imported.rawFile,
-            sections: imported.sections,
-            segments: imported.segments
+            units: imported.units
         });
         this.storageWiped = false;
         this.hideStorageRescueBanner();
@@ -1803,12 +1836,17 @@ class BooksController {
         this.currentBook = null;
         this.currentBookFile = null;
         this.lastSavedListenKey = '';
-        this.sections = [];
-        this.segments = [];
-        this.viewedSectionId = '';
+        this.units = [];
+        this.audioSpans = [];
+        this.unitTimelines = new Map();
+        this.viewedUnitId = '';
         this.renderLibrary();
         this.updateStatus(`Imported ${imported.book.title} and added it to the bookshelf`);
-        this.log('info', `Imported ${imported.book.title}: ${imported.sections.length} chapters, ${imported.segments.length} audio parts planned`);
+        const terms = BooksParse.unitDisplayTerms(imported.book.unitKind, imported.units.length);
+        const structureNote = imported.units.length === 1 && imported.book.unitKind === 'book'
+            ? 'single continuous timeline'
+            : `${imported.units.length} ${terms.plural}`;
+        this.log('info', `Imported ${imported.book.title}: ${structureNote} (${this.formatDuration(imported.book.estimatedDurationSec)})`);
     }
 
     // =========================================================================
@@ -1819,39 +1857,44 @@ class BooksController {
     normalizeUrl(value) {
         let url = (value || '').trim();
         if (!url) return '';
-        if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-        try {
-            return new URL(url).href;
-        } catch (_error) {
-            return '';
+        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) url = `https://${url}`;
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            throw new Error('Only http and https URLs are supported');
         }
+        return parsed.href;
     }
 
     async startUrlImport() {
-        const urlInput = /** @type {HTMLInputElement | null} */ (document.getElementById('urlInput'));
-        const url = this.normalizeUrl(urlInput?.value || '');
-        if (!url) {
-            this.updateStatus('Enter a valid http(s) URL to import');
+        const input = /** @type {HTMLInputElement | null} */ (document.getElementById('urlInput'));
+        let url = '';
+        try {
+            url = this.normalizeUrl(input?.value || '');
+        } catch (error) {
+            this.updateStatus(error instanceof Error ? error.message : 'Invalid URL');
             return;
         }
-        this.urlImport = {
-            rootUrl: url,
-            requestedUrl: urlInput?.value.trim() || url,
-            rootPage: null,
-            building: false,
-            cancelled: false
-        };
-        if (urlInput) urlInput.value = '';
+        if (!url) {
+            this.updateStatus('Paste a webpage or PDF URL first');
+            input?.focus();
+            return;
+        }
+        if (input) input.value = url;
+
+        this.urlImport = { rootUrl: url, requestedUrl: input?.value || url, rootPage: null, building: false, cancelled: false };
         this.openUrlImportOverlay();
         this.showUrlImportMode('loading');
         this.setUrlImportMessage(`Reading ${url} ...`);
+        this.log('info', `Reading URL ${url}`);
         try {
             const page = await this.fetchWebPage(url);
             if (!this.urlImport || this.urlImport.cancelled) return;
             this.urlImport.rootPage = page;
-            this.log('info', `Read ${page.title || page.url}: ${page.text.length} chars, ${page.links.length} outbound links`);
             this.renderUrlImportSelection();
+            this.showUrlImportMode('select');
+            this.log('info', `Read ${page.title || page.url}: ${page.text.length} chars, ${page.links.length} outbound links`);
         } catch (error) {
+            if (!this.urlImport || this.urlImport.cancelled) return;
             const message = error instanceof Error ? error.message : String(error);
             this.log('error', `Could not read ${url}: ${message}`);
             this.setUrlImportMessage(`Could not read ${url}: ${message}`);
@@ -1914,56 +1957,36 @@ class BooksController {
         history.replaceState(history.state, '', url.href);
     }
 
-    /**
-     * @param {string} url
-     * @returns {Promise<WebPage>}
-     */
+    /** @param {string} url @returns {Promise<WebPage>} */
     async fetchWebPage(url) {
         const response = await fetch(`proxy.php?readUrl=${encodeURIComponent(url)}`);
         const data = await response.json().catch(() => ({}));
         if (!response.ok || data.error) {
             throw new Error(data.error || `HTTP ${response.status}`);
         }
-        if (data.kind === 'pdf' || data.isBinary) {
-            return this.fetchPdfPage(data.url || url, data.title);
-        }
-        if (!data.text || !String(data.text).trim()) {
-            throw new Error('No readable text found');
-        }
-        const links = Array.isArray(data.links)
-            ? data.links
-                .filter(link => link && typeof link.url === 'string')
-                .map(link => ({ text: String(link.text || '').trim(), url: link.url }))
-            : [];
         return {
             url: data.url || url,
-            title: String(data.title || '').trim() || url,
-            text: String(data.text),
-            links,
+            title: data.title || '',
+            text: data.text || '',
+            links: Array.isArray(data.links) ? data.links : [],
             truncated: Boolean(data.truncated)
         };
     }
 
-    /**
-     * @param {string} url
-     * @param {string} [titleHint]
-     * @returns {Promise<WebPage>}
-     */
+    /** @param {string} url @param {string} titleHint @returns {Promise<WebPage>} */
     async fetchPdfPage(url, titleHint) {
         const response = await fetch(`proxy.php?assetUrl=${encodeURIComponent(url)}`);
         if (!response.ok) {
             const data = await response.json().catch(() => ({}));
-            throw new Error(data.error || `PDF fetch failed: HTTP ${response.status}`);
+            throw new Error(data.error || `PDF download failed (HTTP ${response.status})`);
         }
         const blob = await response.blob();
-        const fileName = this.fileNameFromUrl(url) || 'document.pdf';
-        const file = new File([blob], fileName, { type: 'application/pdf' });
-        const sections = await BooksParse.parsePdf(file, message => this.updateStatus(message));
-        const text = sections.map(section => section.text || '').join('\n\n').trim();
-        if (!text) throw new Error('No readable text in PDF');
+        const file = new File([blob], this.fileNameFromUrl(url), { type: 'application/pdf' });
+        const units = await BooksParse.parsePdf(file, () => {});
+        const text = units.map(unit => unit.text).join('\n\n');
         return {
             url,
-            title: (titleHint || '').trim() || fileName || url,
+            title: titleHint || file.name.replace(/\.pdf$/i, ''),
             text,
             links: [],
             truncated: false
@@ -1973,108 +1996,99 @@ class BooksController {
     /** @param {string} url */
     fileNameFromUrl(url) {
         try {
-            const path = new URL(url).pathname;
-            return decodeURIComponent(path.split('/').filter(Boolean).pop() || '');
+            const last = new URL(url).pathname.split('/').pop() || 'document.pdf';
+            return last.toLowerCase().endsWith('.pdf') ? last : `${last}.pdf`;
         } catch (_error) {
-            return '';
+            return 'document.pdf';
         }
     }
 
     renderUrlImportSelection() {
-        const state = this.urlImport;
+        const page = this.urlImport?.rootPage;
         const current = document.getElementById('urlImportCurrent');
         const linksWrap = document.getElementById('urlImportLinks');
-        if (!state || !state.rootPage || !current || !linksWrap) return;
-        const page = state.rootPage;
-        const truncatedNote = page.truncated ? ' (page text was truncated)' : '';
-        const count = page.links.length;
-        current.innerHTML = [
-            `<div class="url-import-pagehead"><strong>${escapeHtml(page.title)}</strong>`,
-            `<a href="${escapeHtml(page.url)}" target="_blank" rel="noopener">${escapeHtml(page.url)}</a></div>`,
-            `<p>This page becomes chapter 1${truncatedNote}. Pick which of its ${count} link${count === 1 ? '' : 's'} to download as additional chapters, then Submit.</p>`
-        ].join('');
+        if (!page || !current || !linksWrap) return;
 
-        if (count === 0) {
-            linksWrap.innerHTML = '<div class="url-import-empty">No outbound links found. Submit to import just this page.</div>';
-        } else {
-            linksWrap.innerHTML = page.links.map((link, index) => {
-                const label = link.text || link.url;
-                return `<label class="url-import-link" data-link-text="${escapeHtml((link.text + ' ' + link.url).toLowerCase())}" title="${escapeHtml(link.url)}">`
-                    + `<input type="checkbox" checked data-link-url="${escapeHtml(link.url)}" id="urlImportLink${index}" />`
-                    + `<span class="url-import-link-text">${escapeHtml(label)}</span>`
-                    + `<span class="url-import-link-url">${escapeHtml(link.url)}</span>`
-                    + `</label>`;
-            }).join('');
+        const words = BooksParse.countWords(page.text || '').toLocaleString();
+        current.textContent = `${page.title || page.url} · ${words} words · ${page.links.length} outbound link${page.links.length === 1 ? '' : 's'}${page.truncated ? ' (trimmed)' : ''}`;
+        if (page.links.length === 0) {
+            linksWrap.innerHTML = '<div class="url-import-empty">No outbound links found; Submit saves this page alone.</div>';
+            this.updateUrlImportSubmitLabel();
+            return;
         }
-        const filter = /** @type {HTMLInputElement | null} */ (document.getElementById('urlImportFilter'));
-        if (filter) filter.value = '';
-        this.updateUrlImportSubmitLabel?.();
-        this.showUrlImportMode('select');
+        linksWrap.innerHTML = page.links.map((link, index) => {
+            const text = link.text || link.url;
+            const search = `${text} ${link.url}`.toLowerCase();
+            return `
+                <label class="url-import-link" data-link-text="${escapeHtml(search)}" title="${escapeHtml(link.url)}">
+                    <input id="urlImportLink${index}" type="checkbox" data-link-index="${index}" checked />
+                    <span class="url-import-link-text">${escapeHtml(text)}</span>
+                    <span class="url-import-link-url">${escapeHtml(link.url)}</span>
+                </label>
+            `;
+        }).join('');
+        this.updateUrlImportSubmitLabel();
     }
 
     updateUrlImportSubmitLabel() {
-        const submit = document.getElementById('urlImportSubmitBtn');
-        const linksWrap = document.getElementById('urlImportLinks');
+        const submit = /** @type {HTMLButtonElement | null} */ (document.getElementById('urlImportSubmitBtn'));
         if (!submit) return;
-        const count = linksWrap ? linksWrap.querySelectorAll('input[type="checkbox"]:checked').length : 0;
-        submit.textContent = count > 0
-            ? `Submit and build (${count} link${count === 1 ? '' : 's'})`
-            : 'Submit and build (page only)';
+        const selected = document.querySelectorAll('#urlImportLinks input[data-link-index]:checked').length;
+        const page = this.urlImport?.rootPage;
+        if (!page || page.links.length === 0) {
+            submit.textContent = 'Save page';
+            return;
+        }
+        submit.textContent = `Submit and build (${selected} link${selected === 1 ? '' : 's'})`;
     }
 
     /** @param {boolean} checked */
     setAllUrlImportLinks(checked) {
-        const linksWrap = document.getElementById('urlImportLinks');
-        if (!linksWrap) return;
-        linksWrap.querySelectorAll('label.url-import-link').forEach(label => {
-            if (label instanceof HTMLElement && label.hidden) return;
-            const box = label.querySelector('input[type="checkbox"]');
-            if (box instanceof HTMLInputElement) box.checked = checked;
-        });
+        for (const box of document.querySelectorAll('#urlImportLinks input[data-link-index]')) {
+            if (box instanceof HTMLInputElement && !box.closest('.url-import-link')?.hasAttribute('hidden')) {
+                box.checked = checked;
+            }
+        }
         this.updateUrlImportSubmitLabel();
     }
 
     invertUrlImportLinks() {
-        const linksWrap = document.getElementById('urlImportLinks');
-        if (!linksWrap) return;
-        linksWrap.querySelectorAll('label.url-import-link').forEach(label => {
-            if (label instanceof HTMLElement && label.hidden) return;
-            const box = label.querySelector('input[type="checkbox"]');
-            if (box instanceof HTMLInputElement) box.checked = !box.checked;
-        });
+        for (const box of document.querySelectorAll('#urlImportLinks input[data-link-index]')) {
+            if (box instanceof HTMLInputElement && !box.closest('.url-import-link')?.hasAttribute('hidden')) {
+                box.checked = !box.checked;
+            }
+        }
         this.updateUrlImportSubmitLabel();
     }
 
     /** @param {string} term */
     filterUrlImportLinks(term) {
-        const linksWrap = document.getElementById('urlImportLinks');
-        if (!linksWrap) return;
-        linksWrap.querySelectorAll('label.url-import-link').forEach(label => {
-            if (!(label instanceof HTMLElement)) return;
-            const haystack = label.getAttribute('data-link-text') || '';
-            label.hidden = Boolean(term && !haystack.includes(term));
-        });
+        const needle = term.trim().toLowerCase();
+        for (const row of document.querySelectorAll('#urlImportLinks .url-import-link')) {
+            if (!(row instanceof HTMLElement)) continue;
+            const hay = row.getAttribute('data-link-text') || '';
+            row.hidden = Boolean(needle && !hay.includes(needle));
+        }
     }
 
     async submitUrlImport() {
         const state = this.urlImport;
-        if (!state || !state.rootPage || state.building || !this.storage) return;
-        const linksWrap = document.getElementById('urlImportLinks');
-        const checked = new Set();
-        if (linksWrap) {
-            linksWrap.querySelectorAll('input[type="checkbox"]:checked').forEach(box => {
-                const url = box.getAttribute('data-link-url');
-                if (url) checked.add(url);
-            });
-        }
-        const selected = state.rootPage.links.filter(link => checked.has(link.url));
+        if (!state || !state.rootPage || state.building) return;
+        const links = state.rootPage.links;
+        const selected = Array.from(document.querySelectorAll('#urlImportLinks input[data-link-index]:checked'))
+            .map(el => links[Number(el.getAttribute('data-link-index'))])
+            .filter(Boolean);
+
         state.building = true;
-        state.cancelled = false;
         this.showUrlImportMode('building');
-        this.updateUrlImportBuildProgress(0, selected.length, selected.length ? 'Starting downloads...' : 'Building...');
-        const results = await this.downloadSelectedPages(state, selected, (done, total) =>
-            this.updateUrlImportBuildProgress(done, total, `Downloading ${done}/${total} pages...`));
-        if (!this.urlImport || state.cancelled) return;
+        this.updateUrlImportBuildProgress(0, selected.length, selected.length ? 'Downloading linked pages...' : 'Saving page...');
+
+        const results = await this.downloadSelectedPages(state, selected, (done, total) => {
+            this.updateUrlImportBuildProgress(done, total, `Downloaded ${done} of ${total} linked pages`);
+        });
+        if (state.cancelled) return;
+
+        this.updateUrlImportBuildProgress(selected.length, selected.length, 'Building book...');
         await this.buildMetabook(state, results);
     }
 
@@ -2085,57 +2099,43 @@ class BooksController {
      * @returns {Promise<UrlImportResult[]>}
      */
     async downloadSelectedPages(state, links, onProgress) {
-        /** @type {UrlImportResult[]} */
         const results = new Array(links.length);
-        const total = links.length;
         let nextIndex = 0;
         let done = 0;
-        const concurrency = Math.min(5, Math.max(1, links.length));
-        const worker = async () => {
-            while (true) {
-                const i = nextIndex++;
-                if (i >= links.length) break;
-                const link = links[i];
-                if (state.cancelled) {
-                    results[i] = { link, page: null, error: 'cancelled' };
-                } else {
-                    try {
-                        const page = await this.fetchWebPage(link.url);
-                        results[i] = { link, page, error: '' };
-                    } catch (error) {
-                        const message = error instanceof Error ? error.message : String(error);
-                        results[i] = { link, page: null, error: message };
-                    }
+        const workers = Array.from({ length: Math.min(5, links.length) }, async () => {
+            while (nextIndex < links.length && !state.cancelled) {
+                const index = nextIndex++;
+                const link = links[index];
+                try {
+                    const isPdf = /\.pdf(?:$|[?#])/i.test(link.url);
+                    const page = isPdf ? await this.fetchPdfPage(link.url, link.text) : await this.fetchWebPage(link.url);
+                    results[index] = { link, page, error: '' };
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    results[index] = { link, page: null, error: message };
+                    this.log('warn', `Skipped link ${link.url}: ${message}`);
                 }
                 done++;
-                onProgress(done, total);
+                onProgress(done, links.length);
             }
-        };
-        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        });
+        await Promise.all(workers);
         return results;
     }
 
     /** @param {UrlImportState} state @param {UrlImportResult[]} results */
     async buildMetabook(state, results) {
-        if (!this.storage || !state.rootPage || state.cancelled) return;
-        /** @type {{ book: BookRecord, succeeded: number, failed: number }} */
-        let saved;
-        try {
-            saved = await this.saveWebBook(state.rootUrl, state.requestedUrl, state.rootPage, results);
-        } catch (error) {
-            this.updateStatus(error instanceof Error ? error.message : String(error));
-            this.cancelUrlImport();
-            return;
-        }
-        const { book, succeeded, failed } = saved;
+        if (!state.rootPage) return;
+        const { book, succeeded, failed } = await this.saveWebBook(state.rootUrl, state.requestedUrl, state.rootPage, results);
         this.closeUrlImportOverlay();
         this.urlImport = null;
         await this.refreshLibrary();
         await this.updateStorageEstimate();
         await this.openBook(book.id);
         const failNote = failed ? `, ${failed} link${failed === 1 ? '' : 's'} could not be read` : '';
-        this.updateStatus(`Built ${book.title}: contents + ${succeeded} chapter${succeeded === 1 ? '' : 's'}${failNote}`);
-        this.log('info', `Built web book ${book.title}: ${book.sectionCount} chapters (${succeeded} from links, ${failed} failed), ${book.segmentCount} audio parts planned`);
+        const unitLabel = book.unitCount === 1 ? '1 article' : `contents + ${succeeded} linked page${succeeded === 1 ? '' : 's'}`;
+        this.updateStatus(`Built ${book.title}: ${unitLabel}${failNote}`);
+        this.log('info', `Built web book ${book.title}: ${book.unitCount} units (${succeeded} from links, ${failed} failed)`);
     }
 
     /**
@@ -2151,8 +2151,8 @@ class BooksController {
         const existing = books.find(b => b.sourceUrl && b.sourceUrl === rootUrl);
         const bookId = existing ? existing.id : this.createId('book');
 
-        /** @type {RawBookSection[]} */
-        const chapterSections = [];
+        /** @type {RawBookUnit[]} */
+        const linkedUnits = [];
         /** @type {string[]} */
         const tocLines = [];
         /** @type {string[]} */
@@ -2163,8 +2163,8 @@ class BooksController {
         for (const result of results) {
             const linkTitle = (result.link.text || result.page?.title || result.link.url).trim();
             if (result.page && result.page.text.trim()) {
-                chapterSections.push({ title: linkTitle, text: BooksParse.cleanText(result.page.text), html: '' });
-                tocLines.push(`Chapter ${chapterNo}: ${linkTitle}`);
+                linkedUnits.push({ kind: 'article', title: linkTitle, text: BooksParse.cleanText(result.page.text), html: '', markers: [] });
+                tocLines.push(`Article ${chapterNo}: ${linkTitle}`);
                 pageUrls.push(result.page.url);
                 chapterNo++;
                 succeeded++;
@@ -2176,17 +2176,25 @@ class BooksController {
         }
 
         const pageText = [rootPage.title, '', BooksParse.cleanText(rootPage.text)].join('\n');
-        const firstChapterText = tocLines.length
+        const firstUnitText = tocLines.length
             ? [pageText, '', 'Contents', '', ...tocLines].join('\n')
             : pageText;
 
-        /** @type {RawBookSection[]} */
-        const rawSections = [{ title: rootPage.title || 'Contents', text: BooksParse.cleanText(firstChapterText), html: '' }, ...chapterSections]
-            .filter(section => section.text.length > 0);
-        if (rawSections.length === 0) throw new Error('No readable text collected');
+        /** @type {RawBookUnit[]} */
+        const rawUnits = [
+            {
+                kind: /** @type {BookUnitKind} */ ('article'),
+                title: rootPage.title || 'Article',
+                text: BooksParse.cleanText(firstUnitText),
+                html: '',
+                markers: []
+            },
+            ...linkedUnits
+        ].filter(unit => unit.text.length > 0);
+        if (rawUnits.length === 0) throw new Error('No readable text collected');
 
         if (existing) await this.storage.deleteBookCascade(existing.id);
-        const { sections, segments, totalWords, charCount } = BooksParse.assembleSectionsAndSegments(bookId, rawSections, this.settings.speed);
+        const built = BooksParse.buildBookUnits(bookId, rawUnits, this.settings.speed);
         const title = rootPage.title || rootUrl;
         const snapshot = JSON.stringify({
             rootUrl,
@@ -2207,29 +2215,28 @@ class BooksController {
         const book = {
             id: bookId,
             schemaVersion: 4,
-            audioPlanVersion: AUDIO_PLAN_VERSION,
             title,
             author: this.hostnameFor(rootUrl),
             format: 'web',
             fileName: `${this.slugify(title)}.web.json`,
             fileType: 'application/json',
             fileSize: rawFile.size,
-            sectionCount: sections.length,
-            segmentCount: segments.length,
-            generatedSegmentCount: 0,
-            wordCount: totalWords,
-            charCount,
-            estimatedDurationSec: BooksParse.estimateDuration(totalWords, this.settings.speed),
+            unitCount: built.units.length,
+            unitKind: built.dominantKind,
+            wordCount: built.totalWords,
+            charCount: built.charCount,
+            estimatedDurationSec: built.estimatedDurationSec,
             generatedDurationSec: 0,
+            playedDurationSec: 0,
             createdAt: existing?.createdAt || now,
             updatedAt: now,
             lastOpenedAt: now,
             archivedAt: '',
-            readingSectionId: sections[0]?.id || '',
+            readingUnitId: built.units[0]?.id || '',
             readingCharOffset: 0,
-            listeningSegmentId: segments[0]?.id || '',
-            listeningOffsetSec: 0,
-            legacyAudioSize: 0,
+            listeningUnitId: built.units[0]?.id || '',
+            listeningCharOffset: 0,
+            listeningTimeSec: 0,
             contentOrigin: 'url',
             sourceUrl: rootUrl,
             sourceRequestedUrl: requestedUrl,
@@ -2238,7 +2245,7 @@ class BooksController {
             narrateWhenOpen: false
         };
 
-        await this.storage.saveNewBook({ book, rawFile, sections, segments });
+        await this.storage.saveNewBook({ book, rawFile, units: built.units });
         this.storageWiped = false;
         this.hideStorageRescueBanner();
         return { book, succeeded, failed };
@@ -2312,46 +2319,8 @@ class BooksController {
     }
 
     // =========================================================================
-    // OPENING BOOKS & LEGACY UPGRADES
+    // OPENING BOOKS & TIMELINE RECALCULATION
     // =========================================================================
-
-    async migrateLegacyBooks() {
-        if (!this.storage) return;
-        const books = await this.storage.getBooks();
-        for (const oldBook of books) {
-            if (oldBook.schemaVersion >= 3) continue;
-            const oldFileRecord = await this.storage.getBookFile(oldBook.id);
-            const rawFile = oldFileRecord?.rawFile || /** @type {any} */ (oldBook).rawFile || null;
-            if (!(rawFile instanceof Blob)) continue;
-            try {
-                const file = new File([rawFile], oldBook.fileName || `${oldBook.title || 'book'}.${oldBook.format || 'txt'}`, {
-                    type: oldBook.fileType || 'application/octet-stream',
-                    lastModified: Date.parse(oldBook.updatedAt || oldBook.createdAt || new Date().toISOString())
-                });
-                const imported = await this.parseBookFile(file, oldBook.id);
-                imported.book.createdAt = oldBook.createdAt || imported.book.createdAt;
-                imported.book.updatedAt = new Date().toISOString();
-                imported.book.lastOpenedAt = oldBook.lastOpenedAt || '';
-                const legacyAudioBlob = oldFileRecord?.legacyAudioBlob
-                    || (/** @type {any} */ (oldBook).legacyAudioBlob instanceof Blob ? /** @type {any} */ (oldBook).legacyAudioBlob : null)
-                    || (/** @type {any} */ (oldBook).audioBlob instanceof Blob ? /** @type {any} */ (oldBook).audioBlob : null);
-                if (legacyAudioBlob) {
-                    imported.book.legacyAudioSize = oldBook.legacyAudioSize || /** @type {any} */ (oldBook).audioSize || legacyAudioBlob.size;
-                }
-                await this.storage.saveNewBook({
-                    book: imported.book,
-                    rawFile: imported.rawFile,
-                    legacyAudioBlob,
-                    sections: imported.sections,
-                    segments: imported.segments
-                });
-                this.log('info', `Migrated saved book: ${imported.book.title}`);
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                this.log('error', `Could not migrate saved book: ${message}`);
-            }
-        }
-    }
 
     /** @param {File} file @param {string} bookId */
     parseBookFile(file, bookId) {
@@ -2369,12 +2338,13 @@ class BooksController {
         this.currentBook = null;
         this.currentBookFile = null;
         this.lastSavedListenKey = '';
-        this.sections = [];
-        this.segments = [];
+        this.units = [];
+        this.audioSpans = [];
+        this.unitTimelines = new Map();
         this.inferredLabels = new Map();
         this.historyEntries = [];
         this.researchEntries = [];
-        this.viewedSectionId = '';
+        this.viewedUnitId = '';
         this.tocQuery = '';
         this.readerQuery = '';
         const tocFilter = /** @type {HTMLInputElement | null} */ (document.getElementById('tocFilterInput'));
@@ -2390,35 +2360,31 @@ class BooksController {
         if (!book) throw new Error('Book not found');
         book.lastOpenedAt = new Date().toISOString();
         await this.storage.putBook(book);
-        const [bookFile, sections, segments, historyEntries, researchEntries] = await Promise.all([
+        const [bookFile, units, audioSpans, historyEntries, researchEntries] = await Promise.all([
             this.storage.getBookFile(bookId),
-            this.storage.getSections(bookId),
-            this.storage.getSegments(bookId),
+            this.storage.getUnits(bookId),
+            this.storage.getAudioSpans(bookId),
             this.storage.getHistory(bookId),
             this.storage.getResearch(bookId)
         ]);
         if (openId !== this.bookOpenId) return;
         this.currentBook = book;
         this.currentBookFile = bookFile;
-        this.sections = sections;
-        this.segments = segments;
-        this.inferredLabels = BooksParse.inferChapterLabels(sections);
+        this.units = units;
+        this.audioSpans = audioSpans;
+        this.inferredLabels = BooksParse.inferChapterLabels(units);
         this.historyEntries = historyEntries;
         this.researchEntries = researchEntries;
-        await this.recoverInterruptedGenerationStates();
-        if (openId !== this.bookOpenId) return;
-        if (this.shouldAutoRebuildLegacyTextPlan()) {
-            await this.rebuildAudioPlan();
-            return;
-        }
-        const savedReadId = book.readingSectionId;
-        this.viewedSectionId = sections.some(s => s.id === savedReadId)
+        this.recalculateBookTotalsState();
+
+        const savedReadId = book.readingUnitId;
+        this.viewedUnitId = units.some(u => u.id === savedReadId)
             ? savedReadId
-            : (sections[0]?.id || '');
+            : (units[0]?.id || '');
 
         this.showWorkspace(true);
-        this.setActiveView(sections.length <= 1 ? 'read' : 'contents');
-        this.loadListeningPart();
+        this.setActiveView(units.length <= 1 ? 'read' : 'contents');
+        this.loadListeningUnit();
         this.renderWorkspace();
         this.renderLibrary();
         this.renderAuditionBench();
@@ -2428,20 +2394,41 @@ class BooksController {
 
     async narrateIfMarked() {
         if (this.currentBook?.narrateWhenOpen !== true) return;
-        if (!this.segments.some(segment => this.isSegmentPending(segment))) return;
+        const hasGaps = this.units.some(u => !this.unitTimelines.get(u.id)?.isComplete);
+        if (!hasGaps) return;
         await this.generateAllRemaining();
     }
 
-    shouldAutoRebuildLegacyTextPlan() {
-        return this.currentBook?.format === 'txt'
-            && this.currentBook.audioPlanVersion !== AUDIO_PLAN_VERSION
-            && !this.segments.some(segment => this.isSegmentPlayable(segment))
-            && this.sections.length > 1
-            && this.sections.every(section => /^Part \d+$/.test(section.title));
+    recalculateBookTotalsState() {
+        if (!this.currentBook) return;
+        const totals = BooksTimeline.computeBookTotals(this.units, this.audioSpans, {
+            speed: this.settings.speed,
+            listeningUnitId: this.currentBook.listeningUnitId || this.units[0]?.id || '',
+            listeningCharOffset: this.currentBook.listeningCharOffset || 0
+        });
+        this.unitTimelines = totals.unitTimelines;
+        this.bookTotals = {
+            calibratedWps: totals.calibratedWps,
+            totalSec: totals.totalSec,
+            generatedSec: totals.generatedSec,
+            playedSec: totals.playedSec,
+            percentReady: totals.percentReady
+        };
+        this.currentBook.estimatedDurationSec = totals.totalSec;
+        this.currentBook.generatedDurationSec = totals.generatedSec;
+        this.currentBook.playedDurationSec = totals.playedSec;
+    }
+
+    /** @param {boolean} [persist] */
+    async recalculateBookTotals(persist = false) {
+        this.recalculateBookTotalsState();
+        if (!persist || !this.storage || !this.currentBook || this.storageWiped) return;
+        this.currentBook.updatedAt = new Date().toISOString();
+        await this.trackStorageWrite(this.storage.putBook(this.currentBook), 'book duration totals');
     }
 
     // =========================================================================
-    // WORKSPACE RENDERING: HEADER, TOC, READER, ADVANCED PARTS
+    // WORKSPACE RENDERING: HEADER, TOC, READER
     // =========================================================================
 
     renderWorkspace() {
@@ -2450,7 +2437,6 @@ class BooksController {
         this.updateViewTabBadges();
         this.renderToc();
         this.renderConversionSummary();
-        this.renderAdvancedParts();
         this.renderReaderSearchResults();
         this.renderReader();
         this.renderPlayerNow();
@@ -2463,19 +2449,16 @@ class BooksController {
         if (this.activeView === 'manage') this.renderHistoryPanel();
     }
 
-    /**
-     * Lightweight refresh after one audio part finishes or fails, preserving
-     * reader scroll, open disclosures, and filters.
-     * @param {AudioSegment} segment
-     */
-    renderWorkspaceAfterSegmentChange(segment) {
+    /** @param {string} unitId */
+    renderWorkspaceAfterUnitChange(unitId) {
         if (!this.currentBook) return;
         this.renderWorkspaceMeta();
         this.renderToc();
         this.renderConversionSummary();
-        this.renderAdvancedParts();
-        this.renderSegmentStatus(segment);
-        this.renderReaderFooter();
+        if (this.viewedUnitId === unitId) {
+            this.renderReaderFooter();
+        }
+        this.syncReadAlongHighlight();
         this.renderPlayerNow();
         this.updatePlayerItems();
         this.renderVoiceMismatchBanner();
@@ -2489,10 +2472,14 @@ class BooksController {
         if (meta) {
             const author = this.currentBook.author || 'Unknown author';
             const readPercent = this.getBookReadPercent(this.currentBook);
-            const generated = this.formatDuration(this.currentBook.generatedDurationSec);
-            const total = this.formatDuration(this.currentBook.estimatedDurationSec);
-            const chapters = `${this.currentBook.sectionCount} chapter${this.currentBook.sectionCount === 1 ? '' : 's'}`;
-            meta.textContent = `${author} · ${chapters} · Read ${readPercent}% · Audio ${generated} / ${total}`;
+            const played = this.formatDuration(this.bookTotals.playedSec);
+            const generated = this.formatDuration(this.bookTotals.generatedSec);
+            const total = this.formatDuration(this.bookTotals.totalSec);
+            const terms = BooksParse.unitDisplayTerms(this.currentBook.unitKind, this.units.length);
+            const scopeLabel = this.units.length === 1 && this.currentBook.unitKind === 'book'
+                ? 'Full book'
+                : `${this.units.length} ${terms.plural}`;
+            meta.textContent = `${author} · ${scopeLabel} · Played ${played} of ${total} · Audio ${generated} ready · Read ${readPercent}%`;
         }
     }
 
@@ -2500,74 +2487,91 @@ class BooksController {
         const list = document.getElementById('tocList');
         const summary = document.getElementById('tocSummary');
         const filterRow = document.getElementById('tocFilterRow');
+        const heading = document.getElementById('tocHeading');
         if (!list) return;
 
-        const readyCount = this.sections.filter(section => this.getSectionAudioProgress(section.id).percent === 100).length;
+        const unitKind = this.currentBook?.unitKind || 'chapter';
+        const terms = BooksParse.unitDisplayTerms(unitKind, this.units.length);
+        if (heading) {
+            heading.textContent = this.units.length <= 1 ? 'Book' : 'Contents';
+        }
+        const readyCount = this.units.filter(unit => this.unitTimelines.get(unit.id)?.isComplete).length;
         if (summary) {
-            summary.textContent = `${readyCount}/${this.sections.length} chapters ready`;
+            if (this.units.length === 1 && unitKind === 'book') {
+                const tl = this.unitTimelines.get(this.units[0].id);
+                summary.textContent = `${this.formatDuration(tl?.generatedSec || 0)} / ${this.formatDuration(tl?.totalSec || 0)} ready`;
+            } else {
+                summary.textContent = `${readyCount}/${this.units.length} ${terms.plural} ready`;
+            }
         }
         if (filterRow) {
-            filterRow.hidden = this.sections.length <= 6 && !this.tocQuery;
+            filterRow.hidden = this.units.length <= 6 && !this.tocQuery;
         }
-        if (this.sections.length === 0) {
-            list.innerHTML = '<div class="toc-empty">No chapters loaded.</div>';
+        if (this.units.length === 0) {
+            list.innerHTML = '<div class="toc-empty">No content loaded.</div>';
             return;
         }
 
-        const playingSectionId = this.getListeningSectionId();
-        const readSectionId = this.getReadingSectionId();
-        const filtered = this.sections.filter(section => {
+        const listeningUnitId = this.getListeningUnitId();
+        const readUnitId = this.getReadingUnitId();
+        const filtered = this.units.filter(unit => {
             if (!this.tocQuery) return true;
-            return this.getChapterLabel(section).toLowerCase().includes(this.tocQuery);
+            return this.getUnitLabel(unit).toLowerCase().includes(this.tocQuery);
         });
         if (filtered.length === 0) {
-            list.innerHTML = '<div class="toc-empty">No matching chapters.</div>';
+            list.innerHTML = `<div class="toc-empty">No matching ${escapeHtml(terms.plural)}.</div>`;
             return;
         }
 
-        list.innerHTML = filtered.map(section => {
-            const label = this.getChapterLabel(section);
-            const progress = this.getSectionAudioProgress(section.id);
-            const isViewed = section.id === this.viewedSectionId;
-            const isPlayingSection = section.id === playingSectionId && this.isAudioLoadedInSection(section.id);
-            const isReadBookmark = section.id === readSectionId && !isPlayingSection;
-            const queuedOrActive = this.isSectionGeneratingOrQueued(section.id);
+        list.innerHTML = filtered.map(unit => {
+            const label = this.getUnitLabel(unit);
+            const tl = this.unitTimelines.get(unit.id);
+            const totalSec = tl?.totalSec || unit.estimatedDurationSec;
+            const generatedSec = tl?.generatedSec || 0;
+            const percent = tl?.percentReady || 0;
+            const hasPlayable = Boolean(tl?.hasPlayable);
+            const isComplete = Boolean(tl?.isComplete);
+            const isViewed = unit.id === this.viewedUnitId;
+            const isPlayingUnit = unit.id === listeningUnitId && Boolean(this.audioSpans.some(s => s.unitId === unit.id));
+            const isReadBookmark = unit.id === readUnitId && !isPlayingUnit;
+            const activelyGenerating = this.isUnitActivelyGenerating(unit.id);
+            const queued = this.isUnitQueued(unit.id);
 
             const rowClasses = [
                 'toc-row',
                 isViewed ? 'is-viewed' : '',
-                isPlayingSection ? 'is-playing' : ''
+                isPlayingUnit ? 'is-playing' : ''
             ].filter(Boolean).join(' ');
 
-            const badge = isPlayingSection
+            const badge = isPlayingUnit
                 ? '<span class="toc-badge toc-badge-playing">Playing</span>'
                 : isReadBookmark
                     ? '<span class="toc-badge toc-badge-read">Read</span>'
                     : '';
 
-            const durationClass = progress.percent === 100 ? 'toc-row-duration is-ready' : 'toc-row-duration';
-            const durationText = progress.percent === 100
-                ? this.formatDuration(progress.totalSec)
-                : `${this.formatDuration(progress.generatedSec)} / ${this.formatDuration(progress.totalSec)}`;
+            const durationClass = isComplete ? 'toc-row-duration is-ready' : 'toc-row-duration';
+            const durationText = isComplete
+                ? this.formatDuration(totalSec)
+                : `${this.formatDuration(generatedSec)} / ${this.formatDuration(totalSec)}`;
 
             let actionsHtml = '';
-            if (queuedOrActive) {
-                const statusLabel = this.isSectionActivelyGenerating(section.id) ? 'Generating...' : 'Queued';
-                actionsHtml = progress.hasPlayable
-                    ? `<button class="panel-action-btn" type="button" data-toc-action="play" data-section-id="${escapeHtml(section.id)}">Play</button><span class="toc-row-duration">${statusLabel}</span>`
+            if (activelyGenerating || queued) {
+                const statusLabel = activelyGenerating ? 'Generating...' : 'Queued';
+                actionsHtml = hasPlayable
+                    ? `<button class="panel-action-btn" type="button" data-toc-action="play" data-unit-id="${escapeHtml(unit.id)}">Play</button><span class="toc-row-duration">${statusLabel}</span>`
                     : `<span class="toc-row-duration">${statusLabel}</span>`;
-            } else if (progress.percent === 100) {
-                actionsHtml = `<button class="panel-action-btn" type="button" data-toc-action="play" data-section-id="${escapeHtml(section.id)}">Play</button>`;
-            } else if (progress.hasPlayable) {
-                actionsHtml = `<button class="panel-action-btn" type="button" data-toc-action="play" data-section-id="${escapeHtml(section.id)}">Play</button>`
-                    + `<button class="panel-action-btn" type="button" data-toc-action="generate" data-section-id="${escapeHtml(section.id)}">Finish</button>`;
+            } else if (isComplete) {
+                actionsHtml = `<button class="panel-action-btn" type="button" data-toc-action="play" data-unit-id="${escapeHtml(unit.id)}">Play</button>`;
+            } else if (hasPlayable) {
+                actionsHtml = `<button class="panel-action-btn" type="button" data-toc-action="play" data-unit-id="${escapeHtml(unit.id)}">Play</button>`
+                    + `<button class="panel-action-btn" type="button" data-toc-action="generate" data-unit-id="${escapeHtml(unit.id)}">Finish</button>`;
             } else {
-                actionsHtml = `<button class="panel-action-btn" type="button" data-toc-action="generate" data-section-id="${escapeHtml(section.id)}">Generate</button>`;
+                actionsHtml = `<button class="panel-action-btn" type="button" data-toc-action="generate" data-unit-id="${escapeHtml(unit.id)}">Generate</button>`;
             }
 
             return `
-                <div class="${rowClasses}" data-section-id="${escapeHtml(section.id)}">
-                    <button class="toc-row-open" type="button" data-toc-action="read" data-section-id="${escapeHtml(section.id)}" title="${escapeHtml(label)}">
+                <div class="${rowClasses}" data-unit-id="${escapeHtml(unit.id)}">
+                    <button class="toc-row-open" type="button" data-toc-action="read" data-unit-id="${escapeHtml(unit.id)}" title="${escapeHtml(label)}">
                         ${badge}
                         <span class="toc-row-title">${escapeHtml(label)}</span>
                     </button>
@@ -2575,7 +2579,7 @@ class BooksController {
                         <span class="${durationClass}">${escapeHtml(durationText)}</span>
                         ${actionsHtml}
                     </div>
-                    <span class="toc-row-progress" aria-hidden="true"><span style="width: ${progress.percent}%"></span></span>
+                    <span class="toc-row-progress" aria-hidden="true"><span style="width: ${percent}%"></span></span>
                 </div>
             `;
         }).join('');
@@ -2584,88 +2588,40 @@ class BooksController {
     /** @param {Event} event */
     handleTocClick(event) {
         const target = event.target instanceof HTMLElement ? event.target : null;
-        const button = target?.closest('[data-toc-action][data-section-id]');
+        const button = target?.closest('[data-toc-action][data-unit-id]');
         if (!button) return;
         const action = button.getAttribute('data-toc-action');
-        const sectionId = button.getAttribute('data-section-id') || '';
-        if (!sectionId) return;
+        const unitId = button.getAttribute('data-unit-id') || '';
+        if (!unitId) return;
         if (action === 'read') {
-            this.openSectionInReader(sectionId, { markRead: true, switchView: true, scrollToTop: true });
+            this.openUnitInReader(unitId, { markRead: true, switchView: true, scrollToTop: true });
         } else if (action === 'play') {
-            this.playSection(sectionId);
+            this.playUnit(unitId);
         } else if (action === 'generate') {
-            void this.generateSection(sectionId);
+            void this.generateUnit(unitId);
         }
     }
 
     renderConversionSummary() {
         const costEl = document.getElementById('conversionCostText');
         if (!costEl) return;
-        const done = this.segments.filter(segment => this.isSegmentPlayable(segment));
-        costEl.textContent = `${this.formatCurrency(BooksTts.estimateConversionCost(done, this.settings))} est`;
-    }
-
-    renderAdvancedParts() {
-        const list = document.getElementById('advancedPartsList');
-        const summary = document.getElementById('advancedPartsSummary');
-        const doneCount = this.segments.filter(segment => this.isSegmentPlayable(segment)).length;
-        if (summary) summary.textContent = `${doneCount}/${this.segments.length} parts ready`;
-        if (!list) return;
-        const activeId = this.getListeningSegment()?.id || '';
-        list.innerHTML = this.sections.map(section => {
-            const sectionSegments = this.segments.filter(segment => segment.sectionId === section.id);
-            const dots = sectionSegments.map(segment => {
-                const classes = [
-                    'chunk-dot',
-                    this.isSegmentPlayable(segment) ? 'done' : segment.status === 'generating' ? 'generating' : segment.status === 'error' ? 'error' : 'pending',
-                    segment.id === activeId ? 'current' : ''
-                ].filter(Boolean).join(' ');
-                const errorSuffix = segment.status === 'error' && segment.error ? ` — ${segment.error}` : '';
-                const title = `Part ${segment.sectionSegmentIndex + 1}: ${segment.status}${errorSuffix}`;
-                return `<button class="${classes}" type="button" data-segment-id="${escapeHtml(segment.id)}" title="${escapeHtml(title)}">${segment.sectionSegmentIndex + 1}</button>`;
-            }).join('');
-            return `
-                <div class="advanced-chapter-group">
-                    <div class="advanced-chapter-label">${escapeHtml(this.getChapterLabel(section))}</div>
-                    <div class="chunk-dot-row">${dots}</div>
-                </div>
-            `;
-        }).join('');
-    }
-
-    /** @param {Event} event */
-    handleAdvancedPartClick(event) {
-        const target = event.target instanceof HTMLElement ? event.target : null;
-        const segmentId = target?.closest('[data-segment-id]')?.getAttribute('data-segment-id');
-        if (!segmentId) return;
-        const segment = this.getSegmentById(segmentId);
-        if (!segment) return;
-        if (this.isSegmentPlayable(segment)) {
-            this.playSegment(segment.id, true);
-        } else {
-            const detail = segment.status === 'error' && segment.error
-                ? `Audio part failed: ${segment.error}`
-                : 'Audio part is not generated yet. Press Generate on its chapter or Generate 1 part.';
-            this.setPlayerNotice(detail, segment.status === 'error' ? 'error' : 'info');
-            this.updateStatus(detail);
-        }
+        costEl.textContent = `${this.formatCurrency(BooksTts.estimateSpansCost(this.audioSpans, this.settings))} est`;
     }
 
     // =========================================================================
-    // ONE-CHAPTER-AT-A-TIME READER & WHOLE-BOOK SEARCH
+    // ONE-UNIT-AT-A-TIME READER & WHOLE-BOOK SEARCH
     // =========================================================================
 
     /**
-     * @param {string} sectionId
+     * @param {string} unitId
      * @param {{ markRead?: boolean, switchView?: boolean, scrollToTop?: boolean }} [options]
      */
-    openSectionInReader(sectionId, options = {}) {
-        const section = this.sections.find(item => item.id === sectionId);
-        if (!section) return;
-        this.viewedSectionId = section.id;
+    openUnitInReader(unitId, options = {}) {
+        const unit = this.units.find(item => item.id === unitId);
+        if (!unit) return;
+        this.viewedUnitId = unit.id;
         if (options.markRead) {
-            const firstSeg = this.segments.find(segment => segment.sectionId === section.id);
-            if (firstSeg) this.markReadingProgress(firstSeg);
+            this.markReadingProgress(unit.id, 0);
         }
         if (options.switchView) {
             this.setActiveView('read');
@@ -2683,20 +2639,20 @@ class BooksController {
     }
 
     /** @param {number} delta */
-    stepViewedChapter(delta) {
-        if (this.sections.length === 0) return;
-        const currentIndex = Math.max(0, this.sections.findIndex(s => s.id === this.viewedSectionId));
-        const nextIndex = Math.max(0, Math.min(this.sections.length - 1, currentIndex + delta));
+    stepViewedUnit(delta) {
+        if (this.units.length === 0) return;
+        const currentIndex = Math.max(0, this.units.findIndex(u => u.id === this.viewedUnitId));
+        const nextIndex = Math.max(0, Math.min(this.units.length - 1, currentIndex + delta));
         if (nextIndex === currentIndex) return;
-        this.openSectionInReader(this.sections[nextIndex].id, { markRead: true, switchView: false, scrollToTop: true });
+        this.openUnitInReader(this.units[nextIndex].id, { markRead: true, switchView: false, scrollToTop: true });
     }
 
     renderReader() {
         const reader = document.getElementById('readerView');
         if (!reader) return;
-        this.activeReadAlongSegmentId = null;
-        const section = this.getViewedSection();
-        if (!section) {
+        this.activeReadAlongKey = '';
+        const unit = this.getViewedUnit();
+        if (!unit) {
             reader.innerHTML = '';
             this.renderReaderToolbar();
             this.renderReaderFooter();
@@ -2704,31 +2660,33 @@ class BooksController {
         }
 
         const query = this.readerQuery;
-        const heading = `<h3 class="reader-chapter-heading">${escapeHtml(this.getChapterLabel(section))}</h3>`;
-        const listeningId = this.getListeningSegment()?.id || '';
+        const heading = `<h3 class="reader-chapter-heading">${escapeHtml(this.getUnitLabel(unit))}</h3>`;
         let bodyHtml = '';
-        if (section.html) {
+        if (unit.html) {
             // Render sanitized HTML once — never duplicate plain text underneath.
-            bodyHtml = `<div class="epub-section-html" data-section-id="${escapeHtml(section.id)}">${this.highlightSanitizedHtml(section.html, query)}</div>`;
+            bodyHtml = `<div class="epub-section-html" data-unit-id="${escapeHtml(unit.id)}">${this.highlightSanitizedHtml(unit.html, query)}</div>`;
         } else {
-            const sectionSegments = this.segments.filter(segment => segment.sectionId === section.id);
-            bodyHtml = sectionSegments.map(segment => {
-                const statusClass = this.isSegmentPlayable(segment) ? ' generated' : segment.status === 'generating' ? ' generating' : '';
-                const currentClass = segment.id === listeningId ? ' current' : '';
-                return `<span class="reader-segment${statusClass}${currentClass}" data-segment-id="${escapeHtml(segment.id)}">${this.highlightText(segment.text, query)}</span>`;
-            }).join('');
+            const paragraphs = BooksParse.splitParagraphsWithOffsets(unit.text);
+            bodyHtml = paragraphs.map(p =>
+                `<p class="reader-paragraph" data-unit-id="${escapeHtml(unit.id)}" data-char-start="${p.start}" data-char-end="${p.end}">${this.highlightText(p.text, query)}</p>`
+            ).join('');
         }
-        reader.innerHTML = `<section class="reader-section" id="reader-${escapeHtml(section.id)}">${heading}${bodyHtml}</section>`;
+        reader.innerHTML = `<section class="reader-section" id="reader-${escapeHtml(unit.id)}">${heading}${bodyHtml}</section>`;
         this.syncReadAlongHighlight();
         this.renderReaderToolbar();
         this.renderReaderFooter();
     }
 
     renderReaderToolbar() {
-        const index = Math.max(0, this.sections.findIndex(s => s.id === this.viewedSectionId));
-        const total = this.sections.length;
+        const index = Math.max(0, this.units.findIndex(u => u.id === this.viewedUnitId));
+        const total = this.units.length;
         const posEl = document.getElementById('readerChapterPos');
-        if (posEl) posEl.textContent = total ? `Chapter ${index + 1} of ${total}` : 'No chapters';
+        const terms = BooksParse.unitDisplayTerms(this.currentBook?.unitKind || 'chapter', total);
+        if (posEl) {
+            if (total === 0) posEl.textContent = 'No text';
+            else if (total === 1) posEl.textContent = this.currentBook?.unitKind === 'book' ? 'Full book' : this.getUnitLabel(this.units[0]);
+            else posEl.textContent = `${terms.singular} ${index + 1} of ${total}`;
+        }
 
         const atStart = index <= 0;
         const atEnd = index >= total - 1;
@@ -2744,10 +2702,12 @@ class BooksController {
 
     renderReaderFooter() {
         const audioBtn = document.getElementById('readerFooterAudioBtn');
-        const section = this.getViewedSection();
-        if (!audioBtn || !section) return;
-        const progress = this.getSectionAudioProgress(section.id);
-        audioBtn.textContent = progress.hasPlayable ? 'Play chapter' : 'Generate & play chapter';
+        const unit = this.getViewedUnit();
+        if (!audioBtn || !unit) return;
+        const tl = this.unitTimelines.get(unit.id);
+        const terms = BooksParse.unitDisplayTerms(unit.kind, this.units.length);
+        const targetLabel = this.units.length <= 1 ? 'book' : terms.lowerSingular;
+        audioBtn.textContent = tl?.hasPlayable ? `Play ${targetLabel}` : `Generate & play ${targetLabel}`;
     }
 
     renderReaderSearchResults() {
@@ -2760,13 +2720,13 @@ class BooksController {
             return;
         }
         const regex = new RegExp(this.escapeRegExp(query), 'gi');
-        /** @type {{ section: BookSection, count: number }[]} */
+        /** @type {{ unit: BookUnit, count: number }[]} */
         const matches = [];
         let totalMatches = 0;
-        for (const section of this.sections) {
-            const found = section.text.match(regex);
+        for (const unit of this.units) {
+            const found = unit.text.match(regex);
             if (found && found.length > 0) {
-                matches.push({ section, count: found.length });
+                matches.push({ unit, count: found.length });
                 totalMatches += found.length;
             }
         }
@@ -2775,11 +2735,12 @@ class BooksController {
             resultsEl.innerHTML = `<span class="reader-search-summary">No matches for "${escapeHtml(query)}".</span>`;
             return;
         }
-        const summary = `<span class="reader-search-summary">${totalMatches} match${totalMatches === 1 ? '' : 'es'} in ${matches.length} chapter${matches.length === 1 ? '' : 's'}:</span>`;
-        const chips = matches.map(({ section, count }) => {
-            const selected = section.id === this.viewedSectionId ? ' selected' : '';
-            const label = `${this.getChapterLabel(section)} (${count})`;
-            return `<button class="vf-btn${selected}" type="button" data-search-section-id="${escapeHtml(section.id)}">${escapeHtml(label)}</button>`;
+        const terms = BooksParse.unitDisplayTerms(this.currentBook?.unitKind || 'chapter', matches.length);
+        const summary = `<span class="reader-search-summary">${totalMatches} match${totalMatches === 1 ? '' : 'es'} in ${matches.length} ${terms.plural}:</span>`;
+        const chips = matches.map(({ unit, count }) => {
+            const selected = unit.id === this.viewedUnitId ? ' selected' : '';
+            const label = `${this.getUnitLabel(unit)} (${count})`;
+            return `<button class="vf-btn${selected}" type="button" data-search-unit-id="${escapeHtml(unit.id)}">${escapeHtml(label)}</button>`;
         }).join('');
         resultsEl.innerHTML = `${summary}${chips}`;
     }
@@ -2787,191 +2748,355 @@ class BooksController {
     /** @param {Event} event */
     handleReaderClick(event) {
         const target = event.target instanceof HTMLElement ? event.target : null;
-        const segEl = target?.closest('[data-segment-id]');
-        if (segEl) {
-            const segment = this.getSegmentById(segEl.getAttribute('data-segment-id') || '');
-            if (segment) {
-                this.markReadingProgress(segment);
-                this.renderWorkspaceMeta();
-                this.renderToc();
-                this.renderLibrary();
-            }
+        const paraEl = target?.closest('.reader-paragraph[data-unit-id]');
+        if (paraEl) {
+            const unitId = paraEl.getAttribute('data-unit-id') || '';
+            const charStart = Number(paraEl.getAttribute('data-char-start') || 0);
+            this.markReadingProgress(unitId, charStart);
+            this.renderWorkspaceMeta();
+            this.renderToc();
+            this.renderLibrary();
             return;
         }
-        const htmlSection = target?.closest('.epub-section-html[data-section-id]');
+        const htmlSection = target?.closest('.epub-section-html[data-unit-id]');
         if (htmlSection) {
-            const sectionId = htmlSection.getAttribute('data-section-id') || '';
-            const firstSeg = this.segments.find(segment => segment.sectionId === sectionId);
-            if (firstSeg) {
-                this.markReadingProgress(firstSeg);
-                this.renderWorkspaceMeta();
-                this.renderToc();
-                this.renderLibrary();
-            }
+            const unitId = htmlSection.getAttribute('data-unit-id') || '';
+            this.markReadingProgress(unitId, 0);
+            this.renderWorkspaceMeta();
+            this.renderToc();
+            this.renderLibrary();
         }
     }
 
     goToLatestRead() {
-        const sectionId = this.getReadingSectionId();
-        if (!sectionId) return;
-        this.openSectionInReader(sectionId, { markRead: false, switchView: true, scrollToTop: false });
-        const node = document.getElementById(`reader-${sectionId}`);
+        const unitId = this.getReadingUnitId();
+        if (!unitId) return;
+        this.openUnitInReader(unitId, { markRead: false, switchView: true, scrollToTop: false });
+        const node = document.getElementById(`reader-${unitId}`);
         if (node) node.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
-    goToPlayingSection() {
-        const segment = this.getListeningSegment();
-        if (!segment) return;
-        this.openSectionInReader(segment.sectionId, { markRead: false, switchView: true, scrollToTop: false });
-        const segNode = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(segment.id)}"]`);
-        const target = segNode || document.getElementById(`reader-${segment.sectionId}`);
+    goToPlayingUnit() {
+        const unitId = this.getListeningUnitId();
+        if (!unitId) return;
+        const charOffset = this.currentBook?.listeningCharOffset || 0;
+        this.openUnitInReader(unitId, { markRead: false, switchView: true, scrollToTop: false });
+        const para = Array.from(document.querySelectorAll(`.reader-paragraph[data-unit-id="${CSS.escape(unitId)}"]`))
+            .find(el => charOffset >= Number(el.getAttribute('data-char-start') || 0)
+                && charOffset <= Number(el.getAttribute('data-char-end') || 0));
+        const target = para || document.getElementById(`reader-${unitId}`);
         if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
 
-    /** @param {AudioSegment} segment */
-    renderSegmentStatus(segment) {
-        const node = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(segment.id)}"]`);
-        if (!node) return;
-        node.classList.toggle('generated', this.isSegmentPlayable(segment));
-        node.classList.toggle('generating', segment.status === 'generating');
-    }
-
     syncReadAlongHighlight() {
-        document.querySelectorAll('.reader-segment.current').forEach(node => node.classList.remove('current'));
-        const segment = this.getListeningSegment();
-        if (!segment) return;
-        const node = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(segment.id)}"]`);
-        if (!node) return;
-        node.classList.add('current');
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        const ratio = audio && audio.dataset.segmentId === segment.id && Number.isFinite(audio.duration) && audio.duration > 0
-            ? (audio.currentTime || 0) / audio.duration
-            : 0;
-        this.updateReadAlongProgress(segment, ratio);
+        const unitId = this.getListeningUnitId();
+        const charOffset = this.currentBook?.listeningCharOffset || 0;
+        this.updateReadAlongForPosition(unitId, charOffset);
     }
 
-    /** @param {AudioSegment} segment @param {number} ratio */
-    updateReadAlongProgress(segment, ratio) {
-        if (this.activeReadAlongSegmentId && this.activeReadAlongSegmentId !== segment.id) {
-            const previous = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(this.activeReadAlongSegmentId)}"]`);
-            if (previous instanceof HTMLElement) previous.style.setProperty('--read-progress', '0%');
-        }
-        const node = document.querySelector(`.reader-segment[data-segment-id="${CSS.escape(segment.id)}"]`);
-        if (node instanceof HTMLElement) {
-            node.style.setProperty('--read-progress', `${Math.max(0, Math.min(100, ratio * 100))}%`);
-            this.activeReadAlongSegmentId = segment.id;
-        }
-    }
-
-    // =========================================================================
-    // AUDIO GENERATION QUEUE
-    // =========================================================================
-
-    /** @param {string} sectionId */
-    async generateSection(sectionId) {
-        const pending = this.segments.filter(segment => segment.sectionId === sectionId && this.isSegmentPending(segment));
-        await this.generateSegments(pending, false);
-    }
-
-    async generateCurrentChunk() {
-        const viewed = this.viewedSectionId;
-        const inViewed = this.segments.find(item => item.sectionId === viewed && this.isSegmentPending(item));
-        const segment = inViewed || this.segments.find(item => this.isSegmentPending(item));
-        if (!segment) {
-            this.updateStatus('No pending audio parts to generate');
+    /** @param {string} unitId @param {number} charOffset */
+    updateReadAlongForPosition(unitId, charOffset) {
+        if (!unitId || this.viewedUnitId !== unitId) {
+            document.querySelectorAll('.reader-paragraph.current').forEach(node => node.classList.remove('current'));
+            this.activeReadAlongKey = '';
             return;
         }
-        await this.generateSegments([segment], false);
+        const paragraphs = Array.from(document.querySelectorAll(`.reader-paragraph[data-unit-id="${CSS.escape(unitId)}"]`));
+        let matched = null;
+        for (const para of paragraphs) {
+            const start = Number(para.getAttribute('data-char-start') || 0);
+            const end = Number(para.getAttribute('data-char-end') || 0);
+            if (charOffset >= start && charOffset <= end) {
+                matched = para;
+                break;
+            }
+        }
+        const newKey = matched ? `${unitId}:${matched.getAttribute('data-char-start')}` : '';
+        if (this.activeReadAlongKey !== newKey) {
+            document.querySelectorAll('.reader-paragraph.current').forEach(node => {
+                node.classList.remove('current');
+                if (node instanceof HTMLElement) node.style.setProperty('--read-progress', '0%');
+            });
+            if (matched) matched.classList.add('current');
+            this.activeReadAlongKey = newKey;
+        }
+        if (matched instanceof HTMLElement) {
+            const start = Number(matched.getAttribute('data-char-start') || 0);
+            const end = Number(matched.getAttribute('data-char-end') || 0);
+            const ratio = end > start ? Math.max(0, Math.min(1, (charOffset - start) / (end - start))) : 0;
+            matched.style.setProperty('--read-progress', `${Math.round(ratio * 100)}%`);
+        }
+    }
+
+    // =========================================================================
+    // ENGINE-NATIVE TIME-TARGETED AUDIO GENERATION QUEUE
+    // =========================================================================
+
+    /** @param {string} unitId */
+    async generateUnit(unitId) {
+        const unit = this.units.find(u => u.id === unitId);
+        if (!unit) return;
+        await this.generateRange([{
+            unitId: unit.id,
+            charOffset: 0,
+            endCharLimit: unit.text.length,
+            targetDurationSec: Infinity,
+            generatedSoFarSec: 0,
+            playWhenReady: false
+        }], false);
     }
 
     async generateAllRemaining() {
-        await this.generateSegments(this.segments.filter(segment => this.isSegmentPending(segment)), false);
+        /** @type {GenerationTarget[]} */
+        const targets = [];
+        for (const unit of this.units) {
+            const tl = this.unitTimelines.get(unit.id);
+            if (tl?.isComplete) continue;
+            targets.push({
+                unitId: unit.id,
+                charOffset: 0,
+                endCharLimit: unit.text.length,
+                targetDurationSec: Infinity,
+                generatedSoFarSec: 0,
+                playWhenReady: false
+            });
+        }
+        await this.generateRange(targets, false);
     }
 
     /** @param {number} seconds @param {boolean} automatic */
     async generateNextDuration(seconds, automatic) {
-        const selected = this.selectPendingSegmentsForDuration(seconds, {
-            fromIndex: Math.max(0, this.getListeningSegmentIndex()),
-            excludeIds: this.getGenerationClaimedSegmentIds()
-        });
-        await this.generateSegments(selected, automatic);
-    }
-
-    /** @returns {Set<string>} */
-    getGenerationClaimedSegmentIds() {
-        const claimed = new Set(this.generationQueue);
-        if (this.generatingSegmentId) claimed.add(this.generatingSegmentId);
-        return claimed;
-    }
-
-    /**
-     * @param {number} seconds
-     * @param {{ fromIndex?: number, excludeIds?: Set<string> }} [options]
-     * @returns {AudioSegment[]}
-     */
-    selectPendingSegmentsForDuration(seconds, options = {}) {
-        const fromIndex = Math.max(0, options.fromIndex || 0);
-        const excludeIds = options.excludeIds || new Set();
-        let total = 0;
-        /** @type {AudioSegment[]} */
-        const selected = [];
-        for (let i = fromIndex; i < this.segments.length; i++) {
-            const segment = this.segments[i];
-            if (!this.isSegmentPending(segment) || excludeIds.has(segment.id)) continue;
-            selected.push(segment);
-            total += segment.estimatedDurationSec;
-            if (total >= seconds) break;
-        }
-        return selected;
-    }
-
-    /** @param {AudioSegment[]} selected @param {boolean} automatic */
-    async generateSegments(selected, automatic) {
-        const terms = this.getAudioUnitTerms();
+        if (!this.currentBook || this.units.length === 0) return;
         const activeProvider = BooksTts.requireProvider(this.settings.provider);
         if (!this.hasTtsCredentials(activeProvider.id)) {
             if (!automatic) {
                 const keyProvider = BooksTts.apiKeyProviderFor(activeProvider.id) || 'gemini';
-                this.showApiKeyOverlay(keyProvider, () => { void this.generateSegments(selected, false); });
+                this.showApiKeyOverlay(keyProvider, () => { void this.generateNextDuration(seconds, false); });
+                this.updateStatus(`${activeProvider.label} API key required to generate audio`);
+            }
+            return;
+        }
+        if (!this.storage) return;
+
+        const allActive = [this.activeGenerationTarget, ...this.generationQueue].filter(Boolean);
+        const finiteForward = allActive
+            .filter(t => t && !t.priority && Number.isFinite(t.targetDurationSec))
+            .sort((a, b) => {
+                const ia = this.units.findIndex(u => u.id === a?.unitId);
+                const ib = this.units.findIndex(u => u.id === b?.unitId);
+                return ia - ib;
+            });
+
+        let remainingSec = seconds;
+        let extendedInPlaceSec = 0;
+        let tailUnitIdx = -1;
+
+        if (finiteForward.length > 0) {
+            const tail = /** @type {GenerationTarget} */ (finiteForward[finiteForward.length - 1]);
+            const idx = this.units.findIndex(u => u.id === tail.unitId);
+            tailUnitIdx = idx;
+            const tl = this.unitTimelines.get(tail.unitId);
+            if (tl) {
+                const unitGapSec = this.ungeneratedSecondsFrom(tl, tail.charOffset);
+                const budgetedRemaining = Math.max(0, tail.targetDurationSec - tail.generatedSoFarSec);
+                const roomSec = Math.max(0, unitGapSec - budgetedRemaining);
+                const addSec = Math.min(remainingSec, roomSec);
+                if (addSec > 0.5) {
+                    tail.targetDurationSec += addSec;
+                    extendedInPlaceSec += addSec;
+                    remainingSec -= addSec;
+                }
+            }
+        }
+
+        const targets = remainingSec > 0.5
+            ? this.selectPendingRangesFrom(
+                tailUnitIdx !== -1 ? tailUnitIdx + 1 : -1,
+                remainingSec,
+                allActive
+            )
+            : [];
+
+        if (extendedInPlaceSec > 0) {
+            this.generationTotalEstSec += extendedInPlaceSec;
+            this.generationBarDismissed = false;
+            if (targets.length === 0) {
+                if (!automatic) {
+                    this.updateStatus(`Queued ~${this.formatDuration(extendedInPlaceSec)}`);
+                }
+                this.renderToc();
+                this.renderGenerationProgress();
+                return;
+            }
+        }
+
+        await this.generateRange(targets, automatic, { preAddedEstSec: extendedInPlaceSec });
+    }
+
+    /**
+     * Plan ranges for `seconds` of ungenerated text either starting after `afterUnitIdx`
+     * (at charOffset 0 on each unit) or starting from the current listening playhead.
+     * @param {number} afterUnitIdx
+     * @param {number} seconds
+     * @param {(GenerationTarget | null)[]} allActive
+     * @returns {GenerationTarget[]}
+     */
+    selectPendingRangesFrom(afterUnitIdx, seconds, allActive) {
+        const coveredWholeUnits = new Set(
+            allActive
+                .filter(t => t && !t.priority && !Number.isFinite(t.targetDurationSec))
+                .map(t => t?.unitId)
+        );
+        const startPos = afterUnitIdx >= 0
+            ? { unitId: this.units[afterUnitIdx]?.id || '', charOffset: 0 }
+            : { unitId: this.getListeningUnitId(), charOffset: this.currentBook?.listeningCharOffset || 0 };
+        const startUnitIdx = afterUnitIdx >= 0
+            ? afterUnitIdx
+            : Math.max(0, this.units.findIndex(u => u.id === startPos.unitId));
+
+        let remainingSec = seconds;
+        /** @type {GenerationTarget[]} */
+        const targets = [];
+
+        for (let i = startUnitIdx; i < this.units.length && remainingSec > 0; i++) {
+            const unit = this.units[i];
+            if (coveredWholeUnits.has(unit.id)) continue;
+            const tl = this.unitTimelines.get(unit.id);
+            if (!tl || tl.isComplete) continue;
+            const fromChar = i === startUnitIdx && afterUnitIdx < 0
+                ? Math.min(unit.text.length, startPos.charOffset)
+                : 0;
+            const gapSec = this.ungeneratedSecondsFrom(tl, fromChar);
+            if (gapSec <= 0) continue;
+
+            const requestedForUnit = Math.min(remainingSec, gapSec);
+            targets.push({
+                unitId: unit.id,
+                charOffset: fromChar,
+                endCharLimit: unit.text.length,
+                targetDurationSec: requestedForUnit,
+                generatedSoFarSec: 0,
+                playWhenReady: false
+            });
+            remainingSec -= requestedForUnit;
+        }
+        return targets;
+    }
+
+    /** @param {UnitTimeline} tl @param {number} fromChar */
+    ungeneratedSecondsFrom(tl, fromChar) {
+        let total = 0;
+        for (const entry of tl.entries) {
+            if (entry.kind !== 'gap' || entry.charEnd <= fromChar) continue;
+            const overlapStart = Math.max(entry.charStart, fromChar);
+            const spanChars = Math.max(1, entry.charEnd - entry.charStart);
+            total += entry.durationSec * (entry.charEnd - overlapStart) / spanChars;
+        }
+        return total;
+    }
+
+    /**
+     * @param {GenerationTarget[]} targets
+     * @param {boolean} automatic
+     * @param {{ priorityFront?: boolean, preAddedEstSec?: number }} [options]
+     */
+    async generateRange(targets, automatic, options = {}) {
+        const activeProvider = BooksTts.requireProvider(this.settings.provider);
+        if (!this.hasTtsCredentials(activeProvider.id)) {
+            if (!automatic) {
+                const keyProvider = BooksTts.apiKeyProviderFor(activeProvider.id) || 'gemini';
+                this.showApiKeyOverlay(keyProvider, () => { void this.generateRange(targets, false, options); });
                 this.updateStatus(`${activeProvider.label} API key required to generate audio`);
             }
             return;
         }
         if (!this.storage || !this.currentBook) return;
 
-        const queuedSet = new Set(this.generationQueue);
-        const toAdd = selected.filter(segment =>
-            this.isSegmentPending(segment)
-            && !queuedSet.has(segment.id)
-            && segment.id !== this.generatingSegmentId
-        );
-        if (toAdd.length === 0) {
-            if (!automatic) {
-                const pendingExists = selected.some(segment => this.isSegmentPending(segment));
-                this.updateStatus(pendingExists ? 'Already queued or generating' : `No pending ${terms.plural} to generate`);
+        /** @type {GenerationTarget[]} */
+        const usable = [];
+        for (const t of targets) {
+            const tl = this.unitTimelines.get(t.unitId);
+            if (!tl) continue;
+            const estGap = this.ungeneratedSecondsFrom(tl, t.charOffset);
+            if (estGap <= 0) continue;
+            usable.push({ ...t });
+        }
+
+        if (usable.length === 0) {
+            if (!automatic && !(options.preAddedEstSec && options.preAddedEstSec > 0)) {
+                this.updateStatus('Selected audio range is already ready');
             }
             return;
         }
 
         const wasGenerating = this.isGenerating;
         if (!wasGenerating && this.generationQueue.length === 0) {
-            this.generationDone = 0;
-            this.generationTotal = 0;
+            this.generationCompletedSec = 0;
+            this.generationTotalEstSec = options.preAddedEstSec || 0;
             this.generationFailed = 0;
             this.generationConsecutiveErrors = 0;
             this.generationLastError = '';
             this.generationStoppedReason = '';
         }
         this.generationBarDismissed = false;
-        for (const segment of toAdd) this.generationQueue.push(segment.id);
-        this.generationTotal += toAdd.length;
+
+        let addedSec = options.preAddedEstSec || 0;
+        for (const target of usable) {
+            const tl = this.unitTimelines.get(target.unitId);
+            const est = tl ? Math.min(target.targetDurationSec, this.ungeneratedSecondsFrom(tl, target.charOffset)) : 0;
+            addedSec += Math.max(1, est);
+            this.generationTotalEstSec += Math.max(1, est);
+        }
+        if (options.priorityFront) {
+            this.generationQueue.unshift(...usable);
+        } else {
+            this.generationQueue.push(...usable);
+        }
+
         if (!automatic) {
-            const count = `${toAdd.length} ${toAdd.length === 1 ? terms.singular : terms.plural}`;
-            this.updateStatus(wasGenerating ? `Queued ${count}` : `Generating ${count}...`);
+            const durLabel = this.formatDuration(addedSec);
+            this.updateStatus(wasGenerating ? `Queued ~${durLabel}` : `Generating ~${durLabel}...`);
         }
         this.ensureGenerationWorker();
         this.renderToc();
         this.renderGenerationProgress();
+    }
+
+    /** @param {NeedAudioRequest} request */
+    async handleNeedAudioAt(request) {
+        if (!this.currentBook) return;
+        const unit = this.units.find(u => u.id === request.unitId);
+        if (!unit) return;
+        const provider = BooksTts.requireProvider(this.settings.provider);
+        if (!this.hasTtsCredentials(provider.id)) {
+            this.chapterSource?.cancelWaitingOnFailure();
+            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
+            this.setPlayerNotice(`${provider.label} API key required to play at this position.`, 'warn');
+            this.showApiKeyOverlay(keyProvider, () => {
+                void this.playUnit(request.unitId, { charOffset: request.charOffset });
+            });
+            return;
+        }
+        // Check if active/queued work already targets right at this seek offset.
+        const matchingQueued = [this.activeGenerationTarget, ...this.generationQueue]
+            .filter(Boolean)
+            .find(t => t && t.unitId === request.unitId && Math.abs(t.charOffset - request.charOffset) <= 8);
+        if (matchingQueued) {
+            matchingQueued.playWhenReady = true;
+            matchingQueued.priority = true;
+            this.setPlayerNotice(`Generating audio at ${this.formatDuration(request.timeSec)}...`, 'info');
+            return;
+        }
+        this.setPlayerNotice(`Generating audio at ${this.formatDuration(request.timeSec)}...`, 'info');
+        await this.generateRange([{
+            unitId: request.unitId,
+            charOffset: request.charOffset,
+            endCharLimit: unit.text.length,
+            targetDurationSec: SEEK_DEMAND_LOOKAHEAD_SECONDS,
+            generatedSoFarSec: 0,
+            playWhenReady: request.autoplay,
+            priority: true
+        }], false, { priorityFront: true });
     }
 
     ensureGenerationWorker() {
@@ -2980,9 +3105,10 @@ class BooksController {
             const message = error instanceof Error ? error.message : String(error);
             this.isGenerating = false;
             this.generationAbort = null;
-            this.generatingSegmentId = null;
+            this.activeGenerationTarget = null;
             this.generationStoppedReason = message;
             this.generationLastError = message;
+            this.chapterSource?.cancelWaitingOnFailure(message);
             this.log('error', `Audio generation worker failed: ${message}`);
             this.updateStatus(`Audio generation failed: ${message}`);
             this.renderToc();
@@ -2993,82 +3119,121 @@ class BooksController {
     async runGenerationWorker() {
         if (this.isGenerating || !this.storage || !this.currentBook || this.generationQueue.length === 0) return;
         const bookId = this.currentBook.id;
-        const terms = this.getAudioUnitTerms();
         this.isGenerating = true;
         this.generationCancelled = false;
         this.generationAbort = new AbortController();
         let stoppedEarly = false;
+
         try {
             while (this.generationQueue.length > 0) {
                 if (this.generationCancelled || this.currentBook?.id !== bookId) break;
-                const segmentId = this.generationQueue.shift();
-                const segment = this.getSegmentById(segmentId || '');
-                if (!segment) {
-                    this.generationTotal = Math.max(this.generationDone, this.generationTotal - 1);
-                    this.renderGenerationProgress();
+                const target = /** @type {GenerationTarget} */ (this.generationQueue.shift());
+                this.activeGenerationTarget = target;
+                const unit = this.units.find(u => u.id === target.unitId);
+                const tl = unit ? this.unitTimelines.get(unit.id) : null;
+                if (!unit || !tl) {
+                    this.activeGenerationTarget = null;
                     continue;
                 }
-                if (this.isSegmentPlayable(segment)) {
-                    await this.repairPlayableSegmentMetadata(segment);
-                    this.generationDone++;
-                    this.renderGenerationProgress();
+
+                const settingsSnapshot = { ...this.settings };
+                const isFirstInUnit = !tl.hasPlayable || target.playWhenReady;
+                const budget = BooksTts.spanBudgetFor(settingsSnapshot.provider, isFirstInUnit);
+                const slice = BooksTimeline.planNextGapSlice(tl, target.charOffset, target.endCharLimit, budget);
+                if (!slice) {
+                    if (target.playWhenReady) {
+                        this.startPlaybackAt(unit.id, target.charOffset);
+                        target.playWhenReady = false;
+                    }
+                    this.activeGenerationTarget = null;
                     continue;
                 }
-                this.generatingSegmentId = segment.id;
+
+                this.renderToc();
+                this.renderGenerationProgress();
+
                 try {
-                    segment.status = 'generating';
-                    segment.error = '';
-                    await this.storage.putSegmentMeta(segment);
-                    this.replaceSegment(segment);
-                    this.renderSegmentStatus(segment);
-                    this.renderToc();
-                    this.renderGenerationProgress();
-                    const synth = await BooksTts.synthesizeToMp3(segment.text, this.settings, {
-                        apiKey: this.getTtsApiKey(this.settings.provider),
+                    const synth = await BooksTts.synthesizeToMp3(slice.text, settingsSnapshot, {
+                        apiKey: this.getTtsApiKey(settingsSnapshot.provider),
                         signal: this.generationAbort.signal,
                         extraVoicesByProvider: this.extraVoicesByProvider
                     });
+                    if (this.generationCancelled || this.currentBook?.id !== bookId) break;
                     const blob = synth.blob;
                     if (!blob || blob.size === 0) throw new Error('Provider returned empty audio data');
-                    segment.blob = blob;
-                    segment.audioSize = blob.size;
-                    segment.status = 'done';
-                    segment.error = '';
-                    segment.generatedAt = new Date().toISOString();
-                    segment.audioSettings = { ...this.settings };
-                    segment.durationSec = segment.estimatedDurationSec;
-                    await this.storage.saveSegmentAudio(segment, blob);
-                    this.replaceSegment(segment);
-                    await this.recalculateBookGeneration();
-                    this.generationDone++;
-                    this.generationConsecutiveErrors = 0;
-                    this.renderGenerationProgress();
-                    this.renderWorkspaceAfterSegmentChange(segment);
 
-                    const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-                    const loadedSegmentId = audio?.dataset.segmentId || '';
-                    if (this.playWhenSegmentReadyId === segment.id) {
-                        this.playWhenSegmentReadyId = null;
-                        this.setPlayerNotice('');
-                        this.playSegment(segment.id, true);
-                    } else if (!loadedSegmentId && (segment.id === this.currentBook.listeningSegmentId || !this.listeningPart())) {
-                        this.loadSegmentIntoPlayer(segment, false);
+                    const measuredSec = await this.measureAudioBlobDuration(blob);
+                    const durationVerified = measuredSec > 0;
+                    const durationSec = durationVerified ? Math.round(measuredSec * 1000) / 1000 : slice.estimatedDurationSec;
+
+                    const spanId = this.createId('span');
+                    /** @type {AudioSpan} */
+                    const span = {
+                        key: `${bookId}:${spanId}`,
+                        bookId,
+                        id: spanId,
+                        unitId: unit.id,
+                        charStart: slice.charStart,
+                        charEnd: slice.charEnd,
+                        wordCount: slice.wordCount,
+                        durationSec,
+                        durationVerified,
+                        audioSize: blob.size,
+                        generatedAt: new Date().toISOString(),
+                        audioSettings: settingsSnapshot,
+                        blob
+                    };
+                    await this.storage.saveAudioSpan(span, blob);
+                    this.audioSpans.push(span);
+                    await this.recalculateBookTotals(true);
+
+                    this.generationCompletedSec += durationSec;
+                    this.generationConsecutiveErrors = 0;
+
+                    const updatedTl = this.unitTimelines.get(unit.id);
+                    if (updatedTl) {
+                        const waitingOnUnit = this.chapterSource && this.chapterSource.timeline?.unitId === unit.id;
+                        if (target.playWhenReady) {
+                            target.playWhenReady = false;
+                            this.startPlaybackAt(unit.id, span.charStart);
+                        } else if (waitingOnUnit) {
+                            this.chapterSource?.updateTimeline(updatedTl);
+                            this.updatePlayerItems();
+                        } else if (!this.chapterSource?.timeline) {
+                            this.loadListeningUnit();
+                        }
+                    }
+
+                    this.renderGenerationProgress();
+                    this.renderWorkspaceAfterUnitChange(unit.id);
+
+                    target.charOffset = slice.charEnd;
+                    const budgetStepSec = durationSec >= 1 || slice.estimatedDurationSec < 3
+                        ? durationSec
+                        : slice.estimatedDurationSec;
+                    target.generatedSoFarSec += budgetStepSec;
+                    const needsMore = target.charOffset < target.endCharLimit
+                        && target.generatedSoFarSec < target.targetDurationSec
+                        && updatedTl
+                        && this.ungeneratedSecondsFrom(updatedTl, target.charOffset) > 0;
+                    if (needsMore) {
+                        if (target.priority) {
+                            const idx = this.generationQueue.findIndex(q => !q.playWhenReady);
+                            if (idx === -1) this.generationQueue.push(target);
+                            else this.generationQueue.splice(idx, 0, target);
+                        } else {
+                            let idx = 0;
+                            while (idx < this.generationQueue.length && this.generationQueue[idx].priority) {
+                                idx++;
+                            }
+                            this.generationQueue.splice(idx, 0, target);
+                        }
                     }
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const cancelled = this.generationCancelled || Boolean(this.generationAbort?.signal.aborted);
-                    if (cancelled) {
-                        if (this.currentBook?.id === bookId) {
-                            segment.status = 'pending';
-                            segment.error = '';
-                            if (!this.storageWiped) {
-                                await this.trackStorageWrite(this.storage.putSegmentMeta(segment), 'audio generation reset');
-                            }
-                            this.replaceSegment(segment);
-                            this.renderSegmentStatus(segment);
-                        }
-                        break;
-                    }
+                    if (cancelled) break;
+
                     if (BooksStorage.isConnectionClosingError(error) || BooksStorage.isQuotaError(error)) {
                         stoppedEarly = true;
                         this.generationStoppedReason = message;
@@ -3078,41 +3243,32 @@ class BooksController {
                         this.renderGenerationProgress();
                         break;
                     }
-                    segment.status = 'error';
-                    segment.error = message;
-                    if (!this.storageWiped) {
-                        await this.trackStorageWrite(this.storage.putSegmentMeta(segment), 'audio generation status');
-                    }
-                    this.replaceSegment(segment);
-                    this.renderSegmentStatus(segment);
-                    this.renderToc();
-                    this.renderAdvancedParts();
-                    this.generationDone++;
+
                     this.generationFailed++;
                     this.generationConsecutiveErrors++;
                     this.generationLastError = message;
-                    this.log('error', `Could not generate ${terms.singular}: ${message}`);
-                    if (this.playWhenSegmentReadyId === segment.id) {
-                        this.playWhenSegmentReadyId = null;
-                        this.setPlayerNotice(`Could not generate audio: ${message}`, 'error');
+                    this.log('error', `Could not generate ${this.getUnitLabel(unit)}: ${message}`);
+
+                    if (target.playWhenReady || (this.chapterSource?.waitingForCharOffset !== null)) {
+                        this.chapterSource?.cancelWaitingOnFailure(`Could not generate audio: ${message}`);
                     }
                     if (this.isFatalSpeechError(message)) {
                         stoppedEarly = true;
                         this.generationStoppedReason = message;
                         this.generationQueue = [];
-                        this.updateStatus(`Stopped after ${terms.singular} failure: ${message}`);
+                        this.updateStatus(`Stopped after generation failure: ${message}`);
                         this.renderGenerationProgress();
                         break;
                     }
                     if (this.isNetworkSpeechError(message)) {
                         stoppedEarly = true;
-                        this.generationStoppedReason = `Network error: ${message}. Remaining parts were kept pending for retry.`;
+                        this.generationStoppedReason = `Network error: ${message}. Remaining audio was kept ungenerated for retry.`;
                         this.generationQueue = [];
                         this.updateStatus(`Paused generation after network error: ${message}`);
                         this.renderGenerationProgress();
                         break;
                     }
-                    if (this.generationConsecutiveErrors >= 3 && this.generationQueue.length > 0) {
+                    if (this.generationConsecutiveErrors >= 3) {
                         stoppedEarly = true;
                         this.generationStoppedReason = `Stopped after ${this.generationConsecutiveErrors} consecutive failures: ${message}`;
                         this.generationQueue = [];
@@ -3122,23 +3278,23 @@ class BooksController {
                     }
                     this.renderGenerationProgress();
                 } finally {
-                    this.generatingSegmentId = null;
+                    this.activeGenerationTarget = null;
                 }
             }
+
             if (!this.generationCancelled && !stoppedEarly) {
-                const failed = this.generationFailed;
-                if (failed === 0) {
+                if (this.generationFailed === 0) {
                     this.updateStatus('Audio generation complete');
-                } else if (failed >= this.generationDone) {
+                } else if (this.generationCompletedSec <= 0) {
                     this.updateStatus(`Audio generation failed: ${this.generationLastError}`);
                 } else {
-                    this.updateStatus(`Audio generation finished with ${failed} failed ${failed === 1 ? terms.singular : terms.plural}: ${this.generationLastError}`);
+                    this.updateStatus(`Audio generation finished with ${this.generationFailed} error(s): ${this.generationLastError}`);
                 }
             }
         } finally {
             this.isGenerating = false;
             this.generationAbort = null;
-            this.generatingSegmentId = null;
+            this.activeGenerationTarget = null;
         }
 
         if (!this.generationCancelled && this.generationQueue.length > 0) {
@@ -3155,88 +3311,77 @@ class BooksController {
 
     stopGeneration() {
         this.generationQueue = [];
-        this.playWhenSegmentReadyId = null;
+        this.activeGenerationTarget = null;
         if (this.isGenerating) {
             this.generationCancelled = true;
-            if (this.generationAbort) this.generationAbort.abort();
+            this.generationAbort?.abort();
+            this.updateStatus('Stopping audio generation...');
         }
-        this.generationDone = 0;
-        this.generationTotal = 0;
-        this.generationFailed = 0;
-        this.generationConsecutiveErrors = 0;
-        this.generationLastError = '';
-        this.generationStoppedReason = '';
-        this.generationBarDismissed = false;
-    }
-
-    cancelGeneration() {
-        if (!this.isGenerating && this.generationQueue.length === 0) return;
-        this.stopGeneration();
-        this.setPlayerNotice('');
-        this.updateStatus('Cancelled generation and cleared the queue');
         this.renderToc();
         this.renderGenerationProgress();
     }
 
+    cancelGeneration() {
+        this.stopGeneration();
+        this.updateStatus('Audio generation cancelled');
+    }
+
     dismissGenerationBar() {
-        if (this.isGenerating || this.generationQueue.length > 0) return;
+        if (this.isGenerating) return;
         this.generationBarDismissed = true;
-        this.generationDone = 0;
-        this.generationTotal = 0;
-        this.generationFailed = 0;
-        this.generationLastError = '';
         this.generationStoppedReason = '';
+        this.generationLastError = '';
         this.renderGenerationProgress();
     }
 
     renderGenerationProgress() {
         const bar = document.getElementById('generationLiveBar');
         const status = document.getElementById('generationStatus');
-        const fill = document.getElementById('generationProgressFill');
         const detail = document.getElementById('generationDetail');
-        const errorBox = document.getElementById('generationErrorBox');
+        const fill = document.getElementById('generationProgressFill');
         const cancelBtn = document.getElementById('cancelGenerationBtn');
         const dismissBtn = document.getElementById('dismissGenerationBtn');
+        const errorBox = document.getElementById('generationErrorBox');
+        if (!bar) return;
 
         const active = this.isGenerating || this.generationQueue.length > 0;
-        const hasStatus = active || this.generationTotal > 0 || Boolean(this.generationStoppedReason);
-        if (bar) bar.hidden = !hasStatus || this.generationBarDismissed;
-        if (!hasStatus) return;
+        const hasError = Boolean(this.generationStoppedReason || this.generationFailed > 0);
+        const visible = active || (!this.generationBarDismissed && (this.generationCompletedSec > 0 || hasError));
+        bar.hidden = !visible;
+        if (!visible) return;
 
-        const terms = this.getAudioUnitTerms();
-        const queued = this.generationQueue.length;
-        const done = this.generationDone;
-        const total = this.generationTotal;
-        const percent = total ? Math.round(done / total * 100) : 0;
+        const doneSec = this.generationCompletedSec;
+        const totalSec = Math.max(doneSec, this.generationTotalEstSec);
+        const percent = active
+            ? (totalSec > 0 ? Math.min(99, Math.round(doneSec / totalSec * 100)) : 0)
+            : (this.generationStoppedReason || (this.generationFailed > 0 && doneSec === 0) ? Math.round(doneSec / Math.max(1, totalSec) * 100) : 100);
 
-        /** @type {'ok' | 'partial' | 'error'} */
-        let state = 'ok';
         let message = 'Idle';
+        let state = 'idle';
         if (active) {
-            const failSuffix = this.generationFailed ? `, ${this.generationFailed} failed` : '';
-            message = `Generating ${terms.plural}: ${done}/${total} done${failSuffix}${queued ? `, ${queued} queued` : ''}`;
-            state = this.generationFailed > 0 ? 'partial' : 'ok';
+            const activeUnit = this.activeGenerationTarget
+                ? this.units.find(u => u.id === this.activeGenerationTarget?.unitId)
+                : null;
+            const unitSuffix = activeUnit ? ` ${this.getUnitLabel(activeUnit)}` : '';
+            message = `Generating${unitSuffix}...`;
+        } else if (this.generationCancelled) {
+            message = 'Generation cancelled';
+        } else if (this.generationStoppedReason) {
+            message = 'Generation stopped';
+            state = 'error';
+        } else if (this.generationFailed > 0 && doneSec === 0) {
+            message = 'Generation failed';
+            state = 'error';
+        } else if (this.generationFailed > 0) {
+            message = `Finished with ${this.generationFailed} error(s)`;
+            state = 'partial';
         } else {
-            const succeeded = Math.max(0, done - this.generationFailed);
-            if (this.generationStoppedReason) {
-                message = 'Generation stopped';
-                state = 'error';
-            } else if (this.generationFailed > 0 && succeeded === 0) {
-                message = 'Generation failed';
-                state = 'error';
-            } else if (this.generationFailed > 0) {
-                message = `Finished with ${this.generationFailed} failed`;
-                state = 'partial';
-            } else {
-                message = 'Generation complete';
-                state = 'ok';
-            }
+            message = 'Generation complete';
+            state = 'ok';
         }
 
-        if (bar) {
-            bar.classList.toggle('has-error', state === 'error');
-            bar.classList.toggle('has-partial-error', state === 'partial');
-        }
+        bar.classList.toggle('has-error', state === 'error');
+        bar.classList.toggle('has-partial-error', state === 'partial');
         if (status) status.textContent = message;
         if (fill) {
             fill.style.width = `${percent}%`;
@@ -3244,12 +3389,10 @@ class BooksController {
             fill.classList.toggle('has-partial-error', state === 'partial');
         }
         if (detail) {
-            const generated = this.segments.filter(segment => this.isSegmentPlayable(segment)).length;
-            const remainingInJob = Math.max(0, total - done);
             const failedPart = this.generationFailed ? ` · ${this.generationFailed} failed` : '';
-            detail.textContent = total
-                ? `${done}/${total} (${percent}%)${failedPart} · ${remainingInJob} remaining · ${generated}/${this.segments.length} total ready`
-                : `${generated}/${this.segments.length} total ready`;
+            detail.textContent = totalSec > 0
+                ? `${this.formatDuration(doneSec)} / ${this.formatDuration(totalSec)} (${percent}%)${failedPart} · Book ${this.formatDuration(this.bookTotals.generatedSec)} / ${this.formatDuration(this.bookTotals.totalSec)} ready`
+                : `Book ${this.formatDuration(this.bookTotals.generatedSec)} / ${this.formatDuration(this.bookTotals.totalSec)} ready`;
         }
         if (cancelBtn) cancelBtn.hidden = !active;
         if (dismissBtn) dismissBtn.hidden = active;
@@ -3281,10 +3424,6 @@ class BooksController {
     formatGenerationErrorBanner() {
         const raw = this.generationStoppedReason || (this.generationFailed > 0 ? this.generationLastError : '');
         if (!raw) return '';
-        const lower = raw.toLowerCase();
-        if (lower.includes('2000 token') || lower.includes('maximum input') || lower.includes('4096')) {
-            return `${raw} — Try Contents -> Advanced audio parts -> Rebuild audio plan.`;
-        }
         if (this.isAuthSpeechError(raw)) {
             const label = BooksTts.requireProvider(this.settings.provider).label;
             return `${raw} — Update your ${label} API key.`;
@@ -3292,138 +3431,163 @@ class BooksController {
         return raw;
     }
 
-    async recalculateBookGeneration() {
-        if (!this.storage || !this.currentBook) return;
-        const done = this.segments.filter(segment => this.isSegmentPlayable(segment));
-        this.currentBook.generatedSegmentCount = done.length;
-        this.currentBook.generatedDurationSec = done.reduce((sum, segment) => sum + (segment.durationSec || segment.estimatedDurationSec), 0);
-        this.currentBook.updatedAt = new Date().toISOString();
-        if (this.storageWiped) return;
-        await this.trackStorageWrite(this.storage.putBook(this.currentBook), 'book generation totals');
-    }
-
     // =========================================================================
-    // AUDIO PLAYBACK & SHARED MEDIA PLAYER
+    // CONTINUOUS TIMELINE PLAYBACK & MEDIA PLAYER INTEGRATION
     // =========================================================================
 
-    /** @returns {AudioSegment | null} */
-    listeningPart() {
-        const savedId = this.currentBook?.listeningSegmentId || '';
-        if (savedId) {
-            const saved = this.getSegmentById(savedId);
-            return saved && this.isSegmentPlayable(saved) ? saved : null;
-        }
-        return this.segments.find(item => this.isSegmentPlayable(item)) || null;
-    }
-
-    loadListeningPart() {
-        const segment = this.listeningPart();
-        if (segment) this.loadSegmentIntoPlayer(segment, false);
-        else this.showListenPlayer(false);
-    }
-
-    /** @param {string} sectionId */
-    playSection(sectionId) {
-        const saved = this.getSegmentById(this.currentBook?.listeningSegmentId || '');
-        const target = (saved && saved.sectionId === sectionId && this.isSegmentPlayable(saved))
-            ? saved
-            : this.segments.find(segment => segment.sectionId === sectionId && this.isSegmentPlayable(segment));
-        if (!target) {
-            this.setPlayerNotice('That chapter has no generated audio yet.', 'warn');
+    loadListeningUnit() {
+        if (!this.chapterSource || !this.currentBook || this.units.length === 0) {
+            this.showListenPlayer(false);
             return;
         }
-        this.setPlayerNotice('');
-        this.playSegment(target.id, true);
+        const unitId = this.getListeningUnitId();
+        const tl = this.unitTimelines.get(unitId);
+        if (!tl || this.audioSpans.length === 0) {
+            this.showListenPlayer(false);
+            return;
+        }
+        const charOffset = this.currentBook.listeningUnitId === unitId ? (this.currentBook.listeningCharOffset || 0) : 0;
+        this.chapterSource.loadUnit(tl, { charOffset, autoplay: false });
+        this.syncMediaPlayerDecorations(tl);
+        this.showListenPlayer(true);
+        this.renderPlayerNow();
     }
 
-    async playOrGenerateViewedSection() {
-        const section = this.getViewedSection();
-        if (!section) return;
-        const playable = this.segments.find(segment => segment.sectionId === section.id && this.isSegmentPlayable(segment));
-        if (playable) {
-            this.playSection(section.id);
+    /** @param {UnitTimeline} tl */
+    syncMediaPlayerDecorations(tl) {
+        if (!this.mediaPlayer) return;
+        this.mediaPlayer.title = this.playerTitle(tl.unit);
+        const isPageMarkers = tl.markers.some(m => /^Page \d+$/i.test(m.label));
+        this.mediaPlayer.setMarkers(tl.markers, isPageMarkers ? 'Page' : 'Section');
+        this.updatePlayerItems();
+    }
+
+    /** @param {string} unitId */
+    playUnit(unitId, { charOffset = 0 } = {}) {
+        const unit = this.units.find(u => u.id === unitId);
+        const tl = unit ? this.unitTimelines.get(unit.id) : null;
+        if (!unit || !tl || !tl.hasPlayable) {
+            void this.playOrGenerateUnit(unitId, charOffset);
             return;
         }
-        if (!this.hasTtsCredentials(this.settings.provider)) {
-            const provider = BooksTts.requireProvider(this.settings.provider);
-            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
-            this.setPlayerNotice(`Add your ${provider.label} API key to generate and play audio.`, 'warn');
-            this.showApiKeyOverlay(keyProvider, () => { void this.playOrGenerateViewedSection(); });
-            return;
-        }
-        const pending = this.segments.filter(segment => segment.sectionId === section.id && this.isSegmentPending(segment));
-        if (pending.length === 0) return;
-        this.playWhenSegmentReadyId = pending[0].id;
-        this.setPlayerNotice(`Generating audio for ${this.getChapterLabel(section)} — playback will start when the first part is ready.`, 'info');
-        await this.generateSegments(pending, false);
+        const resumeChar = charOffset > 0
+            ? charOffset
+            : (this.currentBook?.listeningUnitId === unitId ? (this.currentBook.listeningCharOffset || 0) : 0);
+        this.startPlaybackAt(unitId, resumeChar);
+    }
+
+    async playOrGenerateViewedUnit() {
+        const unit = this.getViewedUnit();
+        if (!unit) return;
+        await this.playOrGenerateUnit(unit.id, 0);
     }
 
     async playFromProgress() {
-        const segment = this.listeningPart() || this.segments.find(item => this.isSegmentPlayable(item));
-        if (segment) {
-            this.setPlayerNotice('');
-            this.recordHistory('play-from-progress', 'Play from saved listening position');
-            this.playSegment(segment.id, true);
-            return;
-        }
-        if (!this.currentBook || this.segments.length === 0) {
-            this.setPlayerNotice('No readable text in this book.', 'error');
-            this.updateStatus('No readable text in this book');
-            return;
-        }
-        if (!this.hasTtsCredentials(this.settings.provider)) {
-            const provider = BooksTts.requireProvider(this.settings.provider);
-            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
-            this.setPlayerNotice(`Add your ${provider.label} API key to generate and play audio.`, 'warn');
-            this.updateStatus(`${provider.label} API key required to generate and play audio`);
-            this.showApiKeyOverlay(keyProvider, () => { void this.playFromProgress(); });
-            return;
-        }
-        const preferredSectionId = this.getListeningSectionId() || this.viewedSectionId || this.sections[0]?.id || '';
-        let targetSegments = this.segments.filter(item => item.sectionId === preferredSectionId && this.isSegmentPending(item));
-        if (targetSegments.length === 0) {
-            const firstPending = this.segments.find(item => this.isSegmentPending(item));
-            if (firstPending) {
-                targetSegments = this.segments.filter(item => item.sectionId === firstPending.sectionId && this.isSegmentPending(item));
-            }
-        }
-        if (targetSegments.length === 0) {
-            this.setPlayerNotice('No pending audio parts found.', 'warn');
-            return;
-        }
-        const firstTarget = targetSegments[0];
-        this.playWhenSegmentReadyId = firstTarget.id;
-        const section = this.sections.find(item => item.id === firstTarget.sectionId);
-        const chapterLabel = section ? this.getChapterLabel(section) : this.getSectionTitle(firstTarget.sectionId);
-        this.setPlayerNotice(`Generating audio for ${chapterLabel} — playback will start when the first part is ready.`, 'info');
-        await this.generateSegments(targetSegments, false);
+        const unitId = this.getListeningUnitId() || this.viewedUnitId || this.units[0]?.id || '';
+        const charOffset = this.currentBook?.listeningUnitId === unitId ? (this.currentBook.listeningCharOffset || 0) : 0;
+        await this.playOrGenerateUnit(unitId, charOffset);
     }
 
-    /** @param {AudioSegment} segment @param {number} direction @returns {AudioSegment | null} */
-    adjacentPlayablePart(segment, direction) {
-        const candidates = this.segments.filter(item => this.isSegmentPlayable(item)
-            && (direction > 0 ? item.segmentIndex > segment.segmentIndex : item.segmentIndex < segment.segmentIndex));
-        candidates.sort((a, b) => direction * (a.segmentIndex - b.segmentIndex));
-        return candidates[0] || null;
+    /** @param {string} unitId @param {number} [charOffset] */
+    async playOrGenerateUnit(unitId, charOffset = 0) {
+        const unit = this.units.find(u => u.id === unitId);
+        const tl = unit ? this.unitTimelines.get(unit.id) : null;
+        if (!unit || !tl) return;
+
+        const targetTime = BooksTimeline.charToTime(tl, charOffset);
+        const loc = BooksTimeline.timeToLocation(tl, targetTime);
+        if (loc.entry?.kind === 'span') {
+            this.setPlayerNotice('');
+            this.startPlaybackAt(unitId, charOffset);
+            return;
+        }
+
+        const provider = BooksTts.requireProvider(this.settings.provider);
+        if (!this.hasTtsCredentials(provider.id)) {
+            const keyProvider = BooksTts.apiKeyProviderFor(provider.id) || 'gemini';
+            this.setPlayerNotice(`${provider.label} API key required to generate audio.`, 'warn');
+            this.showApiKeyOverlay(keyProvider, () => { void this.playOrGenerateUnit(unitId, charOffset); });
+            return;
+        }
+
+        const snappedStart = Math.max(0, BooksParse.snapToSentenceStart(unit.text, charOffset));
+        const terms = BooksParse.unitDisplayTerms(unit.kind, this.units.length);
+        const label = this.units.length <= 1 ? 'this book' : `${terms.lowerSingular}: ${this.getUnitLabel(unit)}`;
+        this.setPlayerNotice(`Generating audio for ${label} — playback starts automatically once ready.`, 'info');
+        await this.generateRange([{
+            unitId: unit.id,
+            charOffset: snappedStart,
+            endCharLimit: unit.text.length,
+            targetDurationSec: Infinity,
+            generatedSoFarSec: 0,
+            playWhenReady: true
+        }], false);
+    }
+
+    /** @param {string} unitId @param {number} charOffset */
+    startPlaybackAt(unitId, charOffset) {
+        const tl = this.unitTimelines.get(unitId);
+        if (!tl || !this.chapterSource || !this.currentBook) return;
+        this.clearVoiceSampleAudio();
+        this.stopAuditionAudio();
+        this.renderVoiceSampleButtons();
+        this.renderAuditionBench();
+
+        this.currentBook.listeningUnitId = unitId;
+        this.currentBook.listeningCharOffset = charOffset;
+        this.currentBook.listeningTimeSec = BooksTimeline.charToTime(tl, charOffset);
+        this.recalculateBookTotalsState();
+        this.saveCurrentBookProgress(true);
+
+        this.chapterSource.loadUnit(tl, { charOffset, autoplay: true });
+        this.syncMediaPlayerDecorations(tl);
+        this.showListenPlayer(true);
+        this.renderWorkspaceMeta();
+        this.renderToc();
+        this.renderPlayerNow();
+        this.syncReadAlongHighlight();
+    }
+
+    /** @param {string} unitId @param {boolean} autoplay */
+    switchListeningUnit(unitId, autoplay) {
+        const unit = this.units.find(u => u.id === unitId);
+        const tl = unit ? this.unitTimelines.get(unit.id) : null;
+        if (!unit || !tl) return;
+        this.recordHistory('switch-unit', `Switched to ${this.getUnitLabel(unit)}`);
+        if (autoplay) {
+            void this.playOrGenerateUnit(unitId, 0);
+        } else if (this.chapterSource && this.currentBook) {
+            this.currentBook.listeningUnitId = unitId;
+            this.currentBook.listeningCharOffset = 0;
+            this.currentBook.listeningTimeSec = 0;
+            this.recalculateBookTotalsState();
+            this.saveCurrentBookProgress(true);
+            this.chapterSource.loadUnit(tl, { charOffset: 0, autoplay: false });
+            this.syncMediaPlayerDecorations(tl);
+            this.renderWorkspaceMeta();
+            this.renderToc();
+            this.renderPlayerNow();
+            this.syncReadAlongHighlight();
+        }
     }
 
     updatePlayerItems() {
-        if (!this.mediaPlayer) return;
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        const current = this.getSegmentById(audio?.dataset.segmentId || '');
-        const previous = current ? this.adjacentPlayablePart(current, -1) : null;
-        const next = current ? this.adjacentPlayablePart(current, 1) : null;
+        if (!this.mediaPlayer || !this.currentBook) return;
+        if (this.units.length <= 1) {
+            this.mediaPlayer.setItems(null);
+            return;
+        }
+        const currentId = this.getListeningUnitId();
+        const idx = this.units.findIndex(u => u.id === currentId);
+        const prevUnit = idx > 0 ? this.units[idx - 1] : null;
+        const nextUnit = idx !== -1 && idx + 1 < this.units.length ? this.units[idx + 1] : null;
+        const terms = BooksParse.unitDisplayTerms(this.currentBook.unitKind, this.units.length);
+        const isPlaying = Boolean(this.chapterSource && !this.chapterSource.paused);
         this.mediaPlayer.setItems({
-            label: 'Part',
-            previous: previous ? () => this.playAdjacentPart(previous, -1) : null,
-            next: next ? () => this.playAdjacentPart(next, 1) : null
+            label: terms.singular,
+            previous: prevUnit ? () => this.switchListeningUnit(prevUnit.id, isPlaying) : null,
+            next: nextUnit ? () => this.switchListeningUnit(nextUnit.id, isPlaying) : null
         });
-    }
-
-    /** @param {AudioSegment} segment @param {number} direction */
-    playAdjacentPart(segment, direction) {
-        this.recordHistory(direction > 0 ? 'next-segment' : 'previous-segment', `${direction > 0 ? 'Next' : 'Previous'} MP3 segment`);
-        this.playSegment(segment.id, true);
     }
 
     /** @param {boolean} show */
@@ -3434,7 +3598,7 @@ class BooksController {
         if (playBtn) {
             playBtn.hidden = show;
             if (!show) {
-                const hasAnyAudio = this.segments.some(segment => this.isSegmentPlayable(segment));
+                const hasAnyAudio = this.audioSpans.some(span => Boolean(span.blob));
                 playBtn.textContent = hasAnyAudio ? 'Play from progress' : 'Generate & play';
             }
         }
@@ -3451,173 +3615,69 @@ class BooksController {
         notice.classList.toggle('is-error', level === 'error');
     }
 
-    /** @param {boolean} autoplay */
-    playNextGenerated(autoplay) {
-        const currentIndex = this.getListeningSegmentIndex();
-        const next = this.segments.find(segment => segment.segmentIndex > currentIndex && this.isSegmentPlayable(segment));
-        if (next) {
-            this.playSegment(next.id, autoplay);
-            return true;
-        }
-        const immediateNext = this.segments.find(segment => segment.segmentIndex === currentIndex + 1);
-        if (autoplay && immediateNext && (immediateNext.id === this.generatingSegmentId || this.generationQueue.includes(immediateNext.id))) {
-            this.playWhenSegmentReadyId = immediateNext.id;
-            this.setPlayerNotice('Waiting for the next audio part to finish generating...', 'info');
-            this.updateStatus('Waiting for the next audio part to finish generating...');
-            return false;
-        }
-        this.updateStatus('End of generated audio');
-        return false;
-    }
-
-    /** @param {string} segmentId @param {boolean} autoplay */
-    playSegment(segmentId, autoplay) {
-        const segment = this.getSegmentById(segmentId);
-        if (!segment || !this.isSegmentPlayable(segment)) {
-            this.setPlayerNotice('That audio part has not been generated yet.', 'warn');
-            this.updateStatus('That segment has not been generated yet');
-            return;
-        }
-        this.clearVoiceSampleAudio();
-        this.stopAuditionAudio();
-        this.renderVoiceSampleButtons();
-        this.renderAuditionBench();
-        this.repairPlayableSegmentMetadata(segment).catch(error => {
-            const message = error instanceof Error ? error.message : String(error);
-            this.log('warn', `Could not repair MP3 metadata: ${message}`);
-        });
-        if (this.currentBook) {
-            if (this.currentBook.listeningSegmentId !== segment.id) {
-                this.currentBook.listeningSegmentId = segment.id;
-                this.currentBook.listeningOffsetSec = 0;
-            }
-            this.saveCurrentBookProgress(true);
-        }
-        this.loadSegmentIntoPlayer(segment, autoplay);
-        this.renderToc();
-        this.renderAdvancedParts();
-        this.renderPlayerNow();
-        this.syncReadAlongHighlight();
-    }
-
-    /** @param {AudioSegment} segment @param {boolean} autoplay */
-    loadSegmentIntoPlayer(segment, autoplay) {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (!audio || !segment.blob) return;
-        if (this.currentAudioUrl) URL.revokeObjectURL(this.currentAudioUrl);
-        this.currentAudioUrl = this.takePreloadUrl(segment.id) || URL.createObjectURL(segment.blob);
-        audio.src = this.currentAudioUrl;
-        audio.dataset.segmentId = segment.id;
-        this.lastAudioTimeForHistory = 0;
-        this.showListenPlayer(true);
-        if (this.mediaPlayer) this.mediaPlayer.title = this.playerTitle(segment);
-        this.updatePlayerItems();
-        this.renderPlayerNow();
-        this.preloadNextGenerated();
-        if (autoplay) {
-            const playResult = audio.play();
-            if (playResult && typeof playResult.then === 'function') {
-                playResult.then(() => {
-                    this.setPlayerNotice('');
-                }).catch(error => {
-                    const name = error instanceof Error ? error.name : '';
-                    const detail = error instanceof Error ? error.message : String(error);
-                    if (name === 'NotAllowedError') {
-                        this.setPlayerNotice('Audio ready — tap Play above to start.', 'info');
-                        this.updateStatus('Tap play to start audio');
-                    } else if (name !== 'AbortError') {
-                        this.setPlayerNotice(`Playback error: ${detail}`, 'error');
-                        this.updateStatus(`Playback error: ${detail}`);
-                        this.log('error', `Playback failed: ${detail}`);
-                    }
-                });
-            }
-        }
-    }
-
     renderPlayerNow() {
         const el = document.getElementById('playerNow');
         if (!el) return;
-        const segment = this.getListeningSegment();
-        if (!segment) {
+        if (!this.currentBook || this.units.length === 0) {
             el.textContent = 'No audio selected';
             return;
         }
-        const sectionSegments = this.segments.filter(item => item.sectionId === segment.sectionId);
-        const before = sectionSegments
-            .filter(item => item.segmentIndex < segment.segmentIndex)
-            .reduce((sum, item) => sum + (item.durationSec || item.estimatedDurationSec), 0);
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        const position = before + (audio?.dataset.segmentId === segment.id ? audio.currentTime || 0 : (segment.id === this.currentBook?.listeningSegmentId ? this.currentBook.listeningOffsetSec || 0 : 0));
-        const total = sectionSegments.reduce((sum, item) => sum + (item.durationSec || item.estimatedDurationSec), 0);
-        const ready = this.isSegmentPlayable(segment);
-        const section = this.sections.find(item => item.id === segment.sectionId);
-        const chapterLabel = section ? this.getChapterLabel(section) : this.getSectionTitle(segment.sectionId);
-        const voiceNote = ready ? ` · Voice: ${BooksTts.settingsSummary(segment.audioSettings, this.extraVoicesByProvider)}` : ' · audio not generated';
-        el.textContent = `${chapterLabel} · ${this.formatDuration(position)} / ${this.formatDuration(total)}${voiceNote}`;
-    }
-
-    handleAudioError() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (!audio || !audio.getAttribute('src')) return;
-        const code = audio.error?.code;
-        const reasons = {
-            1: 'Audio loading was aborted',
-            2: 'Network error while loading audio',
-            3: 'Browser could not decode this audio file',
-            4: 'Unsupported or corrupted audio file'
-        };
-        const message = (code && reasons[code]) || audio.error?.message || 'Audio playback failed';
-        this.log('error', `Audio element error (code ${code || 'unknown'}): ${message}`);
-    }
-
-    restoreListeningOffset() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (!audio || !this.currentBook) return;
-        if (audio.dataset.segmentId === this.currentBook.listeningSegmentId
-            && this.currentBook.listeningOffsetSec > 0
-            && this.currentBook.listeningOffsetSec < audio.duration - 1) {
-            audio.currentTime = this.currentBook.listeningOffsetSec;
+        const unit = this.getListeningUnit();
+        if (!unit) {
+            el.textContent = 'No audio selected';
+            return;
         }
+        const tl = this.unitTimelines.get(unit.id);
+        const charOffset = this.currentBook.listeningUnitId === unit.id ? (this.currentBook.listeningCharOffset || 0) : 0;
+        const loc = tl ? BooksTimeline.timeToLocation(tl, BooksTimeline.charToTime(tl, charOffset)) : null;
+        const activeSpan = loc?.entry?.kind === 'span' ? loc.entry.span : tl?.spans[0] || null;
+        const voiceNote = activeSpan
+            ? ` · Voice: ${BooksTts.settingsSummary(activeSpan.audioSettings, this.extraVoicesByProvider)}`
+            : ' · audio not generated yet';
+
+        if (this.units.length <= 1) {
+            el.textContent = `Played ${this.formatDuration(this.bookTotals.playedSec)} of ${this.formatDuration(this.bookTotals.totalSec)}${voiceNote}`;
+            return;
+        }
+        const unitPos = tl ? BooksTimeline.charToTime(tl, charOffset) : 0;
+        const unitTotal = tl?.totalSec || unit.estimatedDurationSec;
+        el.textContent = `${this.getUnitLabel(unit)} · ${this.formatDuration(unitPos)} / ${this.formatDuration(unitTotal)} · Book ${this.formatDuration(this.bookTotals.playedSec)} / ${this.formatDuration(this.bookTotals.totalSec)}${voiceNote}`;
     }
 
-    async handleAudioMetadataLoaded() {
-        this.restoreListeningOffset();
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (!audio || !this.storage || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-        const segment = this.getSegmentById(audio.dataset.segmentId || '');
-        if (!segment) return;
-        const actualDuration = Math.round(audio.duration * 1000) / 1000;
-        if (Math.abs((segment.durationSec || 0) - actualDuration) < 0.01) return;
-        segment.durationSec = actualDuration;
+    /** @param {AudioSpan} span @param {number} actualDurationSec */
+    async handleSpanDurationDecoded(span, actualDurationSec) {
+        if (!this.storage || !this.currentBook || this.currentBook.id !== span.bookId) return;
+        const target = this.audioSpans.find(s => s.id === span.id);
+        if (!target) return;
+        if (target.durationVerified && Math.abs((target.durationSec || 0) - actualDurationSec) < 0.05) return;
+        target.durationSec = actualDurationSec;
+        target.durationVerified = true;
         if (!this.storageWiped) {
-            try {
-                await this.storage.putSegmentMeta(segment);
-            } catch (error) {
-                this.handleStorageWriteError(error, 'audio duration');
-                return;
-            }
+            const ok = await this.trackStorageWrite(this.storage.putAudioSpanMeta(target), 'audio span duration');
+            if (!ok) return;
         }
-        if (this.currentBook?.id !== segment.bookId) return;
-        this.replaceSegment(segment);
-        await this.recalculateBookGeneration();
+        if (this.currentBook?.id !== target.bookId) return;
+        await this.recalculateBookTotals(true);
+        const tl = this.unitTimelines.get(target.unitId);
+        if (tl && this.chapterSource?.timeline?.unitId === target.unitId) {
+            this.chapterSource.updateTimeline(tl);
+        }
         this.renderWorkspaceMeta();
         this.renderToc();
         this.renderPlayerNow();
         this.renderLibrary();
     }
 
-    handleAudioTimeUpdate() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (!audio || !this.currentBook || !this.storage) return;
-        const segment = this.getSegmentById(audio.dataset.segmentId || '');
-        if (!segment) return;
-        this.currentBook.listeningSegmentId = segment.id;
-        this.currentBook.listeningOffsetSec = audio.currentTime || 0;
-        const ratio = audio.duration ? Math.min(1, audio.currentTime / audio.duration) : 0;
-        this.updateReadAlongProgress(segment, ratio);
+    /** @param {PositionSnapshot} snapshot */
+    handleSourcePositionChanged(snapshot) {
+        if (!this.currentBook || !this.storage) return;
+        this.currentBook.listeningUnitId = snapshot.unitId;
+        this.currentBook.listeningCharOffset = snapshot.charOffset;
+        this.currentBook.listeningTimeSec = snapshot.timeSec;
+        this.recalculateBookTotalsState();
+        this.updateReadAlongForPosition(snapshot.unitId, snapshot.charOffset);
         this.renderPlayerNow();
-        this.preloadNextGenerated();
+
         const now = Date.now();
         if (now - this.lastProgressSavedAt > 5000) {
             this.lastProgressSavedAt = now;
@@ -3625,76 +3685,77 @@ class BooksController {
                 this.renderLibrary();
             }
         }
-        if (!audio.paused && now - this.lastListenHistoryAt > LISTEN_HISTORY_INTERVAL_MS) {
-            const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
+        if (!snapshot.paused && now - this.lastListenHistoryAt > LISTEN_HISTORY_INTERVAL_MS) {
+            const delta = Math.max(0, snapshot.timeSec - this.lastAudioTimeForHistory);
             if (delta > 0) this.recordHistory('listen-progress', 'Listening progress sample', delta);
-            this.lastAudioTimeForHistory = audio.currentTime || 0;
+            this.lastAudioTimeForHistory = snapshot.timeSec;
             this.lastListenHistoryAt = now;
         }
-        if (this.autoGenerateAhead && !this.isGenerating && !this.storageWiped) this.ensureGeneratedAhead();
+        if (!snapshot.paused && this.autoGenerateAhead && !this.isGenerating && !this.storageWiped) {
+            this.ensureGeneratedAhead();
+        }
     }
 
-    handleAudioPlay() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+    handleSourcePlay() {
         this.clearVoiceSampleAudio();
         this.stopAuditionAudio();
         this.setPlayerNotice('');
-        this.lastAudioTimeForHistory = audio?.currentTime || 0;
+        this.lastAudioTimeForHistory = this.chapterSource?.currentTime || 0;
         this.lastListenHistoryAt = Date.now();
         this.recordHistory('play', 'Playback started');
+        this.updatePlayerItems();
     }
 
-    handleAudioPause() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (audio) {
-            const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
-            if (delta > 0) {
-                this.recordHistory('pause', 'Playback paused', delta);
-                this.lastAudioTimeForHistory = audio.currentTime || 0;
-                this.lastListenHistoryAt = Date.now();
-            } else {
-                this.recordHistory('pause', 'Playback paused');
-            }
-            if (this.currentBook && audio.dataset.segmentId) {
-                this.currentBook.listeningSegmentId = audio.dataset.segmentId;
-                this.currentBook.listeningOffsetSec = audio.currentTime || 0;
-            }
+    handleSourcePause() {
+        const cur = this.chapterSource?.currentTime || 0;
+        const delta = Math.max(0, cur - this.lastAudioTimeForHistory);
+        if (delta > 0) {
+            this.recordHistory('pause', 'Playback paused', delta);
+            this.lastAudioTimeForHistory = cur;
+            this.lastListenHistoryAt = Date.now();
         } else {
             this.recordHistory('pause', 'Playback paused');
         }
-        this.saveCurrentBookProgress(false);
+        this.saveCurrentBookProgress(true);
+        this.updatePlayerItems();
     }
 
-    handleAudioEnded() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (audio) {
-            const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
-            this.recordHistory('segment-ended', 'MP3 segment ended', delta);
-            this.lastAudioTimeForHistory = audio.currentTime || 0;
-            this.lastListenHistoryAt = Date.now();
-        } else {
-            this.recordHistory('segment-ended', 'MP3 segment ended');
+    async handleSourceEnded() {
+        const cur = this.chapterSource?.currentTime || 0;
+        const delta = Math.max(0, cur - this.lastAudioTimeForHistory);
+        this.recordHistory('unit-ended', 'Audio finished', delta);
+        this.lastAudioTimeForHistory = cur;
+        this.lastListenHistoryAt = Date.now();
+        this.saveCurrentBookProgress(true);
+
+        if (this.chapterSource?.loop) return;
+        const currentId = this.getListeningUnitId();
+        const idx = this.units.findIndex(u => u.id === currentId);
+        const nextUnit = idx !== -1 && idx + 1 < this.units.length ? this.units[idx + 1] : null;
+        if (!nextUnit) {
+            this.updateStatus('End of book');
+            return;
         }
-        this.saveCurrentBookProgress(false);
-        this.playNextGenerated(true);
+        const nextTl = this.unitTimelines.get(nextUnit.id);
+        if (nextTl?.hasPlayable || this.hasTtsCredentials(this.settings.provider)) {
+            await this.playOrGenerateUnit(nextUnit.id, 0);
+        } else {
+            this.updateStatus(`End of ${this.getUnitLabel(this.units[idx])}`);
+        }
     }
 
     flushPlaybackStateOnHide() {
         if (!this.currentBook || !this.storage || this.storageWiped) return;
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (audio && audio.dataset.segmentId) {
-            this.currentBook.listeningSegmentId = audio.dataset.segmentId;
-            this.currentBook.listeningOffsetSec = audio.currentTime || 0;
-            if (!audio.paused) {
-                const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
-                if (delta > 0) {
-                    this.recordHistory('listen-progress', 'Listening progress sample', delta);
-                    this.lastAudioTimeForHistory = audio.currentTime || 0;
-                    this.lastListenHistoryAt = Date.now();
-                }
+        if (this.chapterSource && !this.chapterSource.paused) {
+            const cur = this.chapterSource.currentTime || 0;
+            const delta = Math.max(0, cur - this.lastAudioTimeForHistory);
+            if (delta > 0) {
+                this.recordHistory('listen-progress', 'Listening progress sample', delta);
+                this.lastAudioTimeForHistory = cur;
+                this.lastListenHistoryAt = Date.now();
             }
         }
-        this.saveCurrentBookProgress(false);
+        this.saveCurrentBookProgress(true);
     }
 
     /** @param {MediaPlayerSeekDetail} detail */
@@ -3706,11 +3767,11 @@ class BooksController {
         this.recordHistory(action, `${this.formatClock(detail.from)} -> ${this.formatClock(detail.to)}`);
     }
 
-    /** @param {AudioSegment} segment */
-    playerTitle(segment) {
-        const section = this.sections.find(item => item.id === segment.sectionId);
-        const chapter = section ? this.getChapterLabel(section) : this.getSectionTitle(segment.sectionId);
-        return this.currentBook ? `${this.currentBook.title} · ${chapter}` : chapter;
+    /** @param {BookUnit} unit */
+    playerTitle(unit) {
+        const label = this.getUnitLabel(unit);
+        if (!this.currentBook) return label;
+        return this.units.length <= 1 ? this.currentBook.title : `${this.currentBook.title} · ${label}`;
     }
 
     ensureGeneratedAhead() {
@@ -3720,44 +3781,27 @@ class BooksController {
     }
 
     generatedAheadSeconds() {
-        const startIndex = Math.max(0, this.getListeningSegmentIndex());
+        const startId = this.getListeningUnitId();
+        const startIdx = Math.max(0, this.units.findIndex(u => u.id === startId));
         let total = 0;
-        for (let i = startIndex; i < this.segments.length; i++) {
-            const segment = this.segments[i];
-            if (!this.isSegmentPlayable(segment)) break;
-            total += segment.durationSec || segment.estimatedDurationSec;
+        for (let i = startIdx; i < this.units.length; i++) {
+            const tl = this.unitTimelines.get(this.units[i].id);
+            if (!tl) break;
+            const fromChar = i === startIdx ? (this.currentBook?.listeningCharOffset || 0) : 0;
+            let hitGap = false;
+            for (const entry of tl.entries) {
+                if (entry.charEnd <= fromChar) continue;
+                if (entry.kind === 'gap') {
+                    hitGap = true;
+                    break;
+                }
+                const overlapStart = Math.max(entry.charStart, fromChar);
+                const spanChars = Math.max(1, entry.charEnd - entry.charStart);
+                total += entry.durationSec * (entry.charEnd - overlapStart) / spanChars;
+            }
+            if (hitGap) break;
         }
         return total;
-    }
-
-    preloadNextGenerated() {
-        const currentIndex = this.getListeningSegmentIndex();
-        const next = this.segments.find(segment => segment.segmentIndex > currentIndex && this.isSegmentPlayable(segment));
-        if (!next || next.id === this.preloadSegmentId || !next.blob) return;
-        if (this.preloadUrl) URL.revokeObjectURL(this.preloadUrl);
-        this.preloadUrl = URL.createObjectURL(next.blob);
-        this.preloadSegmentId = next.id;
-        this.preloadAudio = new Audio(this.preloadUrl);
-        this.preloadAudio.preload = 'auto';
-    }
-
-    /** @param {string} segmentId */
-    takePreloadUrl(segmentId) {
-        if (this.preloadSegmentId !== segmentId || !this.preloadUrl) return null;
-        const url = this.preloadUrl;
-        this.preloadUrl = null;
-        this.preloadSegmentId = null;
-        this.preloadAudio = null;
-        return url;
-    }
-
-    releaseAudioUrls() {
-        if (this.currentAudioUrl) URL.revokeObjectURL(this.currentAudioUrl);
-        if (this.preloadUrl) URL.revokeObjectURL(this.preloadUrl);
-        this.currentAudioUrl = null;
-        this.preloadUrl = null;
-        this.preloadSegmentId = null;
-        this.preloadAudio = null;
     }
 
     resetAudioPlayerForBookSwitch() {
@@ -3765,10 +3809,7 @@ class BooksController {
         this.clearVoiceSampleAudio();
         this.stopAuditionAudio();
         this.setPlayerNotice('');
-        this.activeReadAlongSegmentId = null;
-        this.rebuildAudioPlanArmed = false;
-        const rebuildButton = document.getElementById('rebuildAudioPlanBtn');
-        if (rebuildButton) rebuildButton.textContent = 'Rebuild audio plan';
+        this.activeReadAlongKey = '';
         this.deleteBookArmed = false;
         const deleteButton = document.getElementById('deleteBookBtn');
         if (deleteButton) deleteButton.textContent = 'Delete book';
@@ -3779,7 +3820,7 @@ class BooksController {
         this.stopAiQuestionTimer(true);
         this.setAiQuestionBusy(false);
         this.stopAiAnswerSpeech();
-        this.aiQuestionSegmentId = null;
+        this.aiQuestionContext = null;
         this.lastAiAnswer = '';
         const answerEl = document.getElementById('aiQuestionAnswer');
         if (answerEl) answerEl.hidden = true;
@@ -3787,61 +3828,60 @@ class BooksController {
         if (inputEl) inputEl.value = '';
         this.updateAiQuestionStatus('Type a question and press Research.');
 
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        if (audio) {
-            audio.pause();
-            audio.removeAttribute('src');
-            audio.removeAttribute('data-segment-id');
-            audio.load();
+        this.chapterSource?.reset();
+        if (this.mediaPlayer) {
+            this.mediaPlayer.setItems(null);
+            this.mediaPlayer.setMarkers([]);
         }
-        this.releaseAudioUrls();
         this.lastAudioTimeForHistory = 0;
-        this.showListenPlayer(false);
-        if (this.mediaPlayer) this.mediaPlayer.setItems(null);
     }
 
     // =========================================================================
-    // AI RESEARCH
+    // AI RESEARCH (PARAGRAPH CONTEXT AROUND READING/LISTENING POSITION)
     // =========================================================================
 
     openAiQuestion() {
-        if (!this.prepareAiQuestion(true)) return;
+        this.prepareAiQuestion(true);
         this.setActiveView('research');
         const input = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('aiQuestionInput'));
-        if (input) input.focus();
+        input?.focus();
     }
 
-    /** @param {boolean} pauseAudio @returns {boolean} */
+    /** @param {boolean} pauseAudio */
     prepareAiQuestion(pauseAudio) {
-        const segment = this.getAiQuestionSourceSegment();
-        if (!segment) {
-            this.updateStatus('Open a book before asking a question');
+        const snapshot = this.getAiQuestionContextSnapshot();
+        if (!snapshot) {
+            this.updateAiQuestionStatus('Open a book with readable text to ask a question.');
             return false;
         }
-        this.aiQuestionSegmentId = segment.id;
+        this.aiQuestionContext = snapshot;
         if (pauseAudio) {
-            const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-            if (audio && !audio.paused) audio.pause();
+            if (this.chapterSource && !this.chapterSource.paused) this.chapterSource.pause();
             if (typeof VoiceOutput !== 'undefined') VoiceOutput.stop();
         }
         const context = document.getElementById('aiQuestionContextText');
         const label = document.getElementById('aiQuestionContextLabel');
-        if (context) context.textContent = segment.text;
+        if (context) context.textContent = snapshot.bookText;
         if (label) {
-            const section = this.sections.find(item => item.id === segment.sectionId);
-            const title = section ? this.getChapterLabel(section) : this.getSectionTitle(segment.sectionId);
-            label.textContent = `${title} · ${segment.text.length.toLocaleString()} characters of current audio context`;
+            const unit = this.units.find(u => u.id === snapshot.unitId);
+            const title = unit ? this.getUnitLabel(unit) : 'Passage';
+            label.textContent = `${title} · ${snapshot.bookText.length.toLocaleString()} characters of current audio context`;
         }
         this.renderAiQuestionRequestPreview();
         return true;
     }
 
-    /** @returns {AudioSegment | null} */
-    getAiQuestionSourceSegment() {
-        const listening = this.getListeningSegment();
-        if (listening) return listening;
-        const inViewed = this.segments.find(segment => segment.sectionId === this.viewedSectionId);
-        return inViewed || this.segments[0] || null;
+    getAiQuestionContextSnapshot() {
+        if (!this.currentBook || this.units.length === 0) return null;
+        const unit = this.getListeningUnit() || this.getViewedUnit() || this.units[0];
+        if (!unit) return null;
+        const charOffset = this.currentBook.listeningUnitId === unit.id
+            ? (this.currentBook.listeningCharOffset || 0)
+            : (this.currentBook.readingUnitId === unit.id ? (this.currentBook.readingCharOffset || 0) : 0);
+        const tl = this.unitTimelines.get(unit.id);
+        const timeSec = tl ? BooksTimeline.charToTime(tl, charOffset) : 0;
+        const bookText = BooksParse.extractResearchWindow(unit.text, charOffset, 6000);
+        return { unitId: unit.id, charOffset, timeSec, bookText };
     }
 
     async askAiQuestionFromInput() {
@@ -3862,9 +3902,10 @@ class BooksController {
             this.updateAiQuestionStatus('OpenAI API key required for AI Research.');
             return;
         }
-        if (!this.aiQuestionSegmentId) this.prepareAiQuestion(false);
-        const segment = this.getSegmentById(this.aiQuestionSegmentId || '');
-        if (!segment) {
+        if (!this.aiQuestionContext) this.prepareAiQuestion(false);
+        const ctx = this.aiQuestionContext;
+        const bookId = this.currentBook?.id || '';
+        if (!ctx || !bookId) {
             this.updateAiQuestionStatus('The source book context is no longer available.');
             return;
         }
@@ -3875,14 +3916,15 @@ class BooksController {
         const abort = new AbortController();
         this.aiQuestionAbort = abort;
         this.setAiQuestionBusy(true);
+        this.updateAiQuestionStatus(`Sending to ${BOOK_QUESTION_MODEL_LABEL}...`);
         this.startAiQuestionTimer();
         this.stopAiAnswerSpeech();
         const answerContainer = document.getElementById('aiQuestionAnswer');
         if (answerContainer) answerContainer.hidden = true;
         try {
-            const requestBody = this.buildAiQuestionRequest(question, segment);
+            const requestBody = this.buildAiQuestionRequest(question, ctx);
             const data = await BooksResearch.send(researchKey, requestBody, abort.signal);
-            if (abort.signal.aborted || this.currentBook?.id !== segment.bookId) return;
+            if (abort.signal.aborted || this.currentBook?.id !== bookId) return;
             const result = BooksResearch.readResult(data);
             const elapsed = this.stopAiQuestionTimer();
             this.lastAiAnswer = result.answer;
@@ -3890,7 +3932,7 @@ class BooksController {
             this.renderAiQuestionElapsedTotal(elapsed);
             let saved = true;
             try {
-                await this.persistAiResearch(question, segment, requestBody, result, elapsed);
+                await this.persistAiResearch(question, ctx, requestBody, result, elapsed);
             } catch (error) {
                 saved = false;
                 const message = error instanceof Error ? error.message : String(error);
@@ -3921,36 +3963,42 @@ class BooksController {
         }
     }
 
-    /** @param {string} question @param {AudioSegment} segment @param {string} [bookText] */
-    buildAiQuestionRequest(question, segment, bookText = segment.text) {
+    /**
+     * @param {string} question
+     * @param {{ unitId: string, bookText: string }} ctx
+     * @param {string} [bookText]
+     */
+    buildAiQuestionRequest(question, ctx, bookText = ctx.bookText) {
+        const unit = this.units.find(u => u.id === ctx.unitId);
         return BooksResearch.buildRequest({
             question,
             title: this.currentBook?.title || 'Unknown title',
             author: this.currentBook?.author || 'Unknown author',
-            section: this.getSectionTitle(segment.sectionId),
+            section: unit ? this.getUnitLabel(unit) : 'Passage',
             bookText
         });
     }
 
     /**
      * @param {string} question
-     * @param {AudioSegment} segment
+     * @param {{ unitId: string, charOffset: number, timeSec: number, bookText: string }} ctx
      * @param {Record<string, any>} request
      * @param {BookResearchResult} result
      * @param {number} elapsedMs
      */
-    async persistAiResearch(question, segment, request, result, elapsedMs) {
+    async persistAiResearch(question, ctx, request, result, elapsedMs) {
         if (!this.storage || !this.currentBook) throw new Error('Books storage unavailable');
         /** @type {AiResearchRecord} */
         const record = {
             id: this.createId('research'),
             bookId: this.currentBook.id,
-            sectionId: segment.sectionId,
-            segmentId: segment.id,
+            unitId: ctx.unitId,
+            charOffset: ctx.charOffset,
+            timeSec: ctx.timeSec,
             timestamp: new Date().toISOString(),
             question,
             answer: result.answer,
-            bookText: segment.text,
+            bookText: ctx.bookText,
             citations: result.citations,
             sources: result.sources,
             images: result.images,
@@ -3993,7 +4041,12 @@ class BooksController {
     /** @param {AiResearchRecord} record */
     loadAiResearchRecord(record) {
         this.stopAiAnswerSpeech();
-        this.aiQuestionSegmentId = record.segmentId;
+        this.aiQuestionContext = {
+            unitId: record.unitId,
+            charOffset: record.charOffset || 0,
+            timeSec: record.timeSec || 0,
+            bookText: record.bookText
+        };
         this.lastAiAnswer = record.answer;
         const input = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('aiQuestionInput'));
         const context = document.getElementById('aiQuestionContextText');
@@ -4008,52 +4061,49 @@ class BooksController {
                 request.input = `${request.input.slice(0, markerIndex + marker.length)}[Full current book context shown separately below — ${record.bookText.length.toLocaleString()} characters]`;
             }
             preview.textContent = [
-                'SAVED REQUEST',
-                `Recorded ${new Date(record.timestamp).toLocaleString()}`,
+                'POST https://api.openai.com/v1/responses',
+                'Headers: Authorization: Bearer <your OpenAI API key>, Content-Type: application/json',
                 '',
                 JSON.stringify(request, null, 2)
             ].join('\n');
         }
         this.renderAiResearchResult({
             answer: record.answer,
-            citations: record.citations,
-            sources: record.sources,
-            images: record.images
+            citations: record.citations || [],
+            sources: record.sources || [],
+            images: record.images || []
         });
-        this.renderAiQuestionElapsedTotal(record.elapsedMs);
-        this.updateAiQuestionStatus(`Saved research · ${record.modelLabel}.`);
+        this.renderAiQuestionElapsedTotal(record.elapsedMs || 0);
+        this.updateAiQuestionStatus(`Saved result · ${record.modelLabel || BOOK_QUESTION_MODEL_LABEL}`);
     }
 
     renderAiQuestionRequestPreview() {
         const preview = document.getElementById('aiQuestionRequestPreview');
-        const segment = this.getSegmentById(this.aiQuestionSegmentId || '');
-        if (!preview || !segment) return;
-        const questionInput = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('aiQuestionInput'));
-        const request = this.buildAiQuestionRequest(
-            questionInput?.value.trim() || '[Your question]',
-            segment,
-            `[Full current book context shown separately below — ${segment.text.length.toLocaleString()} characters]`
-        );
+        const input = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('aiQuestionInput'));
+        const ctx = this.aiQuestionContext;
+        if (!preview || !ctx) return;
+        const placeholder = `[Full current book context shown separately below — ${ctx.bookText.length.toLocaleString()} characters]`;
+        const requestBody = this.buildAiQuestionRequest(input?.value.trim() || '', ctx, placeholder);
         preview.textContent = [
             'POST https://api.openai.com/v1/responses',
-            'Authorization: browser-stored OpenAI key',
-            'Content-Type: application/json',
+            'Headers: Authorization: Bearer <your OpenAI API key>, Content-Type: application/json',
             '',
-            'EXACT REQUEST BODY (only the separately shown book context is replaced)',
-            JSON.stringify(request, null, 2)
+            JSON.stringify(requestBody, null, 2)
         ].join('\n');
     }
 
     /** @param {BookResearchResult} result */
     renderAiResearchResult(result) {
-        const container = document.getElementById('aiQuestionAnswer');
+        const answer = document.getElementById('aiQuestionAnswer');
         const textEl = document.getElementById('aiQuestionAnswerText');
-        if (container) container.hidden = false;
-        BooksResearch.renderAnswerText(textEl, result);
-        BooksResearch.renderSources(document.getElementById('aiQuestionSources'), result.sources);
-        BooksResearch.renderImages(document.getElementById('aiQuestionImages'), result.images);
-        this.renderAiAnswerPlayState(false);
+        const sourcesEl = document.getElementById('aiQuestionSources');
+        const imagesEl = document.getElementById('aiQuestionImages');
+        if (!answer || !textEl || !sourcesEl || !imagesEl) return;
+        answer.hidden = false;
         this.aiAnswerCursor = 0;
+        BooksResearch.renderAnswerText(textEl, result);
+        BooksResearch.renderSources(sourcesEl, result.sources);
+        BooksResearch.renderImages(imagesEl, result.images);
         this.highlightAiAnswerAt(0);
     }
 
@@ -4061,22 +4111,22 @@ class BooksController {
         this.stopAiQuestionTimer(false);
         this.aiQuestionStartedAt = Date.now();
         const elapsedEl = document.getElementById('aiQuestionElapsed');
-        if (elapsedEl) elapsedEl.hidden = false;
-        const update = () => {
-            const elapsed = Date.now() - this.aiQuestionStartedAt;
-            if (elapsedEl) elapsedEl.textContent = this.formatElapsed(elapsed);
-            this.updateAiQuestionStatus(`Sending to ${BOOK_QUESTION_MODEL_LABEL} · researching the web...`);
+        const render = () => {
+            if (!elapsedEl) return;
+            elapsedEl.hidden = false;
+            elapsedEl.textContent = this.formatElapsed(Date.now() - this.aiQuestionStartedAt);
         };
-        update();
-        this.aiQuestionTimer = setInterval(update, 250);
+        render();
+        this.aiQuestionTimer = setInterval(render, 250);
     }
 
-    /** @param {boolean} [hide] @returns {number} */
+    /** @param {boolean} [hide] */
     stopAiQuestionTimer(hide = false) {
-        if (this.aiQuestionTimer) clearInterval(this.aiQuestionTimer);
-        this.aiQuestionTimer = null;
         const elapsed = this.aiQuestionStartedAt ? Date.now() - this.aiQuestionStartedAt : 0;
-        this.aiQuestionStartedAt = 0;
+        if (this.aiQuestionTimer) {
+            clearInterval(this.aiQuestionTimer);
+            this.aiQuestionTimer = null;
+        }
         const elapsedEl = document.getElementById('aiQuestionElapsed');
         if (elapsedEl && hide) elapsedEl.hidden = true;
         return elapsed;
@@ -4228,7 +4278,7 @@ class BooksController {
     }
 
     // =========================================================================
-    // MANAGE: DOWNLOADS, ARCHIVE, REBUILD, DELETE, HISTORY, STORAGE
+    // MANAGE: DOWNLOADS, ARCHIVE, DELETE, HISTORY, STORAGE
     // =========================================================================
 
     syncCurrentBookArchiveButton() {
@@ -4265,76 +4315,43 @@ class BooksController {
         this.downloadBlob(fresh, this.currentBook.fileName);
     }
 
-    async downloadCurrentChapter() {
+    async downloadCurrentUnitAudio() {
         if (!this.currentBook) return;
-        const sectionId = this.getListeningSectionId() || this.viewedSectionId;
-        const section = this.sections.find(item => item.id === sectionId);
-        const generated = this.segments.filter(segment => segment.sectionId === sectionId && this.isSegmentPlayable(segment));
-        if (!section || generated.length === 0) {
+        const unitId = this.getListeningUnitId() || this.viewedUnitId;
+        const unit = this.units.find(item => item.id === unitId);
+        const tl = unit ? this.unitTimelines.get(unit.id) : null;
+        if (!unit || !tl || tl.spans.length === 0) {
             this.updateStatus('Current chapter has no generated audio yet');
             return;
         }
-        const blobs = generated.map(segment => /** @type {Blob} */ (segment.blob));
-        const chapterName = this.safeFilename(this.getChapterLabel(section));
-        this.downloadBlob(new Blob(blobs, { type: 'audio/mpeg' }), `${this.safeFilename(this.currentBook.title)}-${chapterName}.mp3`);
+        const blobs = tl.spans.map(s => s.blob).filter(/** @returns {b is Blob} */ b => Boolean(b));
+        const merged = await BooksTts.mergeMp3Blobs(blobs);
+        const unitName = this.safeFilename(this.getUnitLabel(unit));
+        this.downloadBlob(merged, `${this.safeFilename(this.currentBook.title)}-${unitName}.mp3`);
     }
 
-    async downloadCurrentSegment() {
-        const segment = this.getListeningSegment();
-        if (!segment || !segment.blob || !this.currentBook) {
-            this.updateStatus(`Current ${this.getAudioUnitTerms().singular} has no MP3 yet`);
-            return;
-        }
-        this.downloadBlob(segment.blob, this.segmentFilename(this.currentBook, segment));
-    }
-
-    async downloadAllSegments() {
-        if (!this.currentBook) return;
-        const done = this.segments.filter(segment => this.isSegmentPlayable(segment));
-        if (done.length === 0) {
-            this.updateStatus(`No generated MP3 ${this.getAudioUnitTerms().plural} to download`);
-            return;
-        }
-        for (const segment of done) {
-            if (segment.blob) this.downloadBlob(segment.blob, this.segmentFilename(this.currentBook, segment));
-        }
-    }
-
-    async downloadCombinedSegments() {
+    async downloadCombinedBookAudio() {
         if (!this.currentBook || !this.storage) return;
-        const book = await this.storage.getBook(this.currentBook.id);
-        if (!book) return;
-        const segments = await this.storage.getSegments(book.id);
-        const done = segments.filter(segment => this.isSegmentPlayable(segment));
-        if (done.length === 0) {
-            const bookFile = this.currentBookFile?.bookId === book.id
-                ? this.currentBookFile
-                : await this.storage.getBookFile(book.id);
-            if (bookFile?.legacyAudioBlob) {
-                const freshLegacy = await this.readFreshBlob(bookFile.legacyAudioBlob);
-                if (freshLegacy) {
-                    this.downloadBlob(freshLegacy, `${this.safeFilename(book.title)}.mp3`);
-                    return;
-                }
-            }
+        const spans = await this.orderedBookSpans(this.currentBook.id);
+        const blobs = spans.map(s => s.blob).filter(/** @returns {b is Blob} */ b => Boolean(b));
+        if (blobs.length === 0) {
             this.updateStatus('No generated MP3 audio to download');
             return;
         }
-        const blobs = done.map(segment => /** @type {Blob} */ (segment.blob));
-        this.downloadBlob(new Blob(blobs, { type: 'audio/mpeg' }), `${this.safeFilename(book.title)}-generated.mp3`);
+        const merged = await BooksTts.mergeMp3Blobs(blobs);
+        this.downloadBlob(merged, `${this.safeFilename(this.currentBook.title)}-audiobook.mp3`);
     }
 
-    async deleteCurrentSegmentAudio() {
-        if (!this.currentBook) return;
-        const segment = this.getListeningSegment();
-        if (!segment) return;
-        await this.clearSegmentAudio(segment);
-        await this.recalculateBookGeneration();
-        this.loadListeningPart();
-        this.renderWorkspace();
-        await this.refreshLibrary();
-        await this.updateStorageEstimate();
-        this.updateStatus(`Deleted current ${this.getAudioUnitTerms().singular} MP3`);
+    /** @param {string} bookId */
+    async orderedBookSpans(bookId) {
+        if (!this.storage) return [];
+        const unitOrder = new Map(this.units.map(u => [u.id, u.orderIndex]));
+        const spans = this.currentBook?.id === bookId ? this.audioSpans.slice() : await this.storage.getAudioSpans(bookId);
+        return spans.filter(s => Boolean(s.blob)).sort((a, b) => {
+            const ua = unitOrder.get(a.unitId) ?? 0;
+            const ub = unitOrder.get(b.unitId) ?? 0;
+            return (ua - ub) || (a.charStart - b.charStart);
+        });
     }
 
     async deleteCurrentBookAudio() {
@@ -4346,131 +4363,23 @@ class BooksController {
         if (!this.storage) return;
         const book = await this.storage.getBook(id);
         if (book) {
-            book.generatedSegmentCount = 0;
             book.generatedDurationSec = 0;
+            book.playedDurationSec = 0;
             book.updatedAt = new Date().toISOString();
-            book.legacyAudioSize = 0;
             book.narrateWhenOpen = false;
             await this.storage.clearBookAudio(id, book);
             if (this.currentBook?.id === id) this.currentBook = book;
         }
         if (this.currentBook?.id === id) {
-            this.segments = await this.storage.getSegments(id);
-            this.currentBookFile = await this.storage.getBookFile(id);
-            this.releaseAudioUrls();
-            const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-            if (audio) {
-                audio.pause();
-                audio.removeAttribute('src');
-                audio.removeAttribute('data-segment-id');
-            }
+            this.audioSpans = [];
+            this.recalculateBookTotalsState();
+            this.chapterSource?.reset();
             this.showListenPlayer(false);
             this.renderWorkspace();
         }
         await this.refreshLibrary();
         await this.updateStorageEstimate();
         this.updateStatus('Deleted generated MP3s for this book');
-    }
-
-    /** @param {AudioSegment} segment */
-    async clearSegmentAudio(segment) {
-        if (!this.storage) return;
-        segment.status = 'pending';
-        segment.blob = null;
-        segment.audioSize = 0;
-        segment.durationSec = 0;
-        segment.generatedAt = '';
-        segment.audioSettings = null;
-        segment.error = '';
-        await this.storage.clearSegmentAudio(segment);
-        this.replaceSegment(segment);
-    }
-
-    async requestRebuildAudioPlan() {
-        const button = document.getElementById('rebuildAudioPlanBtn');
-        if (!this.rebuildAudioPlanArmed) {
-            this.rebuildAudioPlanArmed = true;
-            if (button) button.textContent = 'Confirm: delete audio and rebuild';
-            this.updateStatus('Rebuilding the audio plan deletes every generated MP3 for this book. Press the confirmation button to continue.');
-            return;
-        }
-        this.rebuildAudioPlanArmed = false;
-        if (button) button.textContent = 'Rebuild audio plan';
-        await this.rebuildAudioPlan();
-    }
-
-    async rebuildAudioPlan() {
-        if (!this.currentBook || !this.storage) return;
-        const book = this.currentBook;
-        const oldListeningSegment = this.getSegmentById(book.listeningSegmentId);
-        const oldListeningDuration = oldListeningSegment
-            ? oldListeningSegment.durationSec || oldListeningSegment.estimatedDurationSec
-            : 0;
-        const listeningRatio = oldListeningDuration
-            ? Math.max(0, Math.min(1, book.listeningOffsetSec / oldListeningDuration))
-            : 0;
-        const listeningCharOffset = oldListeningSegment
-            ? Math.round(oldListeningSegment.charStart + (oldListeningSegment.charEnd - oldListeningSegment.charStart) * listeningRatio)
-            : 0;
-        let rebuilt;
-        if (book.contentOrigin === 'url') {
-            rebuilt = BooksParse.assembleSectionsAndSegments(
-                book.id,
-                this.sections.map(section => ({ title: section.title, text: section.text, html: section.html })),
-                this.settings.speed
-            );
-        } else {
-            const bookFile = this.currentBookFile?.bookId === book.id
-                ? this.currentBookFile
-                : await this.storage.getBookFile(book.id);
-            const rawFile = bookFile?.rawFile;
-            if (!rawFile) {
-                throw new Error('Original file is unavailable on this device; cannot rebuild audio plan');
-            }
-            rebuilt = await this.parseBookFile(
-                new File([rawFile], book.fileName, { type: book.fileType }),
-                book.id
-            );
-        }
-        const rebuiltSections = 'sections' in rebuilt ? rebuilt.sections : [];
-        const rebuiltSegments = 'segments' in rebuilt ? rebuilt.segments : [];
-        const rebuiltCharCount = 'charCount' in rebuilt ? rebuilt.charCount : rebuilt.book.charCount;
-        const rebuiltWordCount = 'totalWords' in rebuilt ? rebuilt.totalWords : rebuilt.book.wordCount;
-
-        this.resetAudioPlayerForBookSwitch();
-        book.sectionCount = rebuiltSections.length;
-        book.segmentCount = rebuiltSegments.length;
-        book.audioPlanVersion = AUDIO_PLAN_VERSION;
-        book.generatedSegmentCount = 0;
-        book.charCount = rebuiltCharCount;
-        book.wordCount = rebuiltWordCount;
-        book.estimatedDurationSec = rebuiltSegments.reduce((sum, segment) => sum + segment.estimatedDurationSec, 0);
-        book.generatedDurationSec = 0;
-        const rebuiltListeningSegment = rebuiltSegments.find(segment =>
-            listeningCharOffset >= segment.charStart && listeningCharOffset < segment.charEnd
-        ) || rebuiltSegments[0];
-        book.listeningSegmentId = rebuiltListeningSegment?.id || '';
-        book.listeningOffsetSec = rebuiltListeningSegment
-            ? Math.max(0, listeningCharOffset - rebuiltListeningSegment.charStart)
-                / Math.max(1, rebuiltListeningSegment.charEnd - rebuiltListeningSegment.charStart)
-                * rebuiltListeningSegment.estimatedDurationSec
-            : 0;
-        book.updatedAt = new Date().toISOString();
-
-        await this.storage.replaceBookContent(book, rebuiltSections, rebuiltSegments);
-        this.currentBook = book;
-        this.sections = rebuiltSections;
-        this.segments = rebuiltSegments;
-        this.inferredLabels = BooksParse.inferChapterLabels(rebuiltSections);
-        this.viewedSectionId = rebuiltSections.some(s => s.id === book.readingSectionId)
-            ? book.readingSectionId
-            : (rebuiltSections[0]?.id || '');
-        this.showWorkspace(true);
-        this.setActiveView(rebuiltSections.length <= 1 ? 'read' : 'contents');
-        this.renderWorkspace();
-        await this.refreshLibrary();
-        await this.updateStorageEstimate();
-        this.updateStatus('Rebuilt the chapter audio plan with sentence-safe boundaries; generated audio was cleared');
     }
 
     async requestDeleteCurrentBook() {
@@ -4494,10 +4403,11 @@ class BooksController {
             this.currentBook = null;
             this.currentBookFile = null;
             this.lastSavedListenKey = '';
-            this.sections = [];
-            this.segments = [];
+            this.units = [];
+            this.audioSpans = [];
+            this.unitTimelines = new Map();
             this.researchEntries = [];
-            this.viewedSectionId = '';
+            this.viewedUnitId = '';
         }
         await this.storage.deleteBookCascade(id);
         await this.refreshLibrary();
@@ -4561,18 +4471,22 @@ class BooksController {
         }
     }
 
-    /** @param {AudioSegment} segment @param {string} [action] */
-    markReadingProgress(segment, action = 'read-position') {
+    /** @param {string} unitId @param {number} localCharOffset @param {string} [action] */
+    markReadingProgress(unitId, localCharOffset, action = 'read-position') {
         if (!this.currentBook || !this.storage) return;
-        this.currentBook.readingSectionId = segment.sectionId;
-        this.currentBook.readingCharOffset = segment.charStart;
+        const unit = this.units.find(u => u.id === unitId);
+        if (!unit) return;
+        const clampedLocal = Math.max(0, Math.min(unit.text.length, localCharOffset));
+        const globalOffset = unit.charStart + clampedLocal;
+        this.currentBook.readingUnitId = unit.id;
+        this.currentBook.readingCharOffset = globalOffset;
         this.currentBook.updatedAt = new Date().toISOString();
         if (!this.storageWiped) {
             void this.trackStorageWrite(this.storage.putBook(this.currentBook), 'reading progress');
         }
         if (action.startsWith('reader') || action === 'read-position') {
             const now = Date.now();
-            const wordOffset = this.estimateWordOffset(segment.charStart);
+            const wordOffset = this.estimateWordOffset(globalOffset);
             const readWords = Math.max(0, wordOffset - this.lastReadWordOffset);
             const readSec = this.lastReadHistoryAt ? Math.max(0, (now - this.lastReadHistoryAt) / 1000) : 0;
             this.lastReadWordOffset = wordOffset;
@@ -4590,13 +4504,16 @@ class BooksController {
      */
     recordHistory(action, detail, listenedSec = 0, readSec = 0, readWords = 0) {
         if (!this.storage || !this.currentBook) return;
-        const segment = this.getListeningSegment();
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        const unit = this.getListeningUnit();
+        const unitId = unit?.id || this.currentBook.readingUnitId || '';
+        const tl = unit ? this.unitTimelines.get(unit.id) : null;
         const now = new Date();
         const dateKey = this.dateKey(now);
-        const segmentId = segment?.id || '';
-        const positionSec = audio?.currentTime || this.currentBook.listeningOffsetSec || 0;
-        const durationSec = Number.isFinite(audio?.duration) ? audio.duration : segment?.durationSec || segment?.estimatedDurationSec || 0;
+        const charOffset = this.currentBook.listeningCharOffset || 0;
+        const positionSec = this.chapterSource?.timeline?.unitId === unitId
+            ? (this.chapterSource.currentTime || 0)
+            : (this.currentBook.listeningTimeSec || 0);
+        const durationSec = tl?.totalSec || unit?.estimatedDurationSec || 0;
 
         const latest = this.historyEntries[0];
         if (action === 'listen-progress'
@@ -4604,8 +4521,9 @@ class BooksController {
             && latest.action === 'listen-progress'
             && latest.bookId === this.currentBook.id
             && latest.dateKey === dateKey
-            && latest.segmentId === segmentId) {
+            && latest.unitId === unitId) {
             latest.timestamp = now.toISOString();
+            latest.charOffset = charOffset;
             latest.positionSec = positionSec;
             latest.durationSec = durationSec;
             latest.listenedSec = Math.round(((latest.listenedSec || 0) + listenedSec) * 1000) / 1000;
@@ -4624,9 +4542,8 @@ class BooksController {
             dateKey,
             timestamp: now.toISOString(),
             action,
-            segmentId,
-            sectionId: segment?.sectionId || this.currentBook.readingSectionId || '',
-            segmentIndex: segment?.segmentIndex ?? -1,
+            unitId,
+            charOffset,
             positionSec,
             durationSec,
             listenedSec,
@@ -4661,9 +4578,10 @@ class BooksController {
         summaryEl.innerHTML = dayRows.length ? dayRows.join('') : '<div>No history yet.</div>';
         listEl.innerHTML = this.historyEntries.slice(0, 120).map(entry => {
             const date = new Date(entry.timestamp);
-            const section = entry.sectionId ? this.getSectionTitle(entry.sectionId) : 'Book';
-            const segment = entry.segmentIndex >= 0 ? `part ${entry.segmentIndex + 1}` : '';
-            const line = `${date.toLocaleString()} · ${entry.action} · ${section} ${segment} · ${entry.detail}`;
+            const unit = entry.unitId ? this.units.find(u => u.id === entry.unitId) : null;
+            const unitLabel = unit ? this.getUnitLabel(unit) : 'Book';
+            const timeNote = entry.positionSec > 0 ? ` (${this.formatClock(entry.positionSec)})` : '';
+            const line = `${date.toLocaleString()} · ${entry.action} · ${unitLabel}${timeNote} · ${entry.detail}`;
             return `<div class="history-item" title="${escapeHtml(line)}">${escapeHtml(line)}</div>`;
         }).join('');
     }
@@ -4672,99 +4590,41 @@ class BooksController {
     // STATE QUERIES, LABELS & FORMATTERS
     // =========================================================================
 
-    /** @returns {AudioSegment | null} */
-    getListeningSegment() {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        const loadedId = audio?.dataset.segmentId || '';
-        if (loadedId) {
-            const loaded = this.getSegmentById(loadedId);
-            if (loaded) return loaded;
-        }
-        const savedId = this.currentBook?.listeningSegmentId || '';
-        if (savedId) {
-            const saved = this.getSegmentById(savedId);
-            if (saved) return saved;
-        }
-        return this.segments[0] || null;
+    getListeningUnitId() {
+        const savedId = this.currentBook?.listeningUnitId || '';
+        if (savedId && this.units.some(u => u.id === savedId)) return savedId;
+        return this.units[0]?.id || '';
     }
 
-    getListeningSegmentIndex() {
-        return this.getListeningSegment()?.segmentIndex ?? 0;
+    /** @returns {BookUnit | null} */
+    getListeningUnit() {
+        const id = this.getListeningUnitId();
+        return this.units.find(u => u.id === id) || this.units[0] || null;
     }
 
-    getListeningSectionId() {
-        return this.getListeningSegment()?.sectionId || this.sections[0]?.id || '';
+    getReadingUnitId() {
+        const saved = this.currentBook?.readingUnitId || '';
+        return this.units.some(unit => unit.id === saved) ? saved : (this.units[0]?.id || '');
     }
 
-    /** @param {string} sectionId */
-    isAudioLoadedInSection(sectionId) {
-        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
-        const loaded = this.getSegmentById(audio?.dataset.segmentId || '');
-        return Boolean(loaded && loaded.sectionId === sectionId);
+    /** @returns {BookUnit | null} */
+    getViewedUnit() {
+        return this.units.find(unit => unit.id === this.viewedUnitId) || this.units[0] || null;
     }
 
-    getReadingSectionId() {
-        const saved = this.currentBook?.readingSectionId || '';
-        return this.sections.some(section => section.id === saved) ? saved : (this.sections[0]?.id || '');
+    /** @param {string} unitId */
+    isUnitActivelyGenerating(unitId) {
+        return this.isGenerating && this.activeGenerationTarget?.unitId === unitId;
     }
 
-    /** @returns {BookSection | null} */
-    getViewedSection() {
-        return this.sections.find(section => section.id === this.viewedSectionId) || this.sections[0] || null;
+    /** @param {string} unitId */
+    isUnitQueued(unitId) {
+        return this.generationQueue.some(target => target.unitId === unitId);
     }
 
-    /** @param {string} sectionId */
-    getSectionAudioProgress(sectionId) {
-        const segments = this.segments.filter(segment => segment.sectionId === sectionId);
-        const totalSec = segments.reduce((sum, segment) => sum + (segment.durationSec || segment.estimatedDurationSec), 0);
-        const playable = segments.filter(segment => this.isSegmentPlayable(segment));
-        const generatedSec = playable.reduce((sum, segment) => sum + (segment.durationSec || segment.estimatedDurationSec), 0);
-        const percent = totalSec ? Math.min(100, Math.round(generatedSec / totalSec * 100)) : 0;
-        return { totalSec, generatedSec, percent, hasPlayable: playable.length > 0 };
-    }
-
-    /** @param {string} sectionId */
-    isSectionActivelyGenerating(sectionId) {
-        if (!this.generatingSegmentId) return false;
-        const seg = this.getSegmentById(this.generatingSegmentId);
-        return Boolean(seg && seg.sectionId === sectionId);
-    }
-
-    /** @param {string} sectionId */
-    isSectionGeneratingOrQueued(sectionId) {
-        if (this.isSectionActivelyGenerating(sectionId)) return true;
-        return this.generationQueue.some(id => this.getSegmentById(id)?.sectionId === sectionId);
-    }
-
-    /** @param {AudioSegment} segment */
-    replaceSegment(segment) {
-        const index = this.segments.findIndex(item => item.id === segment.id);
-        if (index !== -1) this.segments[index] = segment;
-    }
-
-    hasSplitChapters() {
-        return this.sections.some(section => this.segments.filter(segment => segment.sectionId === section.id).length > 1);
-    }
-
-    getAudioUnitTerms() {
-        return this.hasSplitChapters()
-            ? { singular: 'audio part', plural: 'audio parts' }
-            : { singular: 'chapter', plural: 'chapters' };
-    }
-
-    /** @param {string} id */
-    getSegmentById(id) {
-        return this.segments.find(segment => segment.id === id) || null;
-    }
-
-    /** @param {string} sectionId */
-    getSectionTitle(sectionId) {
-        return this.sections.find(section => section.id === sectionId)?.title || 'Section';
-    }
-
-    /** @param {BookSection} section */
-    getChapterLabel(section) {
-        return BooksParse.formatChapterLabel(section, this.inferredLabels);
+    /** @param {BookUnit} unit */
+    getUnitLabel(unit) {
+        return BooksParse.formatUnitLabel(unit, this.inferredLabels, this.units.length);
     }
 
     /** @param {BookRecord} book */
@@ -4782,30 +4642,6 @@ class BooksController {
     /** @param {BookRecord} book */
     isBookArchived(book) {
         return Boolean(book.archivedAt);
-    }
-
-    /** @param {AudioSegment | null | undefined} segment */
-    isSegmentPlayable(segment) {
-        return Boolean(segment?.blob);
-    }
-
-    /** @param {AudioSegment} segment */
-    isSegmentPending(segment) {
-        return !this.isSegmentPlayable(segment);
-    }
-
-    async recoverInterruptedGenerationStates() {
-        if (!this.storage) return;
-        let changed = false;
-        for (const segment of this.segments) {
-            if (segment.status !== 'generating' || this.isSegmentPlayable(segment)) continue;
-            segment.status = 'pending';
-            segment.error = '';
-            await this.storage.putSegmentMeta(segment);
-            this.replaceSegment(segment);
-            changed = true;
-        }
-        if (changed) this.log('info', 'Reset interrupted MP3 generations so missing audio can be filled');
     }
 
     /** @param {string} message */
@@ -4851,35 +4687,8 @@ class BooksController {
             || lower.includes('network request failed')
             || lower.includes('load failed')
             || lower.includes('browser is offline')
-            || lower.includes('could not reach api.openai.com')
+            || lower.includes('could not reach')
             || lower.includes('err_internet_disconnected');
-    }
-
-    /** @param {AudioSegment} segment */
-    async repairPlayableSegmentMetadata(segment) {
-        if (!this.isSegmentPlayable(segment)) return;
-        let changed = false;
-        if (segment.status !== 'done') {
-            segment.status = 'done';
-            segment.error = '';
-            changed = true;
-        }
-        if (!segment.audioSize && segment.blob) {
-            segment.audioSize = segment.blob.size;
-            changed = true;
-        }
-        if (!segment.generatedAt) {
-            segment.generatedAt = new Date().toISOString();
-            changed = true;
-        }
-        if (!segment.durationSec) {
-            segment.durationSec = segment.estimatedDurationSec;
-            changed = true;
-        }
-        if (changed && this.storage && !this.storageWiped) {
-            await this.trackStorageWrite(this.storage.putSegmentMeta(segment), 'audio part metadata');
-            this.replaceSegment(segment);
-        }
     }
 
     // =========================================================================
@@ -4894,7 +4703,7 @@ class BooksController {
     /** @param {boolean} [force] @returns {boolean} */
     saveCurrentBookProgress(force = false) {
         if (!this.storage || !this.currentBook || this.storageWiped) return false;
-        const key = `${this.currentBook.id}:${this.currentBook.listeningSegmentId}:${Math.floor(this.currentBook.listeningOffsetSec || 0)}`;
+        const key = `${this.currentBook.id}:${this.currentBook.listeningUnitId}:${Math.floor(this.currentBook.listeningCharOffset || 0)}`;
         if (!force && key === this.lastSavedListenKey) return false;
         this.lastSavedListenKey = key;
         this.currentBook.updatedAt = new Date().toISOString();
@@ -5046,7 +4855,7 @@ class BooksController {
         const dismissBtn = document.getElementById('rescueDismissBtn');
         if (!banner || !text) return;
         const openBook = this.hasOpenBookInWorkspace();
-        const hasOpenPlayable = openBook && this.segments.some(seg => this.isSegmentPlayable(seg));
+        const hasOpenPlayable = openBook && this.audioSpans.some(span => Boolean(span.blob));
         const hasOpenOriginal = openBook && Boolean(this.currentBookFile?.rawFile);
         text.textContent = message;
         if (restoreBtn) restoreBtn.hidden = !canRestore;
@@ -5089,51 +4898,36 @@ class BooksController {
         try {
             const book = { ...this.currentBook };
             const rawFile = await this.readFreshBlob(this.currentBookFile?.rawFile);
-            const legacyAudioBlob = await this.readFreshBlob(this.currentBookFile?.legacyAudioBlob);
             let unlinkedAudio = 0;
             let rescuedAudio = 0;
-            /** @type {AudioSegment[]} */
-            const rescuedSegments = [];
-            for (const segment of this.segments) {
-                if (!segment.blob) {
-                    rescuedSegments.push({ ...segment });
-                    continue;
-                }
-                const fresh = await this.readFreshBlob(segment.blob);
+            /** @type {AudioSpan[]} */
+            const rescuedSpans = [];
+            for (const span of this.audioSpans) {
+                if (!span.blob) continue;
+                const fresh = await this.readFreshBlob(span.blob);
                 if (fresh) {
-                    rescuedSegments.push({
-                        ...segment,
+                    rescuedSpans.push({
+                        ...span,
                         blob: fresh,
-                        audioSize: fresh.size,
-                        status: 'done',
-                        error: ''
+                        audioSize: fresh.size
                     });
                     rescuedAudio++;
                 } else {
-                    rescuedSegments.push({
-                        ...segment,
-                        blob: null,
-                        audioSize: 0,
-                        durationSec: 0,
-                        generatedAt: '',
-                        audioSettings: null,
-                        status: 'pending',
-                        error: ''
-                    });
                     unlinkedAudio++;
                 }
             }
-            const done = rescuedSegments.filter(seg => this.isSegmentPlayable(seg));
-            book.generatedSegmentCount = done.length;
-            book.generatedDurationSec = done.reduce((sum, seg) => sum + (seg.durationSec || seg.estimatedDurationSec), 0);
+            this.audioSpans = rescuedSpans;
+            this.recalculateBookTotalsState();
+            book.generatedDurationSec = this.bookTotals.generatedSec;
+            book.estimatedDurationSec = this.bookTotals.totalSec;
+            book.playedDurationSec = this.bookTotals.playedSec;
             book.updatedAt = new Date().toISOString();
             try {
                 await this.storage.restoreBookSnapshot({
                     book,
                     rawFile,
-                    legacyAudioBlob,
-                    sections: this.sections,
-                    segments: rescuedSegments,
+                    units: this.units,
+                    audioSpans: rescuedSpans,
                     history: this.historyEntries,
                     research: this.researchEntries
                 });
@@ -5142,10 +4936,7 @@ class BooksController {
                 return;
             }
             this.currentBook = book;
-            this.currentBookFile = (rawFile || legacyAudioBlob)
-                ? { bookId: book.id, rawFile, legacyAudioBlob }
-                : null;
-            this.segments = rescuedSegments;
+            this.currentBookFile = rawFile ? { bookId: book.id, rawFile } : null;
             this.storageWiped = false;
             this.lastStorageErrorKey = '';
             this.lastSavedListenKey = '';
@@ -5154,10 +4945,10 @@ class BooksController {
             await this.updateStorageEstimate();
             this.renderWorkspace();
             const lostNote = unlinkedAudio > 0
-                ? `; ${unlinkedAudio} audio part${unlinkedAudio === 1 ? '' : 's'} had already been unlinked by the browser and reset to pending`
+                ? `; ${unlinkedAudio} cached range(s) had already been unlinked by the browser`
                 : '';
             const originalNote = rawFile ? ' and original file' : '';
-            const summary = `Restored ${book.title} (${rescuedAudio} MP3 part${rescuedAudio === 1 ? '' : 's'}${originalNote})${lostNote}`;
+            const summary = `Restored ${book.title} (${this.formatDuration(book.generatedDurationSec)} audio${originalNote})${lostNote}`;
             this.updateStatus(summary);
             this.setPlayerNotice(summary, unlinkedAudio > 0 ? 'warn' : 'info');
             this.log(unlinkedAudio > 0 ? 'warn' : 'info', summary);
@@ -5171,16 +4962,16 @@ class BooksController {
 
     async rescueDownloadAudio() {
         if (!this.currentBook) return;
-        const playable = this.segments.filter(seg => this.isSegmentPlayable(seg));
-        if (playable.length === 0) {
-            await this.downloadCombinedSegments();
+        const ordered = await this.orderedBookSpans(this.currentBook.id);
+        if (ordered.length === 0) {
+            this.updateStatus('No generated audio available to download.');
             return;
         }
         /** @type {Blob[]} */
         const blobs = [];
         let unlinked = 0;
-        for (const seg of playable) {
-            const fresh = await this.readFreshBlob(seg.blob);
+        for (const span of ordered) {
+            const fresh = await this.readFreshBlob(span.blob);
             if (fresh) blobs.push(fresh);
             else unlinked++;
         }
@@ -5188,10 +4979,11 @@ class BooksController {
             this.updateStatus('Audio files were already unlinked by the browser and could not be read from memory.');
             return;
         }
-        this.downloadBlob(new Blob(blobs, { type: 'audio/mpeg' }), `${this.safeFilename(this.currentBook.title)}-rescued.mp3`);
+        const merged = await BooksTts.mergeMp3Blobs(blobs);
+        this.downloadBlob(merged, `${this.safeFilename(this.currentBook.title)}-rescued.mp3`);
         const msg = unlinked > 0
-            ? `Downloaded ${blobs.length} MP3 parts (${unlinked} already unlinked by browser)`
-            : `Downloaded ${blobs.length} MP3 parts from memory`;
+            ? `Downloaded ${this.formatFileSize(merged.size)} audio (${unlinked} unlinked section(s) skipped)`
+            : `Downloaded ${this.formatFileSize(merged.size)} audio from memory`;
         this.updateStatus(msg);
     }
 
@@ -5348,15 +5140,6 @@ class BooksController {
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-    }
-
-    /** @param {BookRecord} book @param {AudioSegment} segment */
-    segmentFilename(book, segment) {
-        const section = this.sections.find(item => item.id === segment.sectionId);
-        const chapterPart = section
-            ? `${String(section.spineIndex + 1).padStart(3, '0')}-${this.safeFilename(section.title).slice(0, 48)}`
-            : String(segment.segmentIndex + 1).padStart(4, '0');
-        return `${this.safeFilename(book.title)}-${chapterPart}-chunk-${String(segment.sectionSegmentIndex + 1).padStart(2, '0')}.mp3`;
     }
 
     /** @param {string} value */

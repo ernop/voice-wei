@@ -23,6 +23,12 @@
  * @property {string} description
  * @property {'curated' | 'api' | 'designed'} [source]
  *
+ * @typedef {Object} TtsSpanBudget
+ * @property {number} firstChars
+ * @property {number} steadyChars
+ * @property {number} maxChars
+ * @property {number} maxTokens
+ *
  * @typedef {Object} TtsProviderSpec
  * @property {TtsProviderId} id
  * @property {string} label
@@ -35,6 +41,7 @@
  * @property {string} keyPlaceholder
  * @property {'wav' | 'mp3' | 'pcm'} outputSource
  * @property {number} maxCharsPerRequest
+ * @property {TtsSpanBudget} spanBudget
  * @property {boolean} supportsVoiceDesign
  * @property {boolean} supportsCatalogFetch
  * @property {boolean} supportsCustomVoiceId
@@ -68,7 +75,8 @@ const TTS_PROVIDERS = [
         keyHint: 'Google AI Studio key (free tier available, no annual sub)',
         keyPlaceholder: 'AIza...',
         outputSource: 'wav',
-        maxCharsPerRequest: 4000,
+        maxCharsPerRequest: 4800,
+        spanBudget: { firstChars: 1400, steadyChars: 4200, maxChars: 4800, maxTokens: 2000 },
         supportsVoiceDesign: true,
         supportsCatalogFetch: true,
         supportsCustomVoiceId: true,
@@ -123,6 +131,7 @@ const TTS_PROVIDERS = [
         keyPlaceholder: 'sk_...',
         outputSource: 'mp3',
         maxCharsPerRequest: 4000,
+        spanBudget: { firstChars: 1200, steadyChars: 3400, maxChars: 4000, maxTokens: 1600 },
         supportsVoiceDesign: false,
         supportsCatalogFetch: true,
         supportsCustomVoiceId: true,
@@ -178,6 +187,7 @@ const TTS_PROVIDERS = [
         keyPlaceholder: 'Base64 Basic key...',
         outputSource: 'mp3',
         maxCharsPerRequest: 1800,
+        spanBudget: { firstChars: 1000, steadyChars: 1750, maxChars: 1800, maxTokens: 1200 },
         supportsVoiceDesign: false,
         supportsCatalogFetch: true,
         supportsCustomVoiceId: true,
@@ -224,6 +234,7 @@ const TTS_PROVIDERS = [
         keyPlaceholder: 'dg...',
         outputSource: 'mp3',
         maxCharsPerRequest: 1800,
+        spanBudget: { firstChars: 1000, steadyChars: 1750, maxChars: 1800, maxTokens: 1200 },
         supportsVoiceDesign: false,
         supportsCatalogFetch: false,
         supportsCustomVoiceId: true,
@@ -264,6 +275,7 @@ const TTS_PROVIDERS = [
         keyPlaceholder: 'sk_car_...',
         outputSource: 'mp3',
         maxCharsPerRequest: 3500,
+        spanBudget: { firstChars: 1200, steadyChars: 3200, maxChars: 3500, maxTokens: 1600 },
         supportsVoiceDesign: false,
         supportsCatalogFetch: true,
         supportsCustomVoiceId: true,
@@ -305,6 +317,7 @@ const TTS_PROVIDERS = [
         keyPlaceholder: '',
         outputSource: 'pcm',
         maxCharsPerRequest: 450,
+        spanBudget: { firstChars: 320, steadyChars: 440, maxChars: 450, maxTokens: 600 },
         supportsVoiceDesign: false,
         supportsCatalogFetch: false,
         supportsCustomVoiceId: false,
@@ -480,6 +493,22 @@ const BooksTts = (function () {
     }
 
     /**
+     * Engine-native synthesis span target sizes (`isFirst` uses a smaller slice
+     * for quick startup playback, then larger steady-state spans).
+     * @param {string} providerId
+     * @param {boolean} [isFirst]
+     */
+    function spanBudgetFor(providerId, isFirst = false) {
+        const provider = requireProvider(providerId);
+        const budget = provider.spanBudget;
+        return {
+            targetChars: isFirst ? budget.firstChars : budget.steadyChars,
+            maxChars: budget.maxChars,
+            maxTokens: budget.maxTokens
+        };
+    }
+
+    /**
      * @param {Partial<BooksSettings> | null | undefined} settings
      * @param {Record<string, TtsVoiceSpec[]>} [extraVoicesByProvider]
      * @returns {BooksSettings}
@@ -602,29 +631,26 @@ const BooksTts = (function () {
         return true;
     }
 
-    /** @param {AudioSegment} segment @param {BooksSettings} defaultSettings */
-    function estimateSegmentCost(segment, defaultSettings) {
-        const s = segment.audioSettings || defaultSettings;
-        const provider = findProvider(s?.provider);
-        if (!provider) {
-            const legacyModel = s?.model || '';
-            if (legacyModel === 'tts-1') return segment.text.length * 15 / 1000000;
-            if (legacyModel === 'tts-1-hd') return segment.text.length * 30 / 1000000;
-            const seconds = segment.durationSec || segment.estimatedDurationSec || 0;
-            return seconds / 60 * 0.015;
-        }
-        const model = modelFor(provider.id, s.model || provider.defaultModel);
-        if (model.costPerChar > 0) return segment.text.length * model.costPerChar;
-        if (model.costPerMinute > 0) {
-            const seconds = segment.durationSec || segment.estimatedDurationSec || 0;
-            return seconds / 60 * model.costPerMinute;
-        }
+    /**
+     * @param {number} charCount
+     * @param {number} durationSec
+     * @param {BooksSettings} settings
+     */
+    function estimateSpanCost(charCount, durationSec, settings) {
+        const provider = findProvider(settings?.provider);
+        if (!provider) return 0;
+        const model = modelFor(provider.id, settings.model || provider.defaultModel);
+        if (model.costPerChar > 0) return Math.max(0, charCount) * model.costPerChar;
+        if (model.costPerMinute > 0) return Math.max(0, durationSec) / 60 * model.costPerMinute;
         return 0;
     }
 
-    /** @param {AudioSegment[]} segments @param {BooksSettings} defaultSettings */
-    function estimateConversionCost(segments, defaultSettings) {
-        return segments.reduce((sum, segment) => sum + estimateSegmentCost(segment, defaultSettings), 0);
+    /** @param {AudioSpan[]} spans @param {BooksSettings} defaultSettings */
+    function estimateSpansCost(spans, defaultSettings) {
+        return spans.reduce((sum, span) => {
+            const charCount = Math.max(0, (span.charEnd || 0) - (span.charStart || 0));
+            return sum + estimateSpanCost(charCount, span.durationSec || 0, span.audioSettings || defaultSettings);
+        }, 0);
     }
 
     /**
@@ -875,6 +901,24 @@ const BooksTts = (function () {
         }
         const parts = chunks.map((chunk, index) => (index === 0 ? chunk : stripLeadingId3v2(chunk)));
         return new Blob(/** @type {BlobPart[]} */ (parts), { type: 'audio/mpeg' });
+    }
+
+    /**
+     * Merge ordered span MP3 Blobs into one contiguous audio/mpeg download,
+     * stripping redundant ID3v2 headers from subsequent spans.
+     * @param {Blob[]} blobs
+     * @returns {Promise<Blob>}
+     */
+    async function mergeMp3Blobs(blobs) {
+        if (!Array.isArray(blobs) || blobs.length === 0) {
+            throw new Error('No MP3 audio spans to merge');
+        }
+        /** @type {Uint8Array[]} */
+        const chunks = [];
+        for (const blob of blobs) {
+            chunks.push(new Uint8Array(await blob.arrayBuffer()));
+        }
+        return concatMp3ChunksToBlob(chunks);
     }
 
     /** @param {string} base64 */
@@ -1505,6 +1549,7 @@ const BooksTts = (function () {
         voiceFor,
         supportsInstructions,
         apiKeyProviderFor,
+        spanBudgetFor,
         normalizeSettings,
         effectiveVoiceId,
         narrationInstructions,
@@ -1512,8 +1557,9 @@ const BooksTts = (function () {
         formatSpeed,
         settingsSummary,
         settingsMatchForNarration,
-        estimateSegmentCost,
-        estimateConversionCost,
+        estimateSpanCost,
+        estimateSpansCost,
+        mergeMp3Blobs,
         extractOneMinuteExcerpt,
         splitForProvider,
         parseWavPcm16,

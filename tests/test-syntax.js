@@ -115,11 +115,11 @@ function collectJsFiles(dir, out) {
     }
     const ebookStorage = fs.readFileSync(path.join(ROOT, 'ebook-storage.js'), 'utf8');
     const hasBlobSeparation = /BOOK_FILE_STORE/.test(ebookStorage)
-        && /SEGMENT_AUDIO_STORE/.test(ebookStorage)
+        && /SPAN_AUDIO_STORE/.test(ebookStorage)
         && /assertMetadataHasNoBlobs/.test(ebookStorage);
     report.check('ebook-storage.js separates write-once Blobs and enforces Blob-free metadata', hasBlobSeparation);
     if (!hasBlobSeparation) {
-        report.errors.push('ebook-storage.js must keep BOOK_FILE_STORE, SEGMENT_AUDIO_STORE, and assertMetadataHasNoBlobs');
+        report.errors.push('ebook-storage.js must keep BOOK_FILE_STORE, SPAN_AUDIO_STORE, and assertMetadataHasNoBlobs');
     }
     const ebookController = fs.readFileSync(path.join(ROOT, 'ebook.js'), 'utf8');
     const hasFireAndForgetStorage = /\bvoid\s+this\.storage\./.test(ebookController);

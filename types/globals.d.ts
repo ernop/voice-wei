@@ -66,6 +66,8 @@ interface Window {
     BooksStorage?: typeof BooksStorage;
     BooksParse?: typeof BooksParse;
     BooksTts?: typeof BooksTts;
+    BooksTimeline?: typeof BooksTimeline;
+    BookChapterSource?: typeof BookChapterSource;
     BooksResearch?: typeof BooksResearch;
     PlayerAi?: typeof PlayerAi;
     PlayerPlaylist?: typeof PlayerPlaylist;

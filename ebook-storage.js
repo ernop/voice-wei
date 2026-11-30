@@ -1,127 +1,124 @@
 // @ts-check
-// Books storage: the IndexedDB database holding every saved book, its
-// write-once binary files/MP3s (kept out of frequently updated metadata stores),
-// reader sections, audio parts, listening history, and saved research.
+// Books storage: the IndexedDB database (schema v7) holding every saved book,
+// write-once binary files and MP3 spans (kept out of frequently updated
+// metadata stores), author-native book units, engine-generated audio spans,
+// listening history, and saved research.
 
 const EBOOK_DB_NAME = 'voice-wei-books';
-const EBOOK_DB_VERSION = 6;
+const EBOOK_DB_VERSION = 7;
 const BOOK_STORE = 'books';
 const BOOK_FILE_STORE = 'bookFiles';
-const SECTION_STORE = 'sections';
-const SEGMENT_STORE = 'segments';
-const SEGMENT_AUDIO_STORE = 'segmentAudio';
+const UNIT_STORE = 'units';
+const AUDIO_SPAN_STORE = 'audioSpans';
+const SPAN_AUDIO_STORE = 'spanAudio';
 const HISTORY_STORE = 'history';
 const RESEARCH_STORE = 'research';
 const HISTORY_STORE_CAP = 2000;
 
+/** @typedef {'chapter' | 'section' | 'page' | 'article' | 'book'} BookUnitKind */
+
 /**
- * @typedef {Object} BookRecord
- * @property {string} id
- * @property {number} schemaVersion
- * @property {number | undefined} audioPlanVersion
- * @property {string} title
- * @property {string} author
- * @property {string} format
- * @property {string} fileName
- * @property {string} fileType
- * @property {number} fileSize
- * @property {number} sectionCount
- * @property {number} segmentCount
- * @property {number} generatedSegmentCount
- * @property {number} wordCount
- * @property {number} charCount
- * @property {number} estimatedDurationSec
- * @property {number} generatedDurationSec
- * @property {string} createdAt
- * @property {string} updatedAt
- * @property {string} lastOpenedAt
- * @property {string} [archivedAt]
- * @property {string} readingSectionId
- * @property {number} readingCharOffset
- * @property {string} listeningSegmentId
- * @property {number} listeningOffsetSec
- * @property {number | undefined} legacyAudioSize
- * @property {string} [contentOrigin]
- * @property {string} [sourceUrl]
- * @property {string} [sourceRequestedUrl]
- * @property {string} [lastFetchedAt]
- * @property {string[]} [sourcePageUrls]
- * @property {boolean} [narrateWhenOpen] Opening the book narrates every part
- *   that has no audio yet. A Books link sets it; deleting the book's audio
- *   clears it. Books saved before links existed lack it and are not narrated.
+ * @typedef {Object} BookUnitMarker
+ * @property {number} charOffset
+ * @property {string} label
  */
 
 /**
- * @typedef {Object} BookFileRecord
- * @property {string} bookId
- * @property {Blob | null} rawFile
- * @property {Blob | null} legacyAudioBlob
- */
-
-/**
- * @typedef {Object} BookSection
+ * @typedef {Object} BookUnit
  * @property {string} key
  * @property {string} bookId
  * @property {string} id
- * @property {number} spineIndex
+ * @property {number} orderIndex
+ * @property {BookUnitKind} kind
  * @property {string} title
  * @property {string} text
  * @property {string} html
  * @property {number} charStart
  * @property {number} charEnd
  * @property {number} wordCount
+ * @property {number} estimatedDurationSec
+ * @property {BookUnitMarker[]} markers
  */
 
-/** @typedef {'pending' | 'generating' | 'done' | 'error'} SegmentStatus */
-
 /**
- * @typedef {Object} AudioSegment
+ * @typedef {Object} AudioSpan
  * @property {string} key
  * @property {string} bookId
  * @property {string} id
- * @property {string} sectionId
- * @property {number} segmentIndex
- * @property {number} sectionSegmentIndex
+ * @property {string} unitId
  * @property {number} charStart
  * @property {number} charEnd
- * @property {string} text
  * @property {number} wordCount
- * @property {number} estimatedDurationSec
- * @property {SegmentStatus} status
+ * @property {number} durationSec
+ * @property {boolean} durationVerified
+ * @property {number} audioSize
+ * @property {string} generatedAt
+ * @property {BooksSettings} audioSettings
  * @property {Blob | null} blob
- * @property {number} audioSize
- * @property {number} durationSec
- * @property {string} generatedAt
- * @property {BooksSettings | null} audioSettings
- * @property {string} error
  */
 
 /**
- * @typedef {Object} StoredAudioSegment
+ * @typedef {Object} StoredAudioSpan
  * @property {string} key
  * @property {string} bookId
  * @property {string} id
- * @property {string} sectionId
- * @property {number} segmentIndex
- * @property {number} sectionSegmentIndex
+ * @property {string} unitId
  * @property {number} charStart
  * @property {number} charEnd
- * @property {string} text
  * @property {number} wordCount
- * @property {number} estimatedDurationSec
- * @property {SegmentStatus} status
- * @property {number} audioSize
  * @property {number} durationSec
+ * @property {boolean} durationVerified
+ * @property {number} audioSize
  * @property {string} generatedAt
- * @property {BooksSettings | null} audioSettings
- * @property {string} error
+ * @property {BooksSettings} audioSettings
  */
 
 /**
- * @typedef {Object} SegmentAudioRecord
+ * @typedef {Object} SpanAudioRecord
  * @property {string} key
  * @property {string} bookId
  * @property {Blob} blob
+ */
+
+/**
+ * @typedef {Object} BookRecord
+ * @property {string} id
+ * @property {number} schemaVersion
+ * @property {string} title
+ * @property {string} author
+ * @property {string} format
+ * @property {string} fileName
+ * @property {string} fileType
+ * @property {number} fileSize
+ * @property {number} unitCount
+ * @property {BookUnitKind} unitKind
+ * @property {number} wordCount
+ * @property {number} charCount
+ * @property {number} estimatedDurationSec
+ * @property {number} generatedDurationSec
+ * @property {number} playedDurationSec
+ * @property {string} createdAt
+ * @property {string} updatedAt
+ * @property {string} lastOpenedAt
+ * @property {string} [archivedAt]
+ * @property {string} readingUnitId
+ * @property {number} readingCharOffset
+ * @property {string} listeningUnitId
+ * @property {number} listeningCharOffset
+ * @property {number} listeningTimeSec
+ * @property {string} [contentOrigin]
+ * @property {string} [sourceUrl]
+ * @property {string} [sourceRequestedUrl]
+ * @property {string} [lastFetchedAt]
+ * @property {string[]} [sourcePageUrls]
+ * @property {boolean} [narrateWhenOpen] Opening the book narrates ungenerated
+ *   ranges automatically. A Books link sets it; Delete all audio clears it.
+ */
+
+/**
+ * @typedef {Object} BookFileRecord
+ * @property {string} bookId
+ * @property {Blob | null} rawFile
  */
 
 /**
@@ -131,9 +128,8 @@ const HISTORY_STORE_CAP = 2000;
  * @property {string} dateKey
  * @property {string} timestamp
  * @property {string} action
- * @property {string} segmentId
- * @property {string} sectionId
- * @property {number} segmentIndex
+ * @property {string} unitId
+ * @property {number} charOffset
  * @property {number} positionSec
  * @property {number} durationSec
  * @property {number} listenedSec
@@ -146,8 +142,9 @@ const HISTORY_STORE_CAP = 2000;
  * @typedef {Object} AiResearchRecord
  * @property {string} id
  * @property {string} bookId
- * @property {string} sectionId
- * @property {string} segmentId
+ * @property {string} unitId
+ * @property {number} charOffset
+ * @property {number} timeSec
  * @property {string} timestamp
  * @property {string} question
  * @property {string} answer
@@ -187,21 +184,20 @@ function toStoredBookRecord(book) {
     /** @type {any} */
     const clean = { ...book };
     delete clean.rawFile;
-    delete clean.legacyAudioBlob;
     delete clean.audioBlob;
     assertMetadataHasNoBlobs(clean, BOOK_STORE);
     return clean;
 }
 
 /**
- * @param {AudioSegment | StoredAudioSegment | Record<string, any>} segment
- * @returns {StoredAudioSegment}
+ * @param {AudioSpan | StoredAudioSpan | Record<string, any>} span
+ * @returns {StoredAudioSpan}
  */
-function toStoredSegmentRecord(segment) {
+function toStoredAudioSpanRecord(span) {
     /** @type {any} */
-    const clean = { ...segment };
+    const clean = { ...span };
     delete clean.blob;
-    assertMetadataHasNoBlobs(clean, SEGMENT_STORE);
+    assertMetadataHasNoBlobs(clean, AUDIO_SPAN_STORE);
     return clean;
 }
 
@@ -259,6 +255,13 @@ class BooksStorage {
             const request = indexedDB.open(EBOOK_DB_NAME, EBOOK_DB_VERSION);
             request.onupgradeneeded = event => {
                 const db = request.result;
+                // Clean v7 schema: remove pre-v7 stores so legacy chunk plans/audio
+                // never mix with author-native units and character-span audio.
+                if (event.oldVersion > 0 && event.oldVersion < 7) {
+                    for (const name of Array.from(db.objectStoreNames)) {
+                        db.deleteObjectStore(name);
+                    }
+                }
                 if (!db.objectStoreNames.contains(BOOK_STORE)) {
                     const books = db.createObjectStore(BOOK_STORE, { keyPath: 'id' });
                     books.createIndex('updatedAt', 'updatedAt');
@@ -267,21 +270,19 @@ class BooksStorage {
                 if (!db.objectStoreNames.contains(BOOK_FILE_STORE)) {
                     db.createObjectStore(BOOK_FILE_STORE, { keyPath: 'bookId' });
                 }
-                if (!db.objectStoreNames.contains(SECTION_STORE)) {
-                    const sections = db.createObjectStore(SECTION_STORE, { keyPath: 'key' });
-                    sections.createIndex('bookId', 'bookId');
-                    sections.createIndex('bookSpine', ['bookId', 'spineIndex']);
+                if (!db.objectStoreNames.contains(UNIT_STORE)) {
+                    const units = db.createObjectStore(UNIT_STORE, { keyPath: 'key' });
+                    units.createIndex('bookId', 'bookId');
+                    units.createIndex('bookOrder', ['bookId', 'orderIndex']);
                 }
-                if (!db.objectStoreNames.contains(SEGMENT_STORE)) {
-                    const segments = db.createObjectStore(SEGMENT_STORE, { keyPath: 'key' });
-                    segments.createIndex('bookId', 'bookId');
-                    segments.createIndex('bookSegment', ['bookId', 'segmentIndex']);
-                    segments.createIndex('bookSection', ['bookId', 'sectionId']);
-                    segments.createIndex('bookStatus', ['bookId', 'status']);
+                if (!db.objectStoreNames.contains(AUDIO_SPAN_STORE)) {
+                    const spans = db.createObjectStore(AUDIO_SPAN_STORE, { keyPath: 'key' });
+                    spans.createIndex('bookId', 'bookId');
+                    spans.createIndex('bookUnit', ['bookId', 'unitId']);
                 }
-                if (!db.objectStoreNames.contains(SEGMENT_AUDIO_STORE)) {
-                    const segmentAudio = db.createObjectStore(SEGMENT_AUDIO_STORE, { keyPath: 'key' });
-                    segmentAudio.createIndex('bookId', 'bookId');
+                if (!db.objectStoreNames.contains(SPAN_AUDIO_STORE)) {
+                    const spanAudio = db.createObjectStore(SPAN_AUDIO_STORE, { keyPath: 'key' });
+                    spanAudio.createIndex('bookId', 'bookId');
                 }
                 if (!db.objectStoreNames.contains(HISTORY_STORE)) {
                     const history = db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
@@ -293,47 +294,6 @@ class BooksStorage {
                     const research = db.createObjectStore(RESEARCH_STORE, { keyPath: 'id' });
                     research.createIndex('bookId', 'bookId');
                     research.createIndex('timestamp', 'timestamp');
-                }
-
-                if (event.oldVersion > 0 && event.oldVersion < 6 && request.transaction) {
-                    const tx = request.transaction;
-                    const bookStore = tx.objectStore(BOOK_STORE);
-                    const bookFileStore = tx.objectStore(BOOK_FILE_STORE);
-                    const bookCursorReq = bookStore.openCursor();
-                    bookCursorReq.onsuccess = () => {
-                        const cursor = bookCursorReq.result;
-                        if (!cursor) return;
-                        const record = /** @type {any} */ (cursor.value);
-                        const rawFile = typeof Blob !== 'undefined' && record.rawFile instanceof Blob ? record.rawFile : null;
-                        const legacyAudioBlob = typeof Blob !== 'undefined' && record.legacyAudioBlob instanceof Blob
-                            ? record.legacyAudioBlob
-                            : (typeof Blob !== 'undefined' && record.audioBlob instanceof Blob ? record.audioBlob : null);
-                        if (rawFile || legacyAudioBlob) {
-                            bookFileStore.put({ bookId: record.id, rawFile, legacyAudioBlob });
-                        }
-                        const clean = toStoredBookRecord(record);
-                        if (rawFile && !clean.fileSize) clean.fileSize = rawFile.size;
-                        if (legacyAudioBlob && !clean.legacyAudioSize) clean.legacyAudioSize = legacyAudioBlob.size;
-                        cursor.update(clean);
-                        cursor.continue();
-                    };
-
-                    const segStore = tx.objectStore(SEGMENT_STORE);
-                    const segAudioStore = tx.objectStore(SEGMENT_AUDIO_STORE);
-                    const segCursorReq = segStore.openCursor();
-                    segCursorReq.onsuccess = () => {
-                        const cursor = segCursorReq.result;
-                        if (!cursor) return;
-                        const record = /** @type {any} */ (cursor.value);
-                        const blob = typeof Blob !== 'undefined' && record.blob instanceof Blob ? record.blob : null;
-                        if (blob) {
-                            segAudioStore.put({ key: record.key, bookId: record.bookId, blob });
-                        }
-                        const clean = toStoredSegmentRecord(record);
-                        if (blob && !clean.audioSize) clean.audioSize = blob.size;
-                        cursor.update(clean);
-                        cursor.continue();
-                    };
                 }
             };
             request.onsuccess = () => {
@@ -440,8 +400,7 @@ class BooksStorage {
 
     /** @param {BookRecord} book */
     async putBook(book) {
-        const clean = toStoredBookRecord(book);
-        await this.put(BOOK_STORE, clean);
+        await this.put(BOOK_STORE, toStoredBookRecord(book));
     }
 
     /** @param {string} id */
@@ -455,79 +414,50 @@ class BooksStorage {
         return books;
     }
 
-    /**
-     * @param {string} bookId
-     * @param {Blob | null} rawFile
-     * @param {Blob | null} [legacyAudioBlob]
-     */
-    async putBookFile(bookId, rawFile, legacyAudioBlob = null) {
-        await this.put(BOOK_FILE_STORE, {
-            bookId,
-            rawFile: rawFile || null,
-            legacyAudioBlob: legacyAudioBlob || null
-        });
-    }
-
     /** @param {string} bookId @returns {Promise<BookFileRecord | null>} */
     async getBookFile(bookId) {
         return /** @type {Promise<BookFileRecord | null>} */ (this.get(BOOK_FILE_STORE, bookId));
     }
 
     /**
-     * Persist a newly imported book atomically across metadata, write-once binary
-     * files, sections, and planned audio parts.
-     * @param {{ book: BookRecord, rawFile?: Blob | null, legacyAudioBlob?: Blob | null, sections: BookSection[], segments: AudioSegment[] }} payload
+     * Persist a newly imported book atomically across metadata, original file,
+     * and author-native units (zero import-time audio chunking).
+     * @param {{ book: BookRecord, rawFile?: Blob | null, units: BookUnit[] }} payload
      */
-    async saveNewBook({ book, rawFile = null, legacyAudioBlob = null, sections, segments }) {
+    async saveNewBook({ book, rawFile = null, units }) {
         const cleanBook = toStoredBookRecord(book);
-        const stores = [BOOK_STORE, BOOK_FILE_STORE, SECTION_STORE, SEGMENT_STORE, SEGMENT_AUDIO_STORE];
+        const stores = [BOOK_STORE, BOOK_FILE_STORE, UNIT_STORE];
         await this.runTransaction(stores, 'readwrite', tx => {
             tx.objectStore(BOOK_STORE).put(cleanBook);
-            if (rawFile || legacyAudioBlob) {
-                tx.objectStore(BOOK_FILE_STORE).put({
-                    bookId: cleanBook.id,
-                    rawFile: rawFile || null,
-                    legacyAudioBlob: legacyAudioBlob || null
-                });
+            if (rawFile) {
+                tx.objectStore(BOOK_FILE_STORE).put({ bookId: cleanBook.id, rawFile });
             }
-            const sectionStore = tx.objectStore(SECTION_STORE);
-            for (const section of sections) sectionStore.put(section);
-            const segmentStore = tx.objectStore(SEGMENT_STORE);
-            const audioStore = tx.objectStore(SEGMENT_AUDIO_STORE);
-            for (const segment of segments) {
-                segmentStore.put(toStoredSegmentRecord(segment));
-                if (segment.blob) {
-                    audioStore.put({ key: segment.key, bookId: segment.bookId, blob: segment.blob });
-                }
-            }
+            const unitStore = tx.objectStore(UNIT_STORE);
+            for (const unit of units) unitStore.put(unit);
         });
     }
 
     /**
-     * Restore a complete in-memory book (original file, sections, parts, MP3s,
-     * history, research) in one atomic transaction after storage eviction.
-     * @param {{ book: BookRecord, rawFile?: Blob | null, legacyAudioBlob?: Blob | null, sections: BookSection[], segments: AudioSegment[], history?: BookHistoryEntry[], research?: AiResearchRecord[] }} snapshot
+     * Restore a complete in-memory book (original file, units, generated spans
+     * and MP3 blobs, history, research) in one atomic transaction after eviction.
+     * @param {{ book: BookRecord, rawFile?: Blob | null, units: BookUnit[], audioSpans?: AudioSpan[], history?: BookHistoryEntry[], research?: AiResearchRecord[] }} snapshot
      */
-    async restoreBookSnapshot({ book, rawFile = null, legacyAudioBlob = null, sections, segments, history = [], research = [] }) {
+    async restoreBookSnapshot({ book, rawFile = null, units, audioSpans = [], history = [], research = [] }) {
         const cleanBook = toStoredBookRecord(book);
-        const stores = [BOOK_STORE, BOOK_FILE_STORE, SECTION_STORE, SEGMENT_STORE, SEGMENT_AUDIO_STORE, HISTORY_STORE, RESEARCH_STORE];
+        const stores = [BOOK_STORE, BOOK_FILE_STORE, UNIT_STORE, AUDIO_SPAN_STORE, SPAN_AUDIO_STORE, HISTORY_STORE, RESEARCH_STORE];
         await this.runTransaction(stores, 'readwrite', tx => {
             tx.objectStore(BOOK_STORE).put(cleanBook);
-            if (rawFile || legacyAudioBlob) {
-                tx.objectStore(BOOK_FILE_STORE).put({
-                    bookId: cleanBook.id,
-                    rawFile: rawFile || null,
-                    legacyAudioBlob: legacyAudioBlob || null
-                });
+            if (rawFile) {
+                tx.objectStore(BOOK_FILE_STORE).put({ bookId: cleanBook.id, rawFile });
             }
-            const sectionStore = tx.objectStore(SECTION_STORE);
-            for (const section of sections) sectionStore.put(section);
-            const segmentStore = tx.objectStore(SEGMENT_STORE);
-            const audioStore = tx.objectStore(SEGMENT_AUDIO_STORE);
-            for (const segment of segments) {
-                segmentStore.put(toStoredSegmentRecord(segment));
-                if (segment.blob) {
-                    audioStore.put({ key: segment.key, bookId: segment.bookId, blob: segment.blob });
+            const unitStore = tx.objectStore(UNIT_STORE);
+            for (const unit of units) unitStore.put(unit);
+            const spanStore = tx.objectStore(AUDIO_SPAN_STORE);
+            const audioStore = tx.objectStore(SPAN_AUDIO_STORE);
+            for (const span of audioSpans) {
+                spanStore.put(toStoredAudioSpanRecord(span));
+                if (span.blob) {
+                    audioStore.put({ key: span.key, bookId: span.bookId, blob: span.blob });
                 }
             }
             const historyStore = tx.objectStore(HISTORY_STORE);
@@ -537,211 +467,46 @@ class BooksStorage {
         });
     }
 
-    /** @param {BookSection[]} sections */
-    async putSections(sections) {
-        await this.putBatch(SECTION_STORE, sections);
-    }
-
-    /** @param {AudioSegment[]} segments */
-    async putSegments(segments) {
-        if (segments.length === 0) return;
-        await this.runTransaction([SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readwrite', tx => {
-            const segmentStore = tx.objectStore(SEGMENT_STORE);
-            const audioStore = tx.objectStore(SEGMENT_AUDIO_STORE);
-            for (const segment of segments) {
-                segmentStore.put(toStoredSegmentRecord(segment));
-                if (segment.blob) {
-                    audioStore.put({ key: segment.key, bookId: segment.bookId, blob: segment.blob });
-                }
-            }
-        });
-    }
-
-    /** @param {string} storeName @param {any[]} values */
-    async putBatch(storeName, values) {
-        if (values.length === 0) return;
-        await this.runTransaction(storeName, 'readwrite', tx => {
-            const store = tx.objectStore(storeName);
-            for (const value of values) store.put(value);
-        });
-    }
-
-    /**
-     * Save only segment metadata (duration, status, error); never touches the
-     * write-once MP3 blob store.
-     * @param {AudioSegment} segment
-     */
-    async putSegmentMeta(segment) {
-        const clean = toStoredSegmentRecord(segment);
-        await this.put(SEGMENT_STORE, clean);
-    }
-
-    /**
-     * Atomically persist a newly generated MP3 blob and its segment metadata.
-     * @param {AudioSegment} segment
-     * @param {Blob} blob
-     */
-    async saveSegmentAudio(segment, blob) {
-        const clean = toStoredSegmentRecord(segment);
-        await this.runTransaction([SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readwrite', tx => {
-            tx.objectStore(SEGMENT_STORE).put(clean);
-            tx.objectStore(SEGMENT_AUDIO_STORE).put({ key: clean.key, bookId: clean.bookId, blob });
-        });
-    }
-
-    /**
-     * Atomically reset a segment to pending and delete its MP3 blob.
-     * @param {AudioSegment} segment
-     */
-    async clearSegmentAudio(segment) {
-        const clean = toStoredSegmentRecord(segment);
-        await this.runTransaction([SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readwrite', tx => {
-            tx.objectStore(SEGMENT_STORE).put(clean);
-            tx.objectStore(SEGMENT_AUDIO_STORE).delete(clean.key);
-        });
-    }
-
-    /**
-     * Atomically clear all generated MP3 blobs for a book and reset its parts
-     * without rewriting rawFile in bookFiles.
-     * @param {string} bookId
-     * @param {BookRecord} updatedBook
-     */
-    async clearBookAudio(bookId, updatedBook) {
-        const cleanBook = toStoredBookRecord(updatedBook);
-        await this.runTransaction([BOOK_STORE, BOOK_FILE_STORE, SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readwrite', tx => {
-            tx.objectStore(BOOK_STORE).put(cleanBook);
-            const segAudioStore = tx.objectStore(SEGMENT_AUDIO_STORE);
-            const audioKeysReq = segAudioStore.index('bookId').getAllKeys(bookId);
-            const segStore = tx.objectStore(SEGMENT_STORE);
-            const segReq = segStore.index('bookId').getAll(bookId);
-
-            /** @type {Set<string>} */
-            const audioKeys = new Set();
-            let keysReady = false;
-            let segsReady = false;
-            const maybeResetSegments = () => {
-                if (!keysReady || !segsReady) return;
-                for (const seg of /** @type {StoredAudioSegment[]} */ (segReq.result || [])) {
-                    if (seg.status !== 'pending' || seg.audioSize > 0 || seg.durationSec > 0 || seg.generatedAt || seg.audioSettings || audioKeys.has(seg.key)) {
-                        segStore.put(toStoredSegmentRecord({
-                            ...seg,
-                            status: 'pending',
-                            audioSize: 0,
-                            durationSec: 0,
-                            generatedAt: '',
-                            audioSettings: null,
-                            error: ''
-                        }));
-                    }
-                }
-            };
-
-            audioKeysReq.onsuccess = () => {
-                for (const key of audioKeysReq.result || []) {
-                    audioKeys.add(String(key));
-                    segAudioStore.delete(key);
-                }
-                keysReady = true;
-                maybeResetSegments();
-            };
-            segReq.onsuccess = () => {
-                segsReady = true;
-                maybeResetSegments();
-            };
-
-            const bookFileStore = tx.objectStore(BOOK_FILE_STORE);
-            const fileReq = bookFileStore.get(bookId);
-            fileReq.onsuccess = () => {
-                const fileRecord = /** @type {BookFileRecord | undefined} */ (fileReq.result);
-                if (fileRecord && fileRecord.legacyAudioBlob) {
-                    bookFileStore.put({
-                        bookId,
-                        rawFile: fileRecord.rawFile || null,
-                        legacyAudioBlob: null
-                    });
-                }
-            };
-        });
-    }
-
-    /** @param {string} key @returns {Promise<AudioSegment | null>} */
-    async getSegment(key) {
-        return this.runTransaction([SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readonly', (tx, setResult) => {
-            /** @type {StoredAudioSegment | null} */
-            let segment = null;
-            /** @type {SegmentAudioRecord | null} */
-            let audio = null;
-            let gotSegment = false;
-            let gotAudio = false;
-            const finish = () => {
-                if (!gotSegment || !gotAudio) return;
-                setResult(segment ? { ...segment, blob: audio?.blob || null } : null);
-            };
-            const segReq = tx.objectStore(SEGMENT_STORE).get(key);
-            segReq.onsuccess = () => {
-                segment = segReq.result || null;
-                gotSegment = true;
-                finish();
-            };
-            const audioReq = tx.objectStore(SEGMENT_AUDIO_STORE).get(key);
-            audioReq.onsuccess = () => {
-                audio = audioReq.result || null;
-                gotAudio = true;
-                finish();
-            };
-        });
-    }
-
     /** @param {string} bookId */
-    async getSections(bookId) {
-        const sections = await /** @type {Promise<BookSection[]>} */ (this.getAllByIndex(SECTION_STORE, 'bookId', bookId));
-        sections.sort((a, b) => a.spineIndex - b.spineIndex);
-        return sections;
+    async getUnits(bookId) {
+        const units = await /** @type {Promise<BookUnit[]>} */ (this.getAllByIndex(UNIT_STORE, 'bookId', bookId));
+        units.sort((a, b) => a.orderIndex - b.orderIndex);
+        return units;
     }
 
-    /** @param {string} bookId @param {BookSection[]} sections */
-    async replaceSections(bookId, sections) {
-        await this.runTransaction(SECTION_STORE, 'readwrite', tx => {
-            const sectionStore = tx.objectStore(SECTION_STORE);
-            const keysReq = sectionStore.index('bookId').getAllKeys(bookId);
-            keysReq.onsuccess = () => {
-                for (const key of keysReq.result || []) sectionStore.delete(key);
-                for (const section of sections) sectionStore.put(section);
-            };
-        });
-    }
-
-    /** @param {string} bookId @returns {Promise<AudioSegment[]>} */
-    async getSegments(bookId) {
-        return this.runTransaction([SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readonly', (tx, setResult) => {
-            /** @type {StoredAudioSegment[]} */
-            let segments = [];
-            /** @type {SegmentAudioRecord[]} */
+    /** @param {string} bookId @returns {Promise<AudioSpan[]>} */
+    async getAudioSpans(bookId) {
+        return this.runTransaction([AUDIO_SPAN_STORE, SPAN_AUDIO_STORE], 'readonly', (tx, setResult) => {
+            /** @type {StoredAudioSpan[]} */
+            let spans = [];
+            /** @type {SpanAudioRecord[]} */
             let audioRecords = [];
-            let gotSegments = false;
+            let gotSpans = false;
             let gotAudio = false;
             const finish = () => {
-                if (!gotSegments || !gotAudio) return;
+                if (!gotSpans || !gotAudio) return;
                 /** @type {Map<string, Blob>} */
                 const audioByKey = new Map();
                 for (const record of audioRecords) {
                     if (record?.blob) audioByKey.set(record.key, record.blob);
                 }
-                const hydrated = segments.map(segment => ({
-                    ...segment,
-                    blob: audioByKey.get(segment.key) || null
-                }));
-                hydrated.sort((a, b) => a.segmentIndex - b.segmentIndex);
+                /** @type {AudioSpan[]} */
+                const hydrated = [];
+                for (const span of spans) {
+                    const blob = audioByKey.get(span.key) || null;
+                    if (!blob) continue;
+                    hydrated.push({ ...span, blob });
+                }
+                hydrated.sort((a, b) => a.unitId.localeCompare(b.unitId) || (a.charStart - b.charStart));
                 setResult(hydrated);
             };
-            const segReq = tx.objectStore(SEGMENT_STORE).index('bookId').getAll(bookId);
-            segReq.onsuccess = () => {
-                segments = segReq.result || [];
-                gotSegments = true;
+            const spanReq = tx.objectStore(AUDIO_SPAN_STORE).index('bookId').getAll(bookId);
+            spanReq.onsuccess = () => {
+                spans = spanReq.result || [];
+                gotSpans = true;
                 finish();
             };
-            const audioReq = tx.objectStore(SEGMENT_AUDIO_STORE).index('bookId').getAll(bookId);
+            const audioReq = tx.objectStore(SPAN_AUDIO_STORE).index('bookId').getAll(bookId);
             audioReq.onsuccess = () => {
                 audioRecords = audioReq.result || [];
                 gotAudio = true;
@@ -750,43 +515,73 @@ class BooksStorage {
         });
     }
 
-    /** @param {BookRecord} book @param {BookSection[]} sections @param {AudioSegment[]} segments */
-    async replaceBookContent(book, sections, segments) {
-        const cleanBook = toStoredBookRecord(book);
-        await this.runTransaction([BOOK_STORE, SECTION_STORE, SEGMENT_STORE, SEGMENT_AUDIO_STORE], 'readwrite', tx => {
-            const sectionStore = tx.objectStore(SECTION_STORE);
-            const segmentStore = tx.objectStore(SEGMENT_STORE);
-            const audioStore = tx.objectStore(SEGMENT_AUDIO_STORE);
-            const sectionKeys = sectionStore.index('bookId').getAllKeys(cleanBook.id);
-            const segmentKeys = segmentStore.index('bookId').getAllKeys(cleanBook.id);
-            const audioKeys = audioStore.index('bookId').getAllKeys(cleanBook.id);
-            sectionKeys.onsuccess = () => {
-                for (const key of sectionKeys.result || []) sectionStore.delete(key);
-                for (const section of sections) sectionStore.put(section);
-            };
-            segmentKeys.onsuccess = () => {
-                for (const key of segmentKeys.result || []) segmentStore.delete(key);
-                for (const segment of segments) segmentStore.put(toStoredSegmentRecord(segment));
-            };
-            audioKeys.onsuccess = () => {
-                for (const key of audioKeys.result || []) audioStore.delete(key);
-                for (const segment of segments) {
-                    if (segment.blob) {
-                        audioStore.put({ key: segment.key, bookId: segment.bookId, blob: segment.blob });
-                    }
+    /**
+     * Save decoded MP3 duration/metadata without rewriting the write-once MP3 blob.
+     * @param {AudioSpan} span
+     */
+    async putAudioSpanMeta(span) {
+        await this.put(AUDIO_SPAN_STORE, toStoredAudioSpanRecord(span));
+    }
+
+    /**
+     * Atomically persist a newly generated MP3 blob and its character-span metadata.
+     * @param {AudioSpan} span
+     * @param {Blob} blob
+     */
+    async saveAudioSpan(span, blob) {
+        const clean = toStoredAudioSpanRecord(span);
+        await this.runTransaction([AUDIO_SPAN_STORE, SPAN_AUDIO_STORE], 'readwrite', tx => {
+            tx.objectStore(AUDIO_SPAN_STORE).put(clean);
+            tx.objectStore(SPAN_AUDIO_STORE).put({ key: clean.key, bookId: clean.bookId, blob });
+        });
+    }
+
+    /**
+     * Atomically delete all generated audio spans + blobs for a single unit.
+     * @param {string} bookId
+     * @param {string} unitId
+     */
+    async clearUnitAudio(bookId, unitId) {
+        await this.runTransaction([AUDIO_SPAN_STORE, SPAN_AUDIO_STORE], 'readwrite', tx => {
+            const spanStore = tx.objectStore(AUDIO_SPAN_STORE);
+            const audioStore = tx.objectStore(SPAN_AUDIO_STORE);
+            const req = spanStore.index('bookUnit').getAllKeys([bookId, unitId]);
+            req.onsuccess = () => {
+                for (const key of req.result || []) {
+                    spanStore.delete(key);
+                    audioStore.delete(key);
                 }
             };
+        });
+    }
+
+    /**
+     * Atomically clear all generated audio spans + blobs for a book without
+     * rewriting rawFile in bookFiles.
+     * @param {string} bookId
+     * @param {BookRecord} updatedBook
+     */
+    async clearBookAudio(bookId, updatedBook) {
+        const cleanBook = toStoredBookRecord(updatedBook);
+        await this.runTransaction([BOOK_STORE, AUDIO_SPAN_STORE, SPAN_AUDIO_STORE], 'readwrite', tx => {
             tx.objectStore(BOOK_STORE).put(cleanBook);
+            for (const storeName of [AUDIO_SPAN_STORE, SPAN_AUDIO_STORE]) {
+                const store = tx.objectStore(storeName);
+                const req = store.index('bookId').getAllKeys(bookId);
+                req.onsuccess = () => {
+                    for (const key of req.result || []) store.delete(key);
+                };
+            }
         });
     }
 
     /** @param {string} bookId */
     async deleteBookCascade(bookId) {
-        const stores = [BOOK_STORE, BOOK_FILE_STORE, SECTION_STORE, SEGMENT_STORE, SEGMENT_AUDIO_STORE, HISTORY_STORE, RESEARCH_STORE];
+        const stores = [BOOK_STORE, BOOK_FILE_STORE, UNIT_STORE, AUDIO_SPAN_STORE, SPAN_AUDIO_STORE, HISTORY_STORE, RESEARCH_STORE];
         await this.runTransaction(stores, 'readwrite', tx => {
             tx.objectStore(BOOK_STORE).delete(bookId);
             tx.objectStore(BOOK_FILE_STORE).delete(bookId);
-            for (const storeName of [SECTION_STORE, SEGMENT_STORE, SEGMENT_AUDIO_STORE, HISTORY_STORE, RESEARCH_STORE]) {
+            for (const storeName of [UNIT_STORE, AUDIO_SPAN_STORE, SPAN_AUDIO_STORE, HISTORY_STORE, RESEARCH_STORE]) {
                 const store = tx.objectStore(storeName);
                 const keysReq = store.index('bookId').getAllKeys(bookId);
                 keysReq.onsuccess = () => {

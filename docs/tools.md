@@ -921,22 +921,24 @@ automatically resumes the action that requested it.
   search, **Active (N)** / **Archive (M)** segmented switch, overall progress
   and browser storage quota readout, and one-line-per-book rows showing title,
   author, read %, audio %, duration, ready time, and dual progress bars.
-- **File formats**: TXT, EPUB, PDF, HTML. Originals, parsed chapters, internal
-  audio parts, generated MP3s, progress, history, and saved research stay on
-  this device in IndexedDB (`voice-wei-books`). Books requests persistent
-  browser storage automatically where supported, warns with a **Retry
-  persistence** chip when the browser grants only best-effort storage or nears
-  quota, and displays an in-session rescue banner (do not reload, **Restore
-  open book**, **Download audio**, **Download original**) if the browser clears
-  storage while a book is open.
+- **File formats**: TXT, EPUB, PDF, HTML. Books preserves the author's own
+  structure (`chapters`, `sections`, `pages`, `articles`, or one continuous
+  `Full book` timeline for unheaded plain text) instead of cutting synthetic
+  chunks. Originals, parsed units, hidden engine-native audio spans, generated
+  MP3s, progress, history, and saved research stay on this device in IndexedDB
+  (`voice-wei-books` v7). Books requests persistent browser storage automatically
+  where supported, warns with a **Retry persistence** chip when the browser
+  grants only best-effort storage or nears quota, and displays an in-session
+  rescue banner (do not reload, **Restore open book**, **Download audio**,
+  **Download original**) if the browser clears storage while a book is open.
 - **Web import**: paste a page URL and press **Import URL** (or Enter).
   Voice-Wei reads the page through `proxy.php?readUrl=`, then opens an overlay
   listing outbound links (checked by default) with live filter, **Select all**,
   **Select none**, **Invert**, and a live selected count on **Submit and
   build**. One Submit downloads selected links with bounded concurrency (5) and
-  opens the built metabook directly: chapter 1 holds the root page plus an
+  opens the built metabook directly: the first unit holds the root page plus an
   index of included/failed links, and each downloaded link becomes its own
-  chapter. Linked PDFs download as bytes through `proxy.php?assetUrl=` and
+  article unit. Linked PDFs download as bytes through `proxy.php?assetUrl=` and
   parse with PDF.js. LessWrong and Alignment Forum posts read directly; their
   other pages and the EA Forum read via GreaterWrong; GitHub `/blob/.../*.pdf`
   links resolve to raw PDFs.
@@ -947,78 +949,87 @@ automatically resumes the action that requested it.
   https://fuseki.net/voice-wei/ebook.html?url=https%3A%2F%2Fwww.lesswrong.com%2Fposts%2F3375SZNGA5dKHQMie%2Fi-did-this-without-your-knowledge
   ```
 
-  Reads the page via `proxy.php?readUrl=`, saves it as a one-chapter book (no
-  outbound links), opens it, and narrates it automatically if estimated
-  duration is at most 3 hours (otherwise saves/opens and waits for **Whole
-  book**). A link to an already-saved URL opens that book without re-fetching.
-  A book added by a Books link resumes narrating any ungenerated parts each
-  time it opens (or when an API key is saved) until complete or until **Delete
-  all audio** is pressed. Unreadable URLs report why and stay in the URL input
-  for retry; non-http(s) values read nothing. Once run, `url` leaves the
-  address bar.
+  Reads the page via `proxy.php?readUrl=`, saves it as a single-unit article
+  book (no outbound links), opens it, and narrates it automatically if
+  estimated duration is at most 3 hours (otherwise saves/opens and waits for
+  **Whole book**). A link to an already-saved URL opens that book without
+  re-fetching. A book added by a Books link resumes narrating any ungenerated
+  text each time it opens (or when an API key is saved) until complete or until
+  **Delete all audio** is pressed. Unreadable URLs report why and stay in the
+  URL input for retry; non-http(s) values read nothing. Once run, `url` leaves
+  the address bar.
 
 ### Open book workspace
 
 Opening a book hides the bookshelf and shows a compact header (`< Bookshelf`,
-title, author, chapter count, read %, generated/total audio) above four parts:
+title, author, `Full book` or unit count, `Played X of Y`, generated audio,
+and read %) above four parts:
 
 1. **Listen bar (always at top)**:
-   - Displays the active chapter, continuous chapter position (`6m / 20m`), and
-     the voice summary of the loaded audio.
-   - Hosts the shared driving-sized media player (`media-player.js`, 58px
-     buttons: previous/next generated part, play/pause, `-30` / `+30` s,
-     **Half back** / **Half fwd**, speed, mute + notched volume slider, notched
-     seek scale, repeat, and `?` shortcut help). Car and lock-screen controls
-     show `Book · Chapter`.
-   - When no audio is loaded yet, the player stays hidden and one primary
-     button (**Generate & play**, or **Play from progress** when audio exists
-     elsewhere) starts playback, auto-generating the chapter if needed and
-     playing as soon as part 1 finishes. Once loaded, the player owns Play/Pause
-     alone.
+   - Displays the continuous listening position (`Chapter 1 · 6m / 20m · Book 6m / 7h 00m`,
+     or `Played 43m of 7h 00m` for single-unit books) and the active voice
+     summary, calibrated continuously as real MP3 span durations are decoded.
+   - Hosts the shared driving-sized media player (`media-player.js` attached to
+     a continuous timeline source, 58px buttons: previous/next chapter or page
+     when subdivided, play/pause, `-30` / `+30` s, **Half back** / **Half fwd**,
+     speed, mute + notched volume slider, notched seek scale with subheading or
+     `Page N` markers + buffered readiness ranges, repeat, and `?` shortcut help).
+     Car and lock-screen controls show `Book · Chapter` (or `Book` when unsubdivided).
+   - When no audio is ready yet, the player stays hidden and one primary
+     button (**Generate & play**, or **Play from progress** when audio exists)
+     starts playback, auto-generating the first span and playing immediately.
+     Once loaded, the player owns Play/Pause alone.
+   - **On-demand seeking**: scrubbing or skipping into an ungenerated region
+     snaps cleanly back to the start of that sentence, displays a status notice,
+     synthesizes that sentence-aligned span ahead of background work, and starts
+     playing as soon as it arrives. Internal span transitions advance seamlessly
+     across the continuous chapter clock without resetting position.
    - **Ask AI** pauses playback and jumps straight to the **Research** view
      with the question input focused.
    - Keys anywhere outside a text field: `Space` / `K` play/pause, `Left`/`Right`
      5 s (`Shift` 1 s, `Ctrl` 1 min), `J`/`L` 10 s, `Shift+J`/`Shift+L` half
-     jumps, `0`–`9` tenths, `Backspace` undo jump, `Shift+P`/`Shift+N`
-     previous/next generated part, `[`/`]` speed, `M` mute, `R` repeat.
-   - When a playing part finishes while the next part is generating or queued,
-     playback waits and resumes automatically as soon as that part finishes.
+     jumps, `0`–`9` tenths, `PageUp`/`PageDown` subheading or page markers,
+     `Backspace` undo jump, `Shift+P`/`Shift+N` previous/next chapter or page,
+     `[`/`]` speed, `M` mute, `R` repeat.
 2. **Live generation bar (on-demand)**:
    - Appears directly under the Listen bar only while audio is generating,
      queued, just completed, or stopped with an error; takes zero space when
      idle.
-   - Shows live job progress (`done/total`, queued count, total ready),
+   - Shows live time progress (`done / total (%) · Book X / Y ready`),
      **Cancel** while active (preserving finished MP3s), and **Dismiss** once
      settled.
    - Any synthesis failure shows red/amber styling and the provider's exact
      HTTP/network error banner (plus non-JSON HTML error safety), with an
-     inline **Update &lt;Provider&gt; key** button for auth errors or a
-     **Rebuild audio plan** hint for length-cap errors.
+     inline **Update &lt;Provider&gt; key** button for auth errors.
 3. **View switcher (`Contents` | `Read` | `Research` | `Manage`)**:
    - On wide screens (`>= 980px`), selecting **Contents** or **Read** shows the
      **Table of Contents** beside the **Reader** in a two-column split (TOC
-     sticky on the left, chapter text on the right). On phones (`< 980px`),
-     each view occupies the full width one at a time (multi-chapter books open
-     to **Contents**; single-chapter articles open straight to **Read**).
+     sticky on the left, unit text on the right). On phones (`< 980px`),
+     each view occupies the full width one at a time (multi-unit books open
+     to **Contents**; single-unit books/articles open straight to **Read**).
    - **Research** and **Manage** use the full workspace width on all screens.
 
 ### Contents (Table of Contents and audio generation)
 
-- **Interactive chapter list**: one line per chapter showing title (from EPUB
-  `nav`/NCX TOC, PDF outline, HTML headings, or detected TXT `CHAPTER` headings
-  with front-matter inference), `Playing` / `Read` badge, generated vs total
-  duration, and a bottom progress bar. Books with more than 6 chapters also
-  show a live chapter-title filter.
-- **Independent reading and listening**: tapping a chapter row opens that
-  chapter in **Read** and updates the saved reading bookmark; the row's
-  right-hand **Play**, **Generate**, or **Finish** chip controls audio for that
-  chapter without moving the reader.
-- **Batch generation**: **+15 min**, **+1 hour** (extending ahead from the
-  listening position and skipping already-queued parts on repeated clicks),
+- **Interactive unit list**: one line per author-native unit (chapter, section,
+  page, or `Full book` extracted from EPUB `nav`/NCX TOC with `#fragment`
+  anchor splitting, PDF outline + `Page N` markers, HTML `<h1>`/`<h2>` headings,
+  or TXT `CHAPTER`/Markdown/Roman headings with front-matter inference),
+  showing `Playing` / `Read` badge, generated vs total duration, and a bottom
+  progress bar. Books with more than 6 units also show a live filter.
+- **Independent reading and listening**: tapping a row opens that unit in
+  **Read** and updates the saved reading bookmark; the row's right-hand
+  **Play**, **Generate**, or **Finish** chip controls audio without moving the
+  reader.
+- **Engine-native span sizing**: each TTS engine generates contiguous
+  sentence-aligned MP3 spans sized for that engine (small ~320–440 char spans
+  for local Kokoro, larger ~1.4k–4.2k char spans for Gemini Flash TTS); engines
+  can be switched mid-book with zero manual rebuild step.
+- **Batch generation**: **+15 min**, **+1 hour** (extending contiguously from
+  the active frontier on repeated presses without duplicating or gapping),
   **Whole book**, and the **Keep 1h ahead** toggle, plus estimated conversion
-  cost so far. Generation is a deduped FIFO queue; auth, quota, rate-limit,
-  model, network, or 3 consecutive failures stop remaining parts as pending for
-  retry.
+  cost so far. Auth, quota, rate-limit, model, network, or 3 consecutive
+  failures pause remaining gaps cleanly for retry.
 - **Voice settings** (collapsible disclosure showing current summary):
   provider (`gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`, or local
   `kokoro`), model with reference pricing, voice selector with **Load voices from
@@ -1029,47 +1040,44 @@ title, author, chapter count, read %, generated/total audio) above four parts:
   instructions (active for prompt/tag-capable models), and clickable **Voice
   samples** buttons that both select the clicked voice and preview a sample MP3.
 - **Voice mismatch recovery**: whenever the active Voice settings differ from
-  already-generated chapters on an open book, an inline banner offers one-click
-  **Regenerate chapter** or **Regenerate book**.
+  already-generated audio on an open book, an inline banner offers one-click
+  **Regenerate chapter** (clears that unit's old spans and starts fresh with
+  the new voice) or **Regenerate book**.
 - **1-Minute Voice Compare** (`#openShelfVoiceCompareBtn` on the shelf and inside
   **Contents**): generates ~1-minute MP3 comparisons across every ready/keyed
-  cloud provider plus optional **On-phone Kokoro** from either the open chapter's
+  cloud provider plus optional **On-phone Kokoro** from either the open unit's
   first ~1-minute excerpt or a built-in ~1-minute passage via **Generate 1m for
   all ready**, plays auditions without overlapping the main book player,
   downloads MP3s, and switches active narration settings with **Use this**.
-- **Advanced audio parts** (collapsed by default): per-chapter clickable audio
-  part dots (status/error tooltips, click to play), **Generate 1 part**,
-  **Download current part**, **Download all parts**, **Delete current part**,
-  and two-step **Rebuild audio plan** (deletes generated audio before
-  replanning sentence-safe / token-safe boundaries; legacy Part-based TXT books
-  with no audio upgrade automatically on open).
 
-### Read (one chapter at a time)
+### Read (one unit at a time)
 
-- Displays one chapter cleanly at a time with `Prev` / `Next` chapter controls
-  at both top and bottom, a `Contents` button on narrow screens, **Latest
-  read** and **Playing** explicit jump buttons, and **Fullscreen** (`Escape`
-  exits).
+- Displays one unit cleanly at a time with `Prev` / `Next` controls (or
+  `Full book` on unsubdivided text), a `Contents` button on narrow screens,
+  **Latest read** and **Playing** explicit jump buttons, and **Fullscreen**
+  (`Escape` exits).
 - **Whole-book search**: typing in **Search whole book** matches across every
-  chapter, renders a summary (`N matches in M chapters`) with clickable chapter
-  chips, and highlights matches (`<mark>`) inside the open chapter without
-  overwriting your saved **Latest read** bookmark.
-- **EPUB/HTML single render**: EPUB and HTML chapters render their sanitized
+  unit, renders a summary (`N matches in M chapters/pages/sections`) with
+  clickable unit chips, and highlights matches (`<mark>`) inside the open unit
+  without overwriting your saved **Latest read** bookmark.
+- **EPUB/HTML single render**: EPUB and HTML units render their sanitized
   HTML markup (including embedded EPUB images) once, without duplicating plain
-  text underneath. Plain-text/PDF/web chapters render flowing segments with
-  live read-along progress shading when the playing part is visible; clicking a
-  paragraph updates reading progress without interrupting audio.
-- **Bottom chapter audio shortcut**: **Play chapter** (or **Generate & play
-  chapter** when ungenerated) starts audio for the viewed chapter. Playback
+  text underneath. Plain-text/PDF/web units render flowing `<p>` paragraphs with
+  live read-along progress shading (`--read-progress`) on the active paragraph;
+  tapping a paragraph updates reading progress (`readingCharOffset`) without
+  interrupting audio.
+- **Bottom audio shortcut**: **Play chapter** / **Play book** (or **Generate &
+  play ...** when ungenerated) starts audio for the viewed unit. Playback
   never auto-scrolls the browser window.
 
 ### Research (AI Research)
 
-- Uses the active audio part's full text as context with the OpenAI Responses
-  API (`gpt-5.6` / GPT-5.6 Sol, reasoning `high`, required high-context
-  `web_search` with text + up to 6 image results, 12,000 max output tokens),
-  using the optional OpenAI API key (`voice-wei:api-key:openai`) independently of
-  the active audiobook TTS provider.
+- Sends a clean multi-paragraph context window (`extractResearchWindow`, up to
+  6,000 characters centered around the current listening/reading offset) with
+  the OpenAI Responses API (`gpt-5.6` / GPT-5.6 Sol, reasoning `high`, required
+  high-context `web_search` with text + up to 6 image results, 12,000 max
+  output tokens), using the optional OpenAI API key (`voice-wei:api-key:openai`)
+  independently of the active audiobook TTS provider.
 - Instructs plain spoken-ready prose in ordinary literal English under George
   Orwell's six rules verbatim, treating book claims critically rather than as
   canonical truth.
@@ -1086,15 +1094,16 @@ title, author, chapter count, read %, generated/total audio) above four parts:
 
 ### Manage
 
-- **Downloads**: **Original file**, **Current chapter audio**, and **Full
-  generated audio**.
+- **Downloads**: **Original file**, **Current chapter audio** (or unit audio),
+  and **Full generated audio** (merged seamlessly via `BooksTts.mergeMp3Blobs`,
+  stripping internal ID3v2 headers).
 - **Book actions**: **Move to archive** / **Restore to main list**, **Delete
   all audio** (keeps original book and saved research, clears auto-narration
-  flag), and two-click confirmed **Delete book** (removes the book, audio,
-  history, and research from this device).
+  flag), and two-click confirmed **Delete book** (removes the book, original,
+  units, audio spans/MP3s, history, and research from this device).
 - **Listening & reading history**: browser-local per-day totals (time listened,
   time read, rough wpm, event counts) and one-line event log (play/pause,
-  jumps, part transitions, reader position changes, AI questions).
+  seeks, unit switches, reader position changes, AI questions).
 - **Session log**: page-local diagnostic log with **Clear** (cleared on reload).
 - Like every page, Books reports only anonymous active-time usage statistics to
   its own server, never book text or queries (see [product-goals.md](product-goals.md)).

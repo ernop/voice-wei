@@ -445,6 +445,10 @@
     border-color: rgba(147, 197, 253, 0.75);
 }
 
+.listen-player audio {
+    display: none;
+}
+
 /* Shared media player themed strictly via --mp-* variables */
 .listen-player .mp {
     --mp-bg: transparent;
@@ -1111,73 +1115,8 @@
     color: #fde68a;
 }
 
-/* Advanced audio parts */
-.advanced-part-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.advanced-parts-list {
-    display: grid;
-    gap: 8px;
-    max-height: 220px;
-    overflow-y: auto;
-}
-
-.advanced-chapter-group {
-    display: grid;
-    gap: 4px;
-}
-
-.advanced-chapter-label {
-    color: #a7f3d0;
-    font-size: 0.8rem;
-    font-weight: 700;
-}
-
-.chunk-dot-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-.chunk-dot {
-    min-width: 26px;
-    min-height: 26px;
-    padding: 0 6px;
-    border-radius: var(--radius-control);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-    font-size: 0.74rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-}
-
-.chunk-dot.done {
-    border-color: rgba(74, 222, 128, 0.55);
-    background: rgba(74, 222, 128, 0.22);
-    color: #bbf7d0;
-}
-
-.chunk-dot.generating {
-    border-color: rgba(251, 191, 36, 0.6);
-    color: #fde68a;
-}
-
-.chunk-dot.error {
-    border-color: rgba(239, 68, 68, 0.65);
-    color: #fca5a5;
-}
-
-.chunk-dot.current {
-    outline: 2px solid #a7f3d0;
-}
-
 /* ============================================
-   READER PANE (ONE CHAPTER AT A TIME)
+   READER PANE (ONE UNIT AT A TIME)
    ============================================ */
 
 .books-pane-read {
@@ -1265,7 +1204,7 @@
     line-height: 1.25;
 }
 
-.reader-segment {
+.reader-paragraph {
     display: block;
     margin: 0 0 0.95em;
     padding: 0;
@@ -1274,11 +1213,11 @@
     white-space: pre-wrap;
 }
 
-.reader-segment.generating {
+.reader-paragraph.generating {
     color: #fde68a;
 }
 
-.reader-segment.current {
+.reader-paragraph.current {
     background: linear-gradient(
         90deg,
         rgba(74, 222, 128, 0.22) 0,
@@ -1288,7 +1227,7 @@
     );
 }
 
-.reader-segment mark,
+.reader-paragraph mark,
 .epub-section-html mark {
     background: #fbbf24;
     color: #000;
