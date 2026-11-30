@@ -20,15 +20,15 @@ async function clearBooksDb(page) {
 async function seedGeneratedBook(page) {
     await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         const put = (store, value) => new Promise((resolve, reject) => {
             const tx = db.transaction(store, 'readwrite');
             const req = tx.objectStore(store).put(value);
-            req.onsuccess = () => resolve(undefined);
-            req.onerror = () => reject(req.error);
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || req.error);
         });
         const now = new Date().toISOString();
         const book = {
@@ -40,7 +40,6 @@ async function seedGeneratedBook(page) {
             fileName: 'generated-suite.txt',
             fileType: 'text/plain',
             fileSize: 20,
-            rawFile: new Blob(['suite'], { type: 'text/plain' }),
             sectionCount: 1,
             segmentCount: 2,
             generatedSegmentCount: 2,
@@ -55,7 +54,6 @@ async function seedGeneratedBook(page) {
             readingCharOffset: 0,
             listeningSegmentId: 'seg-0',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0
         };
         const section = {
@@ -83,7 +81,6 @@ async function seedGeneratedBook(page) {
             wordCount: 10,
             estimatedDurationSec: 360,
             status: index === 1 ? 'pending' : 'done',
-            blob: new Blob([`fake-${id}`], { type: 'audio/mpeg' }),
             audioSize: 10,
             durationSec: 360,
             generatedAt: now,
@@ -91,9 +88,16 @@ async function seedGeneratedBook(page) {
             error: ''
         });
         await put('books', book);
+        await put('bookFiles', {
+            bookId: book.id,
+            rawFile: new Blob(['suite'], { type: 'text/plain' }),
+            legacyAudioBlob: null
+        });
         await put('sections', section);
         await put('segments', segment('seg-0', 0));
         await put('segments', segment('seg-1', 1));
+        await put('segmentAudio', { key: 'book-suite-generated:seg-0', bookId: book.id, blob: new Blob(['fake-seg-0'], { type: 'audio/mpeg' }) });
+        await put('segmentAudio', { key: 'book-suite-generated:seg-1', bookId: book.id, blob: new Blob(['fake-seg-1'], { type: 'audio/mpeg' }) });
         db.close();
     });
 }
@@ -101,15 +105,15 @@ async function seedGeneratedBook(page) {
 async function seedTocReaderBook(page) {
     await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         const put = (store, value) => new Promise((resolve, reject) => {
             const tx = db.transaction(store, 'readwrite');
             const req = tx.objectStore(store).put(value);
-            req.onsuccess = () => resolve(undefined);
-            req.onerror = () => reject(req.error);
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || req.error);
         });
         const now = new Date().toISOString();
         const book = {
@@ -121,7 +125,6 @@ async function seedTocReaderBook(page) {
             fileName: 'three-chapter.epub',
             fileType: 'application/epub+zip',
             fileSize: 120,
-            rawFile: new Blob(['epub'], { type: 'application/epub+zip' }),
             sectionCount: 3,
             segmentCount: 3,
             generatedSegmentCount: 2,
@@ -137,7 +140,6 @@ async function seedTocReaderBook(page) {
             readingCharOffset: 0,
             listeningSegmentId: 'seg-0',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0
         };
         const chapters = [
@@ -164,6 +166,11 @@ async function seedTocReaderBook(page) {
             }
         ];
         await put('books', book);
+        await put('bookFiles', {
+            bookId: book.id,
+            rawFile: new Blob(['epub'], { type: 'application/epub+zip' }),
+            legacyAudioBlob: null
+        });
         for (let index = 0; index < chapters.length; index++) {
             const ch = chapters[index];
             await put('sections', {
@@ -191,13 +198,19 @@ async function seedTocReaderBook(page) {
                 wordCount: 20,
                 estimatedDurationSec: 100,
                 status: ch.ready ? 'done' : 'pending',
-                blob: ch.ready ? new Blob([`fake-ch-${index}`], { type: 'audio/mpeg' }) : null,
                 audioSize: ch.ready ? 12 : 0,
                 durationSec: ch.ready ? 100 : 0,
                 generatedAt: ch.ready ? now : '',
                 audioSettings: ch.ready ? { voice: 'alloy', model: 'gpt-4o-mini-tts', speed: 1 } : null,
                 error: ''
             });
+            if (ch.ready) {
+                await put('segmentAudio', {
+                    key: `book-suite-toc-reader:seg-${index}`,
+                    bookId: book.id,
+                    blob: new Blob([`fake-ch-${index}`], { type: 'audio/mpeg' })
+                });
+            }
         }
         db.close();
     });
@@ -206,15 +219,15 @@ async function seedTocReaderBook(page) {
 async function seedGapBook(page) {
     await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         const put = (store, value) => new Promise((resolve, reject) => {
             const tx = db.transaction(store, 'readwrite');
             const req = tx.objectStore(store).put(value);
-            req.onsuccess = () => resolve(undefined);
-            req.onerror = () => reject(req.error);
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || req.error);
         });
         const now = new Date().toISOString();
         const book = {
@@ -226,7 +239,6 @@ async function seedGapBook(page) {
             fileName: 'gap-suite.txt',
             fileType: 'text/plain',
             fileSize: 20,
-            rawFile: new Blob(['suite'], { type: 'text/plain' }),
             sectionCount: 1,
             segmentCount: 6,
             generatedSegmentCount: 0,
@@ -241,7 +253,6 @@ async function seedGapBook(page) {
             readingCharOffset: 0,
             listeningSegmentId: 'seg-gap-0',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0
         };
         const section = {
@@ -269,7 +280,6 @@ async function seedGapBook(page) {
             wordCount: 10,
             estimatedDurationSec: 300,
             status: 'pending',
-            blob: null,
             audioSize: 0,
             durationSec: 0,
             generatedAt: '',
@@ -277,6 +287,11 @@ async function seedGapBook(page) {
             error: ''
         });
         await put('books', book);
+        await put('bookFiles', {
+            bookId: book.id,
+            rawFile: new Blob(['suite'], { type: 'text/plain' }),
+            legacyAudioBlob: null
+        });
         await put('sections', section);
         for (let index = 0; index < 6; index++) await put('segments', segment(index));
         db.close();
@@ -286,15 +301,15 @@ async function seedGapBook(page) {
 async function seedSecondGeneratedBook(page) {
     await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         const put = (store, value) => new Promise((resolve, reject) => {
             const tx = db.transaction(store, 'readwrite');
             const req = tx.objectStore(store).put(value);
-            req.onsuccess = () => resolve(undefined);
-            req.onerror = () => reject(req.error);
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || req.error);
         });
         const now = new Date().toISOString();
         const book = {
@@ -306,7 +321,6 @@ async function seedSecondGeneratedBook(page) {
             fileName: 'generated-suite-two.txt',
             fileType: 'text/plain',
             fileSize: 20,
-            rawFile: new Blob(['suite two'], { type: 'text/plain' }),
             sectionCount: 1,
             segmentCount: 1,
             generatedSegmentCount: 1,
@@ -322,10 +336,14 @@ async function seedSecondGeneratedBook(page) {
             readingCharOffset: 0,
             listeningSegmentId: 'seg-b0',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0
         };
         await put('books', book);
+        await put('bookFiles', {
+            bookId: book.id,
+            rawFile: new Blob(['suite two'], { type: 'text/plain' }),
+            legacyAudioBlob: null
+        });
         await put('sections', {
             key: 'book-suite-generated-two:sec-b',
             bookId: book.id,
@@ -351,12 +369,16 @@ async function seedSecondGeneratedBook(page) {
             wordCount: 10,
             estimatedDurationSec: 360,
             status: 'done',
-            blob: new Blob(['fake-second-book'], { type: 'audio/mpeg' }),
             audioSize: 10,
             durationSec: 360,
             generatedAt: now,
             audioSettings: { voice: 'verse', model: 'gpt-4o-mini-tts', speed: 1 },
             error: ''
+        });
+        await put('segmentAudio', {
+            key: 'book-suite-generated-two:seg-b0',
+            bookId: book.id,
+            blob: new Blob(['fake-second-book'], { type: 'audio/mpeg' })
         });
         db.close();
     });
@@ -365,15 +387,15 @@ async function seedSecondGeneratedBook(page) {
 async function seedFrontMatterBook(page) {
     await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         const put = (store, value) => new Promise((resolve, reject) => {
             const tx = db.transaction(store, 'readwrite');
             const req = tx.objectStore(store).put(value);
-            req.onsuccess = () => resolve(undefined);
-            req.onerror = () => reject(req.error);
+            tx.oncomplete = () => resolve(undefined);
+            tx.onerror = () => reject(tx.error || req.error);
         });
         const now = new Date().toISOString();
         const book = {
@@ -385,7 +407,6 @@ async function seedFrontMatterBook(page) {
             fileName: 'front-matter-suite.txt',
             fileType: 'text/plain',
             fileSize: 20,
-            rawFile: new Blob(['suite'], { type: 'text/plain' }),
             sectionCount: 6,
             segmentCount: 6,
             generatedSegmentCount: 1,
@@ -401,11 +422,15 @@ async function seedFrontMatterBook(page) {
             readingCharOffset: 0,
             listeningSegmentId: 'seg-3',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0
         };
         const titles = ['Chapter 2', 'Contents', '1', '2', '3', "Author's Note"];
         await put('books', book);
+        await put('bookFiles', {
+            bookId: book.id,
+            rawFile: new Blob(['suite'], { type: 'text/plain' }),
+            legacyAudioBlob: null
+        });
         for (let index = 0; index < titles.length; index++) {
             const sectionId = `sec-${index}`;
             const ready = index === 3;
@@ -434,13 +459,19 @@ async function seedFrontMatterBook(page) {
                 wordCount: 10,
                 estimatedDurationSec: 60,
                 status: ready ? 'done' : 'pending',
-                blob: ready ? new Blob(['fake-fm-3'], { type: 'audio/mpeg' }) : null,
                 audioSize: ready ? 10 : 0,
                 durationSec: ready ? 60 : 0,
                 generatedAt: ready ? now : '',
                 audioSettings: ready ? { voice: 'alloy', model: 'tts-1', speed: 1 } : null,
                 error: ''
             });
+            if (ready) {
+                await put('segmentAudio', {
+                    key: `book-suite-front-matter:seg-${index}`,
+                    bookId: book.id,
+                    blob: new Blob(['fake-fm-3'], { type: 'audio/mpeg' })
+                });
+            }
         }
         db.close();
     });
@@ -450,7 +481,7 @@ async function seedFrontMatterBook(page) {
 async function readSavedBooks(page) {
     return page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -459,7 +490,7 @@ async function readSavedBooks(page) {
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
-        const [books, sections, segments] = await Promise.all([readAll('books'), readAll('sections'), readAll('segments')]);
+        const [books, sections, segmentAudio] = await Promise.all([readAll('books'), readAll('sections'), readAll('segmentAudio')]);
         db.close();
         return books.map(book => ({
             id: book.id,
@@ -469,7 +500,7 @@ async function readSavedBooks(page) {
             narrateWhenOpen: book.narrateWhenOpen,
             segmentCount: book.segmentCount,
             sectionTexts: sections.filter(section => section.bookId === book.id).map(section => section.text),
-            segmentsWithAudio: segments.filter(segment => segment.bookId === book.id && segment.blob).length
+            segmentsWithAudio: segmentAudio.filter(audio => audio.bookId === book.id && audio.blob).length
         }));
     });
 }
@@ -478,21 +509,23 @@ async function readSavedBooks(page) {
 async function dropLastPartAudio(page, bookId) {
     await page.evaluate(async (id) => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         await new Promise((resolve, reject) => {
-            const tx = db.transaction('segments', 'readwrite');
+            const tx = db.transaction(['segments', 'segmentAudio'], 'readwrite');
             const store = tx.objectStore('segments');
+            const audioStore = tx.objectStore('segmentAudio');
             const req = store.getAll();
             req.onsuccess = () => {
                 const last = req.result
                     .filter(segment => segment.bookId === id)
                     .sort((a, b) => a.segmentIndex - b.segmentIndex)
                     .pop();
-                Object.assign(last, { status: 'pending', blob: null, audioSize: 0, durationSec: 0, generatedAt: '', audioSettings: null });
+                Object.assign(last, { status: 'pending', audioSize: 0, durationSec: 0, generatedAt: '', audioSettings: null });
                 store.put(last);
+                audioStore.delete(last.key);
             };
             tx.oncomplete = () => resolve(undefined);
             tx.onerror = () => reject(tx.error);
@@ -505,12 +538,12 @@ async function dropLastPartAudio(page, bookId) {
 async function countBookRecords(page, bookId) {
     return page.evaluate(async (id) => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 5);
+            const req = indexedDB.open('voice-wei-books', 6);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
         const counts = {};
-        for (const store of ['books', 'sections', 'segments', 'history', 'research']) {
+        for (const store of ['books', 'bookFiles', 'sections', 'segments', 'segmentAudio', 'history', 'research']) {
             const records = await new Promise((resolve, reject) => {
                 const req = db.transaction(store, 'readonly').objectStore(store).getAll();
                 req.onsuccess = () => resolve(req.result);
@@ -556,7 +589,7 @@ async function countBookRecords(page, bookId) {
             const rows = Array.from(document.querySelectorAll('.saved-book-item'));
             const first = rows[0];
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -665,8 +698,8 @@ async function countBookRecords(page, bookId) {
             rowCount: document.querySelectorAll('.saved-book-item').length,
             open: Boolean(document.querySelector('.books-shell')?.classList.contains('book-open'))
         }));
-        report.check(`books delete a book on confirming second press with all 5 stores (before ${JSON.stringify(storedBefore)}, after ${JSON.stringify(storedAfter)})`,
-            storedBefore.books === 1 && storedBefore.sections > 0 && storedBefore.segments > 0
+        report.check(`books delete a book on confirming second press with all 7 stores (before ${JSON.stringify(storedBefore)}, after ${JSON.stringify(storedAfter)})`,
+            storedBefore.books === 1 && storedBefore.bookFiles === 1 && storedBefore.sections > 0 && storedBefore.segments > 0
             && armed.text === 'Confirm: delete book' && armed.status.includes('Deleting removes') && armed.open
             && storedWhileArmed.books === 1
             && Object.values(storedAfter).every(count => count === 0)
@@ -739,7 +772,7 @@ async function countBookRecords(page, bookId) {
         });
         const parsedText = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -794,7 +827,7 @@ async function countBookRecords(page, bookId) {
 
         await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -842,7 +875,7 @@ async function countBookRecords(page, bookId) {
         await page.waitForFunction(() => document.querySelector('#status')?.textContent?.includes('sentence-safe boundaries'));
         const migratedState = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -937,7 +970,7 @@ async function countBookRecords(page, bookId) {
         await page.click('.toc-row[data-section-id="sec-2"] [data-toc-action="play"]');
         const independentCursors = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1296,7 +1329,7 @@ async function countBookRecords(page, bookId) {
             const chunkIndex = String(payload.input || '').indexOf('Full text of the current audio context:\nSegment 0');
             const saved = JSON.parse(localStorage.getItem('voice-wei:ebook-settings') || '{}');
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1449,7 +1482,7 @@ async function countBookRecords(page, bookId) {
         await page.waitForSelector('#booksViewManage:not([hidden])');
         const player = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1481,7 +1514,7 @@ async function countBookRecords(page, bookId) {
         });
         await page.waitForFunction(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1496,7 +1529,7 @@ async function countBookRecords(page, bookId) {
         });
         const actualDuration = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1859,7 +1892,7 @@ async function countBookRecords(page, bookId) {
 
         const mobileCheck = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 5);
+                const req = indexedDB.open('voice-wei-books', 6);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2100,6 +2133,428 @@ async function countBookRecords(page, bookId) {
             && tokenFail.fillHasError);
 
         await page.close();
+    }
+
+    // 10. Schema v5 -> v6 migration separates Blobs into write-once stores, and progress/duration
+    //     updates never put Blobs in books/segments or rewrite bookFiles/segmentAudio.
+    {
+        const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        collectErrors(page, 'books-v5-migration', report.errors);
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.evaluate(async () => {
+            window.booksController?.storage?.close();
+            await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 5);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    const books = db.createObjectStore('books', { keyPath: 'id' });
+                    books.createIndex('updatedAt', 'updatedAt');
+                    books.createIndex('title', 'title');
+                    const sections = db.createObjectStore('sections', { keyPath: 'key' });
+                    sections.createIndex('bookId', 'bookId');
+                    sections.createIndex('bookSpine', ['bookId', 'spineIndex']);
+                    const segments = db.createObjectStore('segments', { keyPath: 'key' });
+                    segments.createIndex('bookId', 'bookId');
+                    segments.createIndex('bookSegment', ['bookId', 'segmentIndex']);
+                    segments.createIndex('bookSection', ['bookId', 'sectionId']);
+                    segments.createIndex('bookStatus', ['bookId', 'status']);
+                    const history = db.createObjectStore('history', { keyPath: 'id' });
+                    history.createIndex('bookId', 'bookId');
+                    history.createIndex('bookDay', ['bookId', 'dateKey']);
+                    history.createIndex('timestamp', 'timestamp');
+                    const research = db.createObjectStore('research', { keyPath: 'id' });
+                    research.createIndex('bookId', 'bookId');
+                    research.createIndex('timestamp', 'timestamp');
+                };
+                req.onsuccess = () => {
+                    const db = req.result;
+                    const now = new Date().toISOString();
+                    const tx = db.transaction(['books', 'sections', 'segments'], 'readwrite');
+                    tx.objectStore('books').put({
+                        id: 'book-v5-legacy',
+                        schemaVersion: 3,
+                        title: 'Migrated v5 Book',
+                        author: 'Legacy',
+                        format: 'txt',
+                        fileName: 'migrated-v5.txt',
+                        fileType: 'text/plain',
+                        fileSize: 15,
+                        rawFile: new Blob(['original-v5-epub'], { type: 'text/plain' }),
+                        sectionCount: 1,
+                        segmentCount: 1,
+                        generatedSegmentCount: 1,
+                        wordCount: 10,
+                        charCount: 100,
+                        estimatedDurationSec: 300,
+                        generatedDurationSec: 300,
+                        createdAt: now,
+                        updatedAt: now,
+                        lastOpenedAt: now,
+                        readingSectionId: 'sec-0',
+                        readingCharOffset: 0,
+                        listeningSegmentId: 'seg-0',
+                        listeningOffsetSec: 0,
+                        legacyAudioBlob: new Blob(['legacy-v5-mp3'], { type: 'audio/mpeg' }),
+                        legacyAudioSize: 13
+                    });
+                    tx.objectStore('sections').put({
+                        key: 'book-v5-legacy:sec-0',
+                        bookId: 'book-v5-legacy',
+                        id: 'sec-0',
+                        spineIndex: 0,
+                        title: 'Chapter 1',
+                        text: 'Migrated text body.',
+                        html: '',
+                        charStart: 0,
+                        charEnd: 100,
+                        wordCount: 10
+                    });
+                    tx.objectStore('segments').put({
+                        key: 'book-v5-legacy:seg-0',
+                        bookId: 'book-v5-legacy',
+                        id: 'seg-0',
+                        sectionId: 'sec-0',
+                        segmentIndex: 0,
+                        sectionSegmentIndex: 0,
+                        charStart: 0,
+                        charEnd: 100,
+                        text: 'Migrated text body.',
+                        wordCount: 10,
+                        estimatedDurationSec: 300,
+                        status: 'done',
+                        blob: new Blob(['seg-v5-mp3'], { type: 'audio/mpeg' }),
+                        audioSize: 10,
+                        durationSec: 300,
+                        generatedAt: now,
+                        audioSettings: { voice: 'alloy', model: 'tts-1', speed: 1 },
+                        error: ''
+                    });
+                    tx.oncomplete = () => {
+                        db.close();
+                        resolve(undefined);
+                    };
+                    tx.onerror = () => reject(tx.error);
+                };
+                req.onerror = () => reject(req.error);
+            });
+        });
+
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForSelector('.saved-book-item[data-book-id="book-v5-legacy"]');
+
+        const migrated = await page.evaluate(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 6);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const getOne = (store, key) => new Promise((resolve, reject) => {
+                const req = db.transaction(store, 'readonly').objectStore(store).get(key);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            const book = await getOne('books', 'book-v5-legacy');
+            const bookFile = await getOne('bookFiles', 'book-v5-legacy');
+            const segment = await getOne('segments', 'book-v5-legacy:seg-0');
+            const segmentAudio = await getOne('segmentAudio', 'book-v5-legacy:seg-0');
+            db.close();
+            return {
+                version: db.version,
+                bookHasBlob: Object.values(book || {}).some(val => val instanceof Blob),
+                segmentHasBlob: Object.values(segment || {}).some(val => val instanceof Blob),
+                rawText: await bookFile?.rawFile?.text(),
+                legacyText: await bookFile?.legacyAudioBlob?.text(),
+                segAudioText: await segmentAudio?.blob?.text()
+            };
+        });
+
+        await page.click('.saved-book-item[data-book-id="book-v5-legacy"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.evaluate(() => {
+            const audio = /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer'));
+            Object.defineProperty(audio, 'duration', { configurable: true, get: () => 417 });
+            audio.currentTime = 42;
+            audio.dispatchEvent(new Event('loadedmetadata'));
+            audio.dispatchEvent(new Event('timeupdate'));
+        });
+        await page.waitForFunction(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 6);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const [book, segment] = await Promise.all([
+                new Promise((resolve, reject) => {
+                    const req = db.transaction('books', 'readonly').objectStore('books').get('book-v5-legacy');
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => reject(req.error);
+                }),
+                new Promise((resolve, reject) => {
+                    const req = db.transaction('segments', 'readonly').objectStore('segments').get('book-v5-legacy:seg-0');
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => reject(req.error);
+                })
+            ]);
+            db.close();
+            return book?.listeningOffsetSec === 42 && segment?.durationSec === 417;
+        });
+
+        const afterProgress = await page.evaluate(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 6);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const getOne = (store, key) => new Promise((resolve, reject) => {
+                const req = db.transaction(store, 'readonly').objectStore(store).get(key);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            const book = await getOne('books', 'book-v5-legacy');
+            const bookFile = await getOne('bookFiles', 'book-v5-legacy');
+            const segment = await getOne('segments', 'book-v5-legacy:seg-0');
+            const segmentAudio = await getOne('segmentAudio', 'book-v5-legacy:seg-0');
+            db.close();
+            return {
+                bookHasBlob: Object.values(book || {}).some(val => val instanceof Blob),
+                segmentHasBlob: Object.values(segment || {}).some(val => val instanceof Blob),
+                rawText: await bookFile?.rawFile?.text(),
+                legacyText: await bookFile?.legacyAudioBlob?.text(),
+                segAudioText: await segmentAudio?.blob?.text()
+            };
+        });
+
+        report.check(`v5 -> v6 migration separates Blobs into write-once stores and keeps metadata Blob-free (${JSON.stringify(migrated)})`,
+            migrated.version === 6
+            && !migrated.bookHasBlob
+            && !migrated.segmentHasBlob
+            && migrated.rawText === 'original-v5-epub'
+            && migrated.legacyText === 'legacy-v5-mp3'
+            && migrated.segAudioText === 'seg-v5-mp3'
+            && !afterProgress.bookHasBlob
+            && !afterProgress.segmentHasBlob
+            && afterProgress.rawText === 'original-v5-epub'
+            && afterProgress.legacyText === 'legacy-v5-mp3'
+            && afterProgress.segAudioText === 'seg-v5-mp3');
+        await page.close();
+    }
+
+    // 11. Listen-progress history coalescing sums consecutive samples into one row.
+    {
+        const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        collectErrors(page, 'books-history-coalesce', report.errors);
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.reload({ waitUntil: 'load' });
+        await seedGeneratedBook(page);
+        await page.reload({ waitUntil: 'load' });
+        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.evaluate(() => {
+            const audio = /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer'));
+            Object.defineProperty(audio, 'paused', { configurable: true, get: () => false });
+            Object.defineProperty(audio, 'duration', { configurable: true, get: () => 360 });
+            audio.currentTime = 10;
+            window.booksController.lastAudioTimeForHistory = 10;
+            window.booksController.lastListenHistoryAt = Date.now() - 35000;
+            audio.currentTime = 35;
+            audio.dispatchEvent(new Event('timeupdate'));
+            window.booksController.lastListenHistoryAt = Date.now() - 35000;
+            audio.currentTime = 60;
+            audio.dispatchEvent(new Event('timeupdate'));
+        });
+        await page.waitForFunction(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 6);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const entries = await new Promise((resolve, reject) => {
+                const req = db.transaction('history', 'readonly').objectStore('history').index('bookId').getAll('book-suite-generated');
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            const samples = entries.filter(entry => entry.action === 'listen-progress');
+            return samples.length === 1 && Math.abs(samples[0].listenedSec - 50) < 0.01;
+        });
+        report.check('books coalesce consecutive listen-progress history samples into one row', true);
+        await page.close();
+    }
+
+    // 12. Unexpected close transient reconnect keeps book open, avoids banner, and saves progress.
+    {
+        const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        collectErrors(page, 'books-transient-reconnect', report.errors);
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.reload({ waitUntil: 'load' });
+        await seedGeneratedBook(page);
+        await page.reload({ waitUntil: 'load' });
+        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.evaluate(() => {
+            const storage = window.booksController.storage;
+            const staleDb = storage.db;
+            window.__staleBooksDb = staleDb;
+            staleDb.close();
+            staleDb.dispatchEvent(new Event('close'));
+        });
+        await page.waitForFunction(() => {
+            const db = window.booksController?.storage?.db;
+            return Boolean(db && db !== window.__staleBooksDb);
+        });
+        await page.evaluate(() => {
+            const audio = /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer'));
+            audio.currentTime = 77;
+            window.booksController.lastProgressSavedAt = 0;
+            audio.dispatchEvent(new Event('timeupdate'));
+        });
+        await page.waitForFunction(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 6);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const book = await new Promise((resolve, reject) => {
+                const req = db.transaction('books', 'readonly').objectStore('books').get('book-suite-generated');
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            return book?.listeningOffsetSec === 77;
+        });
+        const bannerHidden = await page.evaluate(() => Boolean(document.querySelector('#storageRescueBanner')?.hidden));
+        report.check('books automatically reconnects after transient IndexedDB close with zero errors or rescue banner', bannerHidden);
+        await page.close();
+    }
+
+    // 13. Storage wipe while book is open surfaces rescue banner and restores book + audio from memory.
+    {
+        const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        collectErrors(page, 'books-wipe-rescue', report.errors);
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.reload({ waitUntil: 'load' });
+        await seedGeneratedBook(page);
+        await page.reload({ waitUntil: 'load' });
+        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.evaluate(async () => {
+            await new Promise((resolve, reject) => {
+                const req = indexedDB.deleteDatabase('voice-wei-books');
+                req.onsuccess = () => resolve(undefined);
+                req.onerror = () => reject(req.error);
+                req.onblocked = () => reject(new Error('deleteDatabase blocked by open connection'));
+            });
+        });
+        await page.waitForFunction(() => !document.querySelector('#storageRescueBanner')?.hidden);
+        const bannerState = await page.evaluate(() => ({
+            text: document.querySelector('#storageRescueText')?.textContent || '',
+            restoreVisible: !document.querySelector('#rescueRestoreBookBtn')?.hidden,
+            downloadAudioVisible: !document.querySelector('#rescueDownloadAudioBtn')?.hidden,
+            downloadOriginalVisible: !document.querySelector('#rescueDownloadOriginalBtn')?.hidden
+        }));
+        await page.evaluate(() => {
+            const audio = /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer'));
+            audio.currentTime = 88;
+            window.booksController.lastProgressSavedAt = 0;
+            audio.dispatchEvent(new Event('timeupdate'));
+        });
+        await page.click('#rescueRestoreBookBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#storageRescueBanner')?.hidden)
+            && (document.querySelector('#status')?.textContent || '').includes('Restored Generated Suite Book'));
+        await page.reload({ waitUntil: 'load' });
+        const restoredBooks = await readSavedBooks(page);
+        const restored = restoredBooks.find(book => book.id === 'book-suite-generated');
+        const shelfTitle = await page.evaluate(() => document.querySelector('.saved-book-item[data-book-id="book-suite-generated"] .saved-book-title')?.textContent || '');
+        report.check(`books rescues open book after IndexedDB wipe without reloading (${JSON.stringify(bannerState)}, restored=${JSON.stringify(restored)})`,
+            bannerState.text.includes('Do not reload')
+            && bannerState.restoreVisible
+            && bannerState.downloadAudioVisible
+            && bannerState.downloadOriginalVisible
+            && restoredBooks.length === 1
+            && restored?.segmentsWithAudio === 2
+            && shelfTitle === 'Generated Suite Book');
+        await page.close();
+    }
+
+    // 14. Best-effort storage warning renders cleanly on 412px phone with zero gray text.
+    {
+        const page = await browser.newPage({ viewport: { width: 412, height: 900 } });
+        collectErrors(page, 'books-best-effort-notice', report.errors);
+        await page.addInitScript(() => {
+            if (navigator.storage) {
+                Object.defineProperty(navigator.storage, 'persisted', {
+                    configurable: true,
+                    value: async () => false
+                });
+                Object.defineProperty(navigator.storage, 'persist', {
+                    configurable: true,
+                    value: async () => false
+                });
+            }
+        });
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.reload({ waitUntil: 'load' });
+        await seedGeneratedBook(page);
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForSelector('#storagePersistenceNotice:not([hidden])');
+        await page.evaluate(installGrayTextScan);
+        const bestEffort = await page.evaluate(() => ({
+            noticeText: document.querySelector('#storagePersistenceNoticeText')?.textContent || '',
+            retryVisible: !document.querySelector('#retryStoragePersistenceBtn')?.hidden,
+            statusClass: document.querySelector('#storagePersistenceStatus')?.className || '',
+            scrollWidth: document.documentElement.scrollWidth,
+            gray: window.__scanGrayText()
+        }));
+        report.check(`best-effort storage warning renders on 412px phone with zero overflow or gray text (scroll=${bestEffort.scrollWidth}, gray=${bestEffort.gray.length})`,
+            bestEffort.noticeText.includes('best-effort')
+            && bestEffort.retryVisible
+            && bestEffort.statusClass.includes('is-best-effort')
+            && bestEffort.scrollWidth <= 412
+            && bestEffort.gray.length === 0);
+        await page.close();
+    }
+
+    // 15. dev-error-monitor preserves First (#1) error alongside Latest (#N) and collapses repeats.
+    {
+        const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await page.evaluate(() => {
+            void Promise.reject(new Error('RootCauseErrorAlpha'));
+        });
+        await page.waitForSelector('#voiceWeiErrorBanner');
+        await page.evaluate(() => {
+            void Promise.reject(new Error('FollowupErrorBeta'));
+        });
+        await page.waitForFunction(() => (document.querySelector('#voiceWeiErrorBanner')?.textContent || '').includes('FollowupErrorBeta'));
+        const distinctBanner = await page.evaluate(() => document.querySelector('#voiceWeiErrorBanner')?.textContent || '');
+        await page.close();
+
+        const repeatPage = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        await repeatPage.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await repeatPage.evaluate(() => {
+            void Promise.reject(new Error('RepeatedErrorGamma'));
+        });
+        await repeatPage.waitForSelector('#voiceWeiErrorBanner');
+        await repeatPage.evaluate(() => {
+            void Promise.reject(new Error('RepeatedErrorGamma'));
+        });
+        await repeatPage.waitForFunction(() => (document.querySelector('#voiceWeiErrorBanner')?.textContent || '').includes('(repeated 2x)'));
+        const repeatBanner = await repeatPage.evaluate(() => document.querySelector('#voiceWeiErrorBanner')?.textContent || '');
+        await repeatPage.close();
+
+        report.check('dev-error-monitor preserves First (#1) error alongside Latest (#2) and collapses identical repeats',
+            distinctBanner.includes('Voice-Wei frontend error (2)')
+            && distinctBanner.includes('First (#1)')
+            && distinctBanner.includes('RootCauseErrorAlpha')
+            && distinctBanner.includes('Latest (#2)')
+            && distinctBanner.includes('FollowupErrorBeta')
+            && repeatBanner.includes('(repeated 2x)')
+            && repeatBanner.includes('RepeatedErrorGamma'));
     }
 
     await browser.close();

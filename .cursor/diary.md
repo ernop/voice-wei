@@ -2090,3 +2090,53 @@ For future mei:
 - `tests/test-books.js` now runs `installGrayTextScan` (`window.__scanGrayText`)
   across bookshelf, Contents+Read, Research, Manage, and 412px phone views,
   keeping Books locked to the owner display rules.
+
+## 2026-11-29 - Mobile Books IndexedDB wipe (`The database connection is closing`) and Option A storage overhaul (v391)
+
+Ernest hit `Voice-Wei frontend error (5): unhandledrejection: InvalidStateError:
+Failed to execute 'transaction' on 'IDBDatabase': The database connection is
+closing` while listening to Chapter 7 (2h 5m in, 71/99 MP3 parts ready) on mobile
+Chrome; reloading showed an empty library.
+
+Root causes found:
+- `BookRecord` embedded `rawFile: Blob` in `books` and `AudioSegment` embedded
+  `blob` in `segments`, so 5-second `putBook` progress ticks, reading moves, and
+  `loadedmetadata` duration updates rewrote multi-MB IDB-backed Blobs back onto
+  themselves thousands of times per book, churning Chromium's external blob
+  store and journals.
+- Neither `BooksStorage` (`ebook-storage.js`) nor `PlayerHistoryDB`
+  (`player-history-db.js`) handled `onclose` or `onversionchange` (and
+  `PlayerHistoryDB` cached rejected `openDb()` promises permanently;
+  `coolness-combine.js` lacked `onversionchange` and `tx.onabort`), nor did
+  write transactions wait for `tx.oncomplete`.
+- Fire-and-forget `void this.storage.putBook` / `putHistory` rejected unhandled
+  every 5–10s while the playing segment stayed in RAM, appending uncapped
+  `listen-progress` history rows.
+- `dev-error-monitor.js` overwrote the banner with only the latest error,
+  hiding Error #1 beneath repeated follow-on rejections.
+- Best-effort storage on non-PWA mobile Chrome was shown without warning of
+  low-space eviction risk.
+
+Structural fix (Option A):
+- Schema v6 (`ebook-storage.js`) moves `rawFile`/`legacyAudioBlob` to `bookFiles`
+  and MP3 blobs to `segmentAudio` (with atomic v5->v6 cursor migration and a
+  runtime `assertMetadataHasNoBlobs` invariant on `books` and `segments`).
+- All IndexedDB owners await `tx.oncomplete`, handle `onversionchange` /
+  `onclose`, and recover cleanly from transient disconnects.
+- Books eliminates fire-and-forget writes (`trackStorageWrite`), coalesces
+  `listen-progress` at 30s + pause/end/hide (cap 2,000), surfaces a
+  best-effort/near-full storage notice, and shows an in-memory rescue banner
+  (warn not to reload, one-tap **Restore open book**, **Download audio**,
+  **Download original**) if Chrome clears storage while a book is open.
+- `dev-error-monitor.js` preserves `First (#1)` alongside `Latest (#N)`.
+- Added static guards in `tests/test-syntax.js`, external delete resilience in
+  `tests/test-player-lifecycle.js`, and 6 Books storage/rescue/error-monitor
+  tests in `tests/test-books.js`.
+
+For future mei:
+- Metadata stores (`books`, `segments`) must never hold `Blob` fields;
+  `assertMetadataHasNoBlobs` enforces this at write time and `test-syntax.js`
+  enforces the store separation and `void this.storage.` ban statically.
+- During in-memory rescue after a wipe, copy each `Blob` via
+  `await blob.arrayBuffer()` inside per-item try/catch (`readFreshBlob`) so a
+  single unlinked IDB blob does not abort rescuing the rest of the book.

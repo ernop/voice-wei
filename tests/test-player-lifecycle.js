@@ -542,6 +542,32 @@ const FAKE_YOUTUBE_API = `(function () {
         ])
         && listening.loadedShown.join('|') === 'Most|Second|Never');
 
+    const dbResilience = await listeningTab.evaluate(async () => {
+        await new Promise((resolve, reject) => {
+            const req = indexedDB.deleteDatabase('voice-wei-music');
+            req.onsuccess = () => resolve(undefined);
+            req.onerror = () => reject(req.error);
+            req.onblocked = () => reject(new Error('deleteDatabase blocked by unclosed PlayerHistoryDB connection'));
+        });
+        PlayerHistoryDB.recordLog({
+            type: 'info',
+            label: 'Lifecycle',
+            text: 'recovered after external delete',
+            line: 'Lifecycle: recovered after external delete'
+        });
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline) {
+            const logs = await PlayerHistoryDB.listStoredLogs();
+            if (logs.some(entry => entry.text === 'recovered after external delete')) {
+                return { ok: true, count: logs.length };
+            }
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        return { ok: false, count: 0 };
+    });
+    report.check(`PlayerHistoryDB closes cleanly on external deleteDatabase and reconnects without InvalidStateError (${JSON.stringify(dbResilience)})`,
+        dbResilience.ok);
+
     errors.forEach(error => report.errors.push(error));
     await browser.close();
     report.finish();

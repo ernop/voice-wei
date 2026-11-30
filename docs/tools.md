@@ -918,7 +918,11 @@ automatically resumes the action that requested it.
 - **File formats**: TXT, EPUB, PDF, HTML. Originals, parsed chapters, internal
   audio parts, generated MP3s, progress, history, and saved research stay on
   this device in IndexedDB (`voice-wei-books`). Books requests persistent
-  browser storage automatically where supported.
+  browser storage automatically where supported, warns with a **Retry
+  persistence** chip when the browser grants only best-effort storage or nears
+  quota, and displays an in-session rescue banner (do not reload, **Restore
+  open book**, **Download audio**, **Download original**) if the browser clears
+  storage while a book is open.
 - **Web import**: paste a page URL and press **Import URL** (or Enter).
   Voice-Wei reads the page through `proxy.php?readUrl=`, then opens an overlay
   listing outbound links (checked by default) with live filter, **Select all**,

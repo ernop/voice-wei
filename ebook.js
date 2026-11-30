@@ -6,6 +6,7 @@
 // (ebook-research.js) own their domain logic.
 
 const AUTO_AHEAD_SECONDS = 60 * 60;
+const LISTEN_HISTORY_INTERVAL_MS = 30000;
 // Direct Books link: ebook.html?url=<encoded page address>
 const BOOKS_LINK_URL_PARAM = 'url';
 // A page added by a Books link narrates automatically only up to this duration,
@@ -52,6 +53,8 @@ class BooksController {
         this.books = [];
         /** @type {BookRecord | null} */
         this.currentBook = null;
+        /** @type {BookFileRecord | null} */
+        this.currentBookFile = null;
         /** @type {BookSection[]} */
         this.sections = [];
         /** @type {AudioSegment[]} */
@@ -147,6 +150,11 @@ class BooksController {
         this.aiAnswerCursor = 0;
         this.lastAiAnswer = '';
         this.bookOpenId = 0;
+        this.storageWiped = false;
+        /** @type {Promise<void> | null} */
+        this.storageRecoveryPromise = null;
+        this.lastSavedListenKey = '';
+        this.lastStorageErrorKey = '';
 
         this.init();
     }
@@ -165,7 +173,11 @@ class BooksController {
             this.log('error', 'IndexedDB is unavailable in this browser');
             return;
         }
-        this.storage = new BooksStorage();
+        this.storage = new BooksStorage({
+            onUnexpectedClose: detail => {
+                void this.handleStorageUnexpectedClose(detail.reason);
+            }
+        });
         await this.storage.open();
         await this.keepStorageByDefault();
         await this.migrateLegacyBooks();
@@ -434,6 +446,20 @@ class BooksController {
         this.setupWorkspaceUI();
         this.setupPlayerUI();
         this.setupAiQuestionUI();
+        this.setupStorageRecoveryUI();
+    }
+
+    setupStorageRecoveryUI() {
+        this.bindButton('rescueRestoreBookBtn', () => this.rescueOpenBookToStorage());
+        this.bindButton('rescueDownloadAudioBtn', () => this.rescueDownloadAudio());
+        this.bindButton('rescueDownloadOriginalBtn', () => this.rescueDownloadOriginal());
+        this.bindButton('rescueRetryBtn', () => this.retryStorageConnection());
+        this.bindButton('rescueDismissBtn', () => this.dismissStorageRescue());
+        this.bindButton('retryStoragePersistenceBtn', () => this.keepStorageByDefault());
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) this.flushPlaybackStateOnHide();
+        });
+        window.addEventListener('pagehide', () => this.flushPlaybackStateOnHide());
     }
 
     setupApiKeyUI() {
@@ -846,6 +872,8 @@ class BooksController {
 
     backToLibrary() {
         this.bookOpenId++;
+        this.currentBookFile = null;
+        this.lastSavedListenKey = '';
         this.setReaderFullscreen(false);
         this.resetAudioPlayerForBookSwitch();
         this.showWorkspace(false);
@@ -881,6 +909,8 @@ class BooksController {
         this.showArchivedBooks = archived;
         this.showWorkspace(false);
         this.currentBook = null;
+        this.currentBookFile = null;
+        this.lastSavedListenKey = '';
         this.sections = [];
         this.segments = [];
         this.viewedSectionId = '';
@@ -973,7 +1003,8 @@ class BooksController {
         if (!this.storage) return;
         const books = await this.storage.getBooks();
         const existing = books.find(b => b.fileName === file.name && b.fileSize === file.size);
-        if (existing?.rawFile?.size > 0) {
+        const existingFile = existing ? await this.storage.getBookFile(existing.id) : null;
+        if (existing && (existingFile?.rawFile?.size || 0) > 0) {
             this.log('info', `Skipping import; ${file.name} is already saved`);
             this.updateStatus(`Already saved: ${existing.title}`);
             this.showWorkspace(false);
@@ -983,13 +1014,20 @@ class BooksController {
         this.updateStatus('Importing book...');
         this.log('info', `Importing ${file.name} (${this.formatFileSize(file.size)})`);
         const imported = await this.parseBookFile(file, this.createId('book'));
-        await this.storage.putBook(imported.book);
-        await this.storage.putSections(imported.sections);
-        await this.storage.putSegments(imported.segments);
+        await this.storage.saveNewBook({
+            book: imported.book,
+            rawFile: imported.rawFile,
+            sections: imported.sections,
+            segments: imported.segments
+        });
+        this.storageWiped = false;
+        this.hideStorageRescueBanner();
         await this.refreshLibrary();
         await this.updateStorageEstimate();
         this.showWorkspace(false);
         this.currentBook = null;
+        this.currentBookFile = null;
+        this.lastSavedListenKey = '';
         this.sections = [];
         this.segments = [];
         this.viewedSectionId = '';
@@ -1401,7 +1439,6 @@ class BooksController {
             fileName: `${this.slugify(title)}.web.json`,
             fileType: 'application/json',
             fileSize: rawFile.size,
-            rawFile,
             sectionCount: sections.length,
             segmentCount: segments.length,
             generatedSegmentCount: 0,
@@ -1417,7 +1454,6 @@ class BooksController {
             readingCharOffset: 0,
             listeningSegmentId: segments[0]?.id || '',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0,
             contentOrigin: 'url',
             sourceUrl: rootUrl,
@@ -1427,9 +1463,9 @@ class BooksController {
             narrateWhenOpen: false
         };
 
-        await this.storage.putBook(book);
-        await this.storage.putSections(sections);
-        await this.storage.putSegments(segments);
+        await this.storage.saveNewBook({ book, rawFile, sections, segments });
+        this.storageWiped = false;
+        this.hideStorageRescueBanner();
         return { book, succeeded, failed };
     }
 
@@ -1508,9 +1544,12 @@ class BooksController {
         if (!this.storage) return;
         const books = await this.storage.getBooks();
         for (const oldBook of books) {
-            if (oldBook.schemaVersion >= 3 || !oldBook.rawFile) continue;
+            if (oldBook.schemaVersion >= 3) continue;
+            const oldFileRecord = await this.storage.getBookFile(oldBook.id);
+            const rawFile = oldFileRecord?.rawFile || /** @type {any} */ (oldBook).rawFile || null;
+            if (!(rawFile instanceof Blob)) continue;
             try {
-                const file = new File([oldBook.rawFile], oldBook.fileName || `${oldBook.title || 'book'}.${oldBook.format || 'txt'}`, {
+                const file = new File([rawFile], oldBook.fileName || `${oldBook.title || 'book'}.${oldBook.format || 'txt'}`, {
                     type: oldBook.fileType || 'application/octet-stream',
                     lastModified: Date.parse(oldBook.updatedAt || oldBook.createdAt || new Date().toISOString())
                 });
@@ -1518,16 +1557,19 @@ class BooksController {
                 imported.book.createdAt = oldBook.createdAt || imported.book.createdAt;
                 imported.book.updatedAt = new Date().toISOString();
                 imported.book.lastOpenedAt = oldBook.lastOpenedAt || '';
-                if (oldBook.legacyAudioBlob) {
-                    imported.book.legacyAudioBlob = oldBook.legacyAudioBlob;
-                    imported.book.legacyAudioSize = oldBook.legacyAudioSize || oldBook.legacyAudioBlob.size;
-                } else if (/** @type {any} */ (oldBook).audioBlob) {
-                    imported.book.legacyAudioBlob = /** @type {any} */ (oldBook).audioBlob;
-                    imported.book.legacyAudioSize = /** @type {any} */ (oldBook).audioSize || /** @type {any} */ (oldBook).audioBlob.size;
+                const legacyAudioBlob = oldFileRecord?.legacyAudioBlob
+                    || (/** @type {any} */ (oldBook).legacyAudioBlob instanceof Blob ? /** @type {any} */ (oldBook).legacyAudioBlob : null)
+                    || (/** @type {any} */ (oldBook).audioBlob instanceof Blob ? /** @type {any} */ (oldBook).audioBlob : null);
+                if (legacyAudioBlob) {
+                    imported.book.legacyAudioSize = oldBook.legacyAudioSize || /** @type {any} */ (oldBook).audioSize || legacyAudioBlob.size;
                 }
-                await this.storage.putBook(imported.book);
-                await this.storage.putSections(imported.sections);
-                await this.storage.putSegments(imported.segments);
+                await this.storage.saveNewBook({
+                    book: imported.book,
+                    rawFile: imported.rawFile,
+                    legacyAudioBlob,
+                    sections: imported.sections,
+                    segments: imported.segments
+                });
                 this.log('info', `Migrated saved book: ${imported.book.title}`);
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
@@ -1550,6 +1592,8 @@ class BooksController {
         const openId = ++this.bookOpenId;
         this.resetAudioPlayerForBookSwitch();
         this.currentBook = null;
+        this.currentBookFile = null;
+        this.lastSavedListenKey = '';
         this.sections = [];
         this.segments = [];
         this.inferredLabels = new Map();
@@ -1571,7 +1615,8 @@ class BooksController {
         if (!book) throw new Error('Book not found');
         book.lastOpenedAt = new Date().toISOString();
         await this.storage.putBook(book);
-        const [sections, segments, historyEntries, researchEntries] = await Promise.all([
+        const [bookFile, sections, segments, historyEntries, researchEntries] = await Promise.all([
+            this.storage.getBookFile(bookId),
             this.storage.getSections(bookId),
             this.storage.getSegments(bookId),
             this.storage.getHistory(bookId),
@@ -1579,6 +1624,7 @@ class BooksController {
         ]);
         if (openId !== this.bookOpenId) return;
         this.currentBook = book;
+        this.currentBookFile = bookFile;
         this.sections = sections;
         this.segments = segments;
         this.inferredLabels = BooksParse.inferChapterLabels(sections);
@@ -2189,7 +2235,7 @@ class BooksController {
                 try {
                     segment.status = 'generating';
                     segment.error = '';
-                    await this.storage.putSegment(segment);
+                    await this.storage.putSegmentMeta(segment);
                     this.replaceSegment(segment);
                     this.renderSegmentStatus(segment);
                     this.renderToc();
@@ -2204,7 +2250,7 @@ class BooksController {
                     segment.generatedAt = new Date().toISOString();
                     segment.audioSettings = { ...this.settings };
                     segment.durationSec = segment.estimatedDurationSec;
-                    await this.storage.putSegment(segment);
+                    await this.storage.saveSegmentAudio(segment, blob);
                     this.replaceSegment(segment);
                     await this.recalculateBookGeneration();
                     this.generationDone++;
@@ -2228,15 +2274,28 @@ class BooksController {
                         if (this.currentBook?.id === bookId) {
                             segment.status = 'pending';
                             segment.error = '';
-                            await this.storage.putSegment(segment).catch(() => {});
+                            if (!this.storageWiped) {
+                                await this.trackStorageWrite(this.storage.putSegmentMeta(segment), 'audio generation reset');
+                            }
                             this.replaceSegment(segment);
                             this.renderSegmentStatus(segment);
                         }
                         break;
                     }
+                    if (BooksStorage.isConnectionClosingError(error) || BooksStorage.isQuotaError(error)) {
+                        stoppedEarly = true;
+                        this.generationStoppedReason = message;
+                        this.generationQueue = [];
+                        this.handleStorageWriteError(error, 'audio generation');
+                        this.updateStatus(`Stopped audio generation: ${message}`);
+                        this.renderGenerationProgress();
+                        break;
+                    }
                     segment.status = 'error';
                     segment.error = message;
-                    await this.storage.putSegment(segment).catch(() => {});
+                    if (!this.storageWiped) {
+                        await this.trackStorageWrite(this.storage.putSegmentMeta(segment), 'audio generation status');
+                    }
                     this.replaceSegment(segment);
                     this.renderSegmentStatus(segment);
                     this.renderToc();
@@ -2301,8 +2360,10 @@ class BooksController {
         }
         this.renderToc();
         this.renderGenerationProgress();
-        await this.refreshLibrary();
-        await this.updateStorageEstimate();
+        if (!this.storageWiped) {
+            await this.refreshLibrary();
+            await this.updateStorageEstimate();
+        }
     }
 
     stopGeneration() {
@@ -2445,7 +2506,8 @@ class BooksController {
         this.currentBook.generatedSegmentCount = done.length;
         this.currentBook.generatedDurationSec = done.reduce((sum, segment) => sum + (segment.durationSec || segment.estimatedDurationSec), 0);
         this.currentBook.updatedAt = new Date().toISOString();
-        await this.storage.putBook(this.currentBook);
+        if (this.storageWiped) return;
+        await this.trackStorageWrite(this.storage.putBook(this.currentBook), 'book generation totals');
     }
 
     // =========================================================================
@@ -2625,8 +2687,11 @@ class BooksController {
             this.log('warn', `Could not repair MP3 metadata: ${message}`);
         });
         if (this.currentBook) {
-            this.currentBook.listeningSegmentId = segment.id;
-            if (this.storage) void this.storage.putBook(this.currentBook);
+            if (this.currentBook.listeningSegmentId !== segment.id) {
+                this.currentBook.listeningSegmentId = segment.id;
+                this.currentBook.listeningOffsetSec = 0;
+            }
+            this.saveCurrentBookProgress(true);
         }
         this.loadSegmentIntoPlayer(segment, autoplay);
         this.renderToc();
@@ -2725,7 +2790,14 @@ class BooksController {
         const actualDuration = Math.round(audio.duration * 1000) / 1000;
         if (Math.abs((segment.durationSec || 0) - actualDuration) < 0.01) return;
         segment.durationSec = actualDuration;
-        await this.storage.putSegment(segment);
+        if (!this.storageWiped) {
+            try {
+                await this.storage.putSegmentMeta(segment);
+            } catch (error) {
+                this.handleStorageWriteError(error, 'audio duration');
+                return;
+            }
+        }
         if (this.currentBook?.id !== segment.bookId) return;
         this.replaceSegment(segment);
         await this.recalculateBookGeneration();
@@ -2749,17 +2821,17 @@ class BooksController {
         const now = Date.now();
         if (now - this.lastProgressSavedAt > 5000) {
             this.lastProgressSavedAt = now;
-            this.currentBook.updatedAt = new Date().toISOString();
-            void this.storage.putBook(this.currentBook);
-            this.renderLibrary();
+            if (this.saveCurrentBookProgress(false)) {
+                this.renderLibrary();
+            }
         }
-        if (!audio.paused && now - this.lastListenHistoryAt > 10000) {
+        if (!audio.paused && now - this.lastListenHistoryAt > LISTEN_HISTORY_INTERVAL_MS) {
             const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
             if (delta > 0) this.recordHistory('listen-progress', 'Listening progress sample', delta);
             this.lastAudioTimeForHistory = audio.currentTime || 0;
             this.lastListenHistoryAt = now;
         }
-        if (this.autoGenerateAhead && !this.isGenerating) this.ensureGeneratedAhead();
+        if (this.autoGenerateAhead && !this.isGenerating && !this.storageWiped) this.ensureGeneratedAhead();
     }
 
     handleAudioPlay() {
@@ -2774,15 +2846,53 @@ class BooksController {
         const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
         if (audio) {
             const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
-            if (delta > 0) this.recordHistory('pause', 'Playback paused', delta);
+            if (delta > 0) {
+                this.recordHistory('pause', 'Playback paused', delta);
+                this.lastAudioTimeForHistory = audio.currentTime || 0;
+                this.lastListenHistoryAt = Date.now();
+            } else {
+                this.recordHistory('pause', 'Playback paused');
+            }
+            if (this.currentBook && audio.dataset.segmentId) {
+                this.currentBook.listeningSegmentId = audio.dataset.segmentId;
+                this.currentBook.listeningOffsetSec = audio.currentTime || 0;
+            }
         } else {
             this.recordHistory('pause', 'Playback paused');
         }
+        this.saveCurrentBookProgress(false);
     }
 
     handleAudioEnded() {
-        this.recordHistory('segment-ended', 'MP3 segment ended');
+        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        if (audio) {
+            const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
+            this.recordHistory('segment-ended', 'MP3 segment ended', delta);
+            this.lastAudioTimeForHistory = audio.currentTime || 0;
+            this.lastListenHistoryAt = Date.now();
+        } else {
+            this.recordHistory('segment-ended', 'MP3 segment ended');
+        }
+        this.saveCurrentBookProgress(false);
         this.playNextGenerated(true);
+    }
+
+    flushPlaybackStateOnHide() {
+        if (!this.currentBook || !this.storage || this.storageWiped) return;
+        const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
+        if (audio && audio.dataset.segmentId) {
+            this.currentBook.listeningSegmentId = audio.dataset.segmentId;
+            this.currentBook.listeningOffsetSec = audio.currentTime || 0;
+            if (!audio.paused) {
+                const delta = Math.max(0, (audio.currentTime || 0) - this.lastAudioTimeForHistory);
+                if (delta > 0) {
+                    this.recordHistory('listen-progress', 'Listening progress sample', delta);
+                    this.lastAudioTimeForHistory = audio.currentTime || 0;
+                    this.lastListenHistoryAt = Date.now();
+                }
+            }
+        }
+        this.saveCurrentBookProgress(false);
     }
 
     /** @param {MediaPlayerSeekDetail} detail */
@@ -3334,7 +3444,20 @@ class BooksController {
     }
 
     async downloadCurrentOriginal() {
-        if (this.currentBook) this.downloadBlob(this.currentBook.rawFile, this.currentBook.fileName);
+        if (!this.currentBook || !this.storage) return;
+        const bookFile = this.currentBookFile?.bookId === this.currentBook.id
+            ? this.currentBookFile
+            : await this.storage.getBookFile(this.currentBook.id);
+        if (!bookFile?.rawFile) {
+            this.updateStatus('Original file is unavailable on this device');
+            return;
+        }
+        const fresh = await this.readFreshBlob(bookFile.rawFile);
+        if (!fresh) {
+            this.updateStatus('Original file could not be read from device storage');
+            return;
+        }
+        this.downloadBlob(fresh, this.currentBook.fileName);
     }
 
     async downloadCurrentChapter() {
@@ -3378,11 +3501,17 @@ class BooksController {
         if (!book) return;
         const segments = await this.storage.getSegments(book.id);
         const done = segments.filter(segment => this.isSegmentPlayable(segment));
-        if (done.length === 0 && book.legacyAudioBlob) {
-            this.downloadBlob(book.legacyAudioBlob, `${this.safeFilename(book.title)}.mp3`);
-            return;
-        }
         if (done.length === 0) {
+            const bookFile = this.currentBookFile?.bookId === book.id
+                ? this.currentBookFile
+                : await this.storage.getBookFile(book.id);
+            if (bookFile?.legacyAudioBlob) {
+                const freshLegacy = await this.readFreshBlob(bookFile.legacyAudioBlob);
+                if (freshLegacy) {
+                    this.downloadBlob(freshLegacy, `${this.safeFilename(book.title)}.mp3`);
+                    return;
+                }
+            }
             this.updateStatus('No generated MP3 audio to download');
             return;
         }
@@ -3410,23 +3539,19 @@ class BooksController {
     /** @param {string} id */
     async deleteBookAudio(id) {
         if (!this.storage) return;
-        const segments = await this.storage.getSegments(id);
-        for (const segment of segments) {
-            if (segment.status === 'done' || segment.blob) await this.clearSegmentAudio(segment);
-        }
         const book = await this.storage.getBook(id);
         if (book) {
             book.generatedSegmentCount = 0;
             book.generatedDurationSec = 0;
             book.updatedAt = new Date().toISOString();
-            book.legacyAudioBlob = null;
             book.legacyAudioSize = 0;
             book.narrateWhenOpen = false;
-            await this.storage.putBook(book);
+            await this.storage.clearBookAudio(id, book);
             if (this.currentBook?.id === id) this.currentBook = book;
         }
         if (this.currentBook?.id === id) {
             this.segments = await this.storage.getSegments(id);
+            this.currentBookFile = await this.storage.getBookFile(id);
             this.releaseAudioUrls();
             const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
             if (audio) {
@@ -3452,7 +3577,7 @@ class BooksController {
         segment.generatedAt = '';
         segment.audioSettings = null;
         segment.error = '';
-        await this.storage.putSegment(segment);
+        await this.storage.clearSegmentAudio(segment);
         this.replaceSegment(segment);
     }
 
@@ -3482,16 +3607,26 @@ class BooksController {
         const listeningCharOffset = oldListeningSegment
             ? Math.round(oldListeningSegment.charStart + (oldListeningSegment.charEnd - oldListeningSegment.charStart) * listeningRatio)
             : 0;
-        const rebuilt = book.contentOrigin === 'url'
-            ? BooksParse.assembleSectionsAndSegments(
+        let rebuilt;
+        if (book.contentOrigin === 'url') {
+            rebuilt = BooksParse.assembleSectionsAndSegments(
                 book.id,
                 this.sections.map(section => ({ title: section.title, text: section.text, html: section.html })),
                 this.settings.speed
-            )
-            : await this.parseBookFile(
-                new File([book.rawFile], book.fileName, { type: book.fileType }),
+            );
+        } else {
+            const bookFile = this.currentBookFile?.bookId === book.id
+                ? this.currentBookFile
+                : await this.storage.getBookFile(book.id);
+            const rawFile = bookFile?.rawFile;
+            if (!rawFile) {
+                throw new Error('Original file is unavailable on this device; cannot rebuild audio plan');
+            }
+            rebuilt = await this.parseBookFile(
+                new File([rawFile], book.fileName, { type: book.fileType }),
                 book.id
             );
+        }
         const rebuiltSections = 'sections' in rebuilt ? rebuilt.sections : [];
         const rebuiltSegments = 'segments' in rebuilt ? rebuilt.segments : [];
         const rebuiltCharCount = 'charCount' in rebuilt ? rebuilt.charCount : rebuilt.book.charCount;
@@ -3552,6 +3687,8 @@ class BooksController {
             this.backToLibrary();
             await this.generationRun;
             this.currentBook = null;
+            this.currentBookFile = null;
+            this.lastSavedListenKey = '';
             this.sections = [];
             this.segments = [];
             this.researchEntries = [];
@@ -3579,18 +3716,43 @@ class BooksController {
     async updateStorageEstimate() {
         const estimateEl = document.getElementById('storageEstimate');
         const persistStatus = document.getElementById('storagePersistenceStatus');
+        const noticeEl = document.getElementById('storagePersistenceNotice');
+        const noticeTextEl = document.getElementById('storagePersistenceNoticeText');
+        const retryBtn = document.getElementById('retryStoragePersistenceBtn');
         if (!estimateEl) return;
+        let usage = 0;
+        let quota = 0;
         if (!navigator.storage?.estimate) {
             estimateEl.textContent = 'Storage quota unavailable';
-            return;
+        } else {
+            const estimate = await navigator.storage.estimate();
+            usage = estimate.usage || 0;
+            quota = estimate.quota || 0;
+            estimateEl.textContent = `Storage: ${this.formatFileSize(usage)}${quota ? ` / ${this.formatFileSize(quota)}` : ''}`;
         }
-        const estimate = await navigator.storage.estimate();
-        const usage = estimate.usage || 0;
-        const quota = estimate.quota || 0;
-        estimateEl.textContent = `Storage: ${this.formatFileSize(usage)}${quota ? ` / ${this.formatFileSize(quota)}` : ''}`;
+        let persisted = true;
         if (persistStatus && navigator.storage?.persisted) {
-            const persisted = await navigator.storage.persisted();
+            persisted = await navigator.storage.persisted();
             persistStatus.textContent = persisted ? 'Persistent storage on' : 'Best-effort storage';
+            persistStatus.classList.toggle('is-best-effort', !persisted);
+        }
+        if (!noticeEl || !noticeTextEl || !retryBtn) return;
+        const nearFull = quota > 0 && usage / quota >= 0.8;
+        if (nearFull) {
+            noticeEl.hidden = false;
+            noticeEl.classList.remove('is-warn');
+            noticeEl.classList.add('is-error');
+            noticeTextEl.textContent = `Browser storage is nearly full (${this.formatFileSize(usage)} / ${this.formatFileSize(quota)}). Free space on this device or delete unused book audio so Chrome does not clear your library.`;
+            retryBtn.hidden = persisted || !navigator.storage?.persist;
+        } else if (!persisted && this.books.length > 0) {
+            noticeEl.hidden = false;
+            noticeEl.classList.remove('is-error');
+            noticeEl.classList.add('is-warn');
+            noticeTextEl.textContent = 'Browser storage is best-effort — Chrome can clear saved books and audio if this device runs low on space. Keep free disk space or download finished MP3s in Manage.';
+            retryBtn.hidden = !navigator.storage?.persist;
+        } else {
+            noticeEl.hidden = true;
+            retryBtn.hidden = true;
         }
     }
 
@@ -3600,7 +3762,9 @@ class BooksController {
         this.currentBook.readingSectionId = segment.sectionId;
         this.currentBook.readingCharOffset = segment.charStart;
         this.currentBook.updatedAt = new Date().toISOString();
-        void this.storage.putBook(this.currentBook);
+        if (!this.storageWiped) {
+            void this.trackStorageWrite(this.storage.putBook(this.currentBook), 'reading progress');
+        }
         if (action.startsWith('reader') || action === 'read-position') {
             const now = Date.now();
             const wordOffset = this.estimateWordOffset(segment.charStart);
@@ -3624,25 +3788,51 @@ class BooksController {
         const segment = this.getListeningSegment();
         const audio = /** @type {HTMLAudioElement | null} */ (document.getElementById('audioPlayer'));
         const now = new Date();
+        const dateKey = this.dateKey(now);
+        const segmentId = segment?.id || '';
+        const positionSec = audio?.currentTime || this.currentBook.listeningOffsetSec || 0;
+        const durationSec = Number.isFinite(audio?.duration) ? audio.duration : segment?.durationSec || segment?.estimatedDurationSec || 0;
+
+        const latest = this.historyEntries[0];
+        if (action === 'listen-progress'
+            && latest
+            && latest.action === 'listen-progress'
+            && latest.bookId === this.currentBook.id
+            && latest.dateKey === dateKey
+            && latest.segmentId === segmentId) {
+            latest.timestamp = now.toISOString();
+            latest.positionSec = positionSec;
+            latest.durationSec = durationSec;
+            latest.listenedSec = Math.round(((latest.listenedSec || 0) + listenedSec) * 1000) / 1000;
+            latest.detail = detail;
+            if (!this.storageWiped) {
+                void this.trackStorageWrite(this.storage.putHistory(latest), 'listening history');
+            }
+            if (this.activeView === 'manage') this.renderHistoryPanel();
+            return;
+        }
+
         /** @type {BookHistoryEntry} */
         const entry = {
             id: this.createId('history'),
             bookId: this.currentBook.id,
-            dateKey: this.dateKey(now),
+            dateKey,
             timestamp: now.toISOString(),
             action,
-            segmentId: segment?.id || '',
+            segmentId,
             sectionId: segment?.sectionId || this.currentBook.readingSectionId || '',
             segmentIndex: segment?.segmentIndex ?? -1,
-            positionSec: audio?.currentTime || this.currentBook.listeningOffsetSec || 0,
-            durationSec: Number.isFinite(audio?.duration) ? audio.duration : segment?.durationSec || segment?.estimatedDurationSec || 0,
+            positionSec,
+            durationSec,
             listenedSec,
             readSec,
             readWords,
             detail
         };
         this.historyEntries.unshift(entry);
-        void this.storage.putHistory(entry);
+        if (!this.storageWiped) {
+            void this.trackStorageWrite(this.storage.putHistory(entry), 'listening history');
+        }
         if (this.activeView === 'manage') this.renderHistoryPanel();
     }
 
@@ -3806,7 +3996,7 @@ class BooksController {
             if (segment.status !== 'generating' || this.isSegmentPlayable(segment)) continue;
             segment.status = 'pending';
             segment.error = '';
-            await this.storage.putSegment(segment);
+            await this.storage.putSegmentMeta(segment);
             this.replaceSegment(segment);
             changed = true;
         }
@@ -3877,10 +4067,364 @@ class BooksController {
             segment.durationSec = segment.estimatedDurationSec;
             changed = true;
         }
-        if (changed && this.storage) {
-            await this.storage.putSegment(segment);
+        if (changed && this.storage && !this.storageWiped) {
+            await this.trackStorageWrite(this.storage.putSegmentMeta(segment), 'audio part metadata');
             this.replaceSegment(segment);
         }
+    }
+
+    // =========================================================================
+    // STORAGE LIFECYCLE, OBSERVABLE WRITES & IN-MEMORY RESCUE
+    // =========================================================================
+
+    hasOpenBookInWorkspace() {
+        const workspace = document.getElementById('bookWorkspace');
+        return Boolean(this.currentBook && workspace && !workspace.hidden);
+    }
+
+    /** @param {boolean} [force] @returns {boolean} */
+    saveCurrentBookProgress(force = false) {
+        if (!this.storage || !this.currentBook || this.storageWiped) return false;
+        const key = `${this.currentBook.id}:${this.currentBook.listeningSegmentId}:${Math.floor(this.currentBook.listeningOffsetSec || 0)}`;
+        if (!force && key === this.lastSavedListenKey) return false;
+        this.lastSavedListenKey = key;
+        this.currentBook.updatedAt = new Date().toISOString();
+        void this.trackStorageWrite(this.storage.putBook(this.currentBook), 'listening progress');
+        return true;
+    }
+
+    /** @param {Promise<any>} promise @param {string} context @returns {Promise<boolean>} */
+    async trackStorageWrite(promise, context) {
+        try {
+            await promise;
+            return true;
+        } catch (error) {
+            this.handleStorageWriteError(error, context);
+            return false;
+        }
+    }
+
+    /** @param {unknown} error @param {string} context */
+    handleStorageWriteError(error, context) {
+        if (BooksStorage.isConnectionClosingError(error)) {
+            void this.handleStorageUnexpectedClose('close');
+            return;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        const key = `${context}:${message}`;
+        const isFirst = key !== this.lastStorageErrorKey;
+        this.lastStorageErrorKey = key;
+        if (BooksStorage.isQuotaError(error)) {
+            this.stopGeneration();
+            this.showStorageRescueBanner({
+                message: `Browser storage is full while saving ${context}. Free space on this device or delete unused book audio.`,
+                canRestore: false,
+                canRetry: false,
+                canDismiss: true
+            });
+            void this.updateStorageEstimate();
+        }
+        if (isFirst) this.log('error', `Could not save ${context}: ${message}`);
+        this.updateStatus(`Could not save ${context}: ${message}`);
+        if (this.hasOpenBookInWorkspace()) {
+            this.setPlayerNotice(`Could not save ${context}: ${message}`, 'error');
+        }
+    }
+
+    /** @param {'close' | 'deleted' | 'upgraded'} reason */
+    handleStorageUnexpectedClose(reason) {
+        if (this.storageRecoveryPromise) return this.storageRecoveryPromise;
+        const run = (async () => {
+            this.stopGeneration();
+            const openBook = this.hasOpenBookInWorkspace() ? this.currentBook : null;
+            if (reason === 'upgraded') {
+                this.storageWiped = true;
+                this.log('warn', 'Another tab upgraded Books storage; reload to continue saving.');
+                this.showStorageRescueBanner({
+                    message: 'Books storage was upgraded in another tab. Reload this page after saving any open audio.',
+                    canRestore: false,
+                    canRetry: false,
+                    canDismiss: true
+                });
+                return;
+            }
+            if (reason === 'deleted') {
+                if (!openBook && this.books.length === 0) return;
+                this.storageWiped = true;
+                this.log('error', 'Books storage was cleared externally while the page was open');
+                this.showStorageRescueBanner({
+                    message: openBook
+                        ? 'Browser cleared Books storage while this book was open. Do not reload yet — you can restore this open book or download its audio from memory.'
+                        : 'Browser cleared Books storage while this page was open.',
+                    canRestore: Boolean(openBook),
+                    canRetry: false,
+                    canDismiss: true
+                });
+                return;
+            }
+            if (!this.storage) return;
+            try {
+                await this.storage.open();
+                const remaining = await this.storage.getBooks();
+                if (openBook) {
+                    if (remaining.some(item => item.id === openBook.id)) {
+                        this.books = remaining;
+                        this.storageWiped = false;
+                        this.lastStorageErrorKey = '';
+                        this.hideStorageRescueBanner();
+                        this.renderLibrary();
+                        this.saveCurrentBookProgress(true);
+                        this.log('info', 'Reconnected to Books storage after browser closed the connection');
+                        return;
+                    }
+                    this.storageWiped = true;
+                    this.books = remaining;
+                    this.renderLibrary();
+                    this.log('error', 'Books storage was cleared by the browser while this book was open');
+                    this.showStorageRescueBanner({
+                        message: 'Browser cleared Books storage while this book was open. Do not reload yet — you can restore this open book or download its audio from memory.',
+                        canRestore: true,
+                        canRetry: false,
+                        canDismiss: true
+                    });
+                    return;
+                }
+                if (this.books.length > 0 && remaining.length === 0) {
+                    this.storageWiped = true;
+                    this.books = remaining;
+                    this.renderLibrary();
+                    this.log('error', 'Books storage was cleared by the browser while the page was open');
+                    this.showStorageRescueBanner({
+                        message: 'Browser cleared Books storage while this page was open.',
+                        canRestore: false,
+                        canRetry: false,
+                        canDismiss: true
+                    });
+                    return;
+                }
+                this.books = remaining;
+                this.storageWiped = false;
+                this.lastStorageErrorKey = '';
+                this.hideStorageRescueBanner();
+                this.renderLibrary();
+                this.log('info', 'Reconnected to Books storage after browser closed the connection');
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.storageWiped = true;
+                this.log('error', `Could not reopen Books storage: ${message}`);
+                this.showStorageRescueBanner({
+                    message: `Books storage connection closed (${message}). Do not reload if you have an open book to save.`,
+                    canRestore: Boolean(openBook),
+                    canRetry: true,
+                    canDismiss: true
+                });
+            }
+        })().finally(() => {
+            if (this.storageRecoveryPromise === run) this.storageRecoveryPromise = null;
+        });
+        this.storageRecoveryPromise = run;
+        return run;
+    }
+
+    /** @param {{ message: string, canRestore: boolean, canRetry: boolean, canDismiss: boolean }} options */
+    showStorageRescueBanner({ message, canRestore, canRetry, canDismiss }) {
+        const banner = document.getElementById('storageRescueBanner');
+        const text = document.getElementById('storageRescueText');
+        const restoreBtn = document.getElementById('rescueRestoreBookBtn');
+        const downloadAudioBtn = document.getElementById('rescueDownloadAudioBtn');
+        const downloadOriginalBtn = document.getElementById('rescueDownloadOriginalBtn');
+        const retryBtn = document.getElementById('rescueRetryBtn');
+        const dismissBtn = document.getElementById('rescueDismissBtn');
+        if (!banner || !text) return;
+        const openBook = this.hasOpenBookInWorkspace();
+        const hasOpenPlayable = openBook && this.segments.some(seg => this.isSegmentPlayable(seg));
+        const hasOpenOriginal = openBook && Boolean(this.currentBookFile?.rawFile);
+        text.textContent = message;
+        if (restoreBtn) restoreBtn.hidden = !canRestore;
+        if (downloadAudioBtn) downloadAudioBtn.hidden = !hasOpenPlayable;
+        if (downloadOriginalBtn) downloadOriginalBtn.hidden = !hasOpenOriginal;
+        if (retryBtn) retryBtn.hidden = !canRetry;
+        if (dismissBtn) dismissBtn.hidden = !canDismiss;
+        banner.hidden = false;
+    }
+
+    hideStorageRescueBanner() {
+        const banner = document.getElementById('storageRescueBanner');
+        if (banner) banner.hidden = true;
+    }
+
+    /**
+     * Copy a Blob into a fresh memory-backed Blob so an evicted/unlinked
+     * IndexedDB backing file fails per-item rather than aborting rescue.
+     * @param {Blob | null | undefined} blob
+     * @returns {Promise<Blob | null>}
+     */
+    async readFreshBlob(blob) {
+        if (!blob) return null;
+        try {
+            const buffer = await blob.arrayBuffer();
+            return new Blob([buffer], { type: blob.type || 'application/octet-stream' });
+        } catch (_error) {
+            return null;
+        }
+    }
+
+    async rescueOpenBookToStorage() {
+        if (!this.storage || !this.currentBook) return;
+        const restoreBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('rescueRestoreBookBtn'));
+        if (restoreBtn?.disabled) return;
+        if (restoreBtn) {
+            restoreBtn.disabled = true;
+            restoreBtn.textContent = 'Restoring...';
+        }
+        try {
+            const book = { ...this.currentBook };
+            const rawFile = await this.readFreshBlob(this.currentBookFile?.rawFile);
+            const legacyAudioBlob = await this.readFreshBlob(this.currentBookFile?.legacyAudioBlob);
+            let unlinkedAudio = 0;
+            let rescuedAudio = 0;
+            /** @type {AudioSegment[]} */
+            const rescuedSegments = [];
+            for (const segment of this.segments) {
+                if (!segment.blob) {
+                    rescuedSegments.push({ ...segment });
+                    continue;
+                }
+                const fresh = await this.readFreshBlob(segment.blob);
+                if (fresh) {
+                    rescuedSegments.push({
+                        ...segment,
+                        blob: fresh,
+                        audioSize: fresh.size,
+                        status: 'done',
+                        error: ''
+                    });
+                    rescuedAudio++;
+                } else {
+                    rescuedSegments.push({
+                        ...segment,
+                        blob: null,
+                        audioSize: 0,
+                        durationSec: 0,
+                        generatedAt: '',
+                        audioSettings: null,
+                        status: 'pending',
+                        error: ''
+                    });
+                    unlinkedAudio++;
+                }
+            }
+            const done = rescuedSegments.filter(seg => this.isSegmentPlayable(seg));
+            book.generatedSegmentCount = done.length;
+            book.generatedDurationSec = done.reduce((sum, seg) => sum + (seg.durationSec || seg.estimatedDurationSec), 0);
+            book.updatedAt = new Date().toISOString();
+            try {
+                await this.storage.restoreBookSnapshot({
+                    book,
+                    rawFile,
+                    legacyAudioBlob,
+                    sections: this.sections,
+                    segments: rescuedSegments,
+                    history: this.historyEntries,
+                    research: this.researchEntries
+                });
+            } catch (error) {
+                this.handleStorageWriteError(error, 'restore open book');
+                return;
+            }
+            this.currentBook = book;
+            this.currentBookFile = (rawFile || legacyAudioBlob)
+                ? { bookId: book.id, rawFile, legacyAudioBlob }
+                : null;
+            this.segments = rescuedSegments;
+            this.storageWiped = false;
+            this.lastStorageErrorKey = '';
+            this.lastSavedListenKey = '';
+            this.hideStorageRescueBanner();
+            await this.refreshLibrary();
+            await this.updateStorageEstimate();
+            this.renderWorkspace();
+            const lostNote = unlinkedAudio > 0
+                ? `; ${unlinkedAudio} audio part${unlinkedAudio === 1 ? '' : 's'} had already been unlinked by the browser and reset to pending`
+                : '';
+            const originalNote = rawFile ? ' and original file' : '';
+            const summary = `Restored ${book.title} (${rescuedAudio} MP3 part${rescuedAudio === 1 ? '' : 's'}${originalNote})${lostNote}`;
+            this.updateStatus(summary);
+            this.setPlayerNotice(summary, unlinkedAudio > 0 ? 'warn' : 'info');
+            this.log(unlinkedAudio > 0 ? 'warn' : 'info', summary);
+        } finally {
+            if (restoreBtn) {
+                restoreBtn.disabled = false;
+                restoreBtn.textContent = 'Restore open book';
+            }
+        }
+    }
+
+    async rescueDownloadAudio() {
+        if (!this.currentBook) return;
+        const playable = this.segments.filter(seg => this.isSegmentPlayable(seg));
+        if (playable.length === 0) {
+            await this.downloadCombinedSegments();
+            return;
+        }
+        /** @type {Blob[]} */
+        const blobs = [];
+        let unlinked = 0;
+        for (const seg of playable) {
+            const fresh = await this.readFreshBlob(seg.blob);
+            if (fresh) blobs.push(fresh);
+            else unlinked++;
+        }
+        if (blobs.length === 0) {
+            this.updateStatus('Audio files were already unlinked by the browser and could not be read from memory.');
+            return;
+        }
+        this.downloadBlob(new Blob(blobs, { type: 'audio/mpeg' }), `${this.safeFilename(this.currentBook.title)}-rescued.mp3`);
+        const msg = unlinked > 0
+            ? `Downloaded ${blobs.length} MP3 parts (${unlinked} already unlinked by browser)`
+            : `Downloaded ${blobs.length} MP3 parts from memory`;
+        this.updateStatus(msg);
+    }
+
+    async rescueDownloadOriginal() {
+        if (!this.currentBook) return;
+        const fresh = await this.readFreshBlob(this.currentBookFile?.rawFile);
+        if (!fresh) {
+            this.updateStatus('Original file could not be read from memory.');
+            return;
+        }
+        this.downloadBlob(fresh, this.currentBook.fileName);
+    }
+
+    async retryStorageConnection() {
+        if (!this.storage) return;
+        try {
+            await this.storage.open();
+            await this.refreshLibrary();
+            await this.updateStorageEstimate();
+            if (this.hasOpenBookInWorkspace() && this.currentBook && !this.books.some(b => b.id === this.currentBook?.id)) {
+                this.storageWiped = true;
+                this.showStorageRescueBanner({
+                    message: 'Storage reconnected, but this open book is no longer saved on disk. Press Restore open book to write it back.',
+                    canRestore: true,
+                    canRetry: false,
+                    canDismiss: true
+                });
+                return;
+            }
+            this.storageWiped = false;
+            this.lastStorageErrorKey = '';
+            this.hideStorageRescueBanner();
+            this.updateStatus('Books storage reconnected');
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.updateStatus(`Could not reconnect storage: ${message}`);
+        }
+    }
+
+    dismissStorageRescue() {
+        this.hideStorageRescueBanner();
+        if (!this.hasOpenBookInWorkspace()) this.storageWiped = false;
     }
 
     /** @param {number} charOffset */
@@ -4053,5 +4597,5 @@ class BooksController {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    new BooksController();
+    window.booksController = new BooksController();
 });

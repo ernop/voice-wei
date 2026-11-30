@@ -67,7 +67,6 @@ const BooksParse = (function () {
             fileName: file.name,
             fileType: file.type || 'application/octet-stream',
             fileSize: file.size,
-            rawFile: file,
             sectionCount: sections.length,
             segmentCount: segments.length,
             generatedSegmentCount: 0,
@@ -83,11 +82,10 @@ const BooksParse = (function () {
             readingCharOffset: 0,
             listeningSegmentId: segments[0]?.id || '',
             listeningOffsetSec: 0,
-            legacyAudioBlob: null,
             legacyAudioSize: 0,
             narrateWhenOpen: false
         };
-        return { book, sections, segments };
+        return { book, rawFile: file, sections, segments };
     }
 
     /**

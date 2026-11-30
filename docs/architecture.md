@@ -774,20 +774,45 @@ described under Music player durable history.
 Scored practice persists via `progress-store.js` → `PRACTICE_PROGRESS`.
 
 Books keeps large user files in browser IndexedDB (`voice-wei-books`), not
-localStorage. The current schema uses five object stores:
+localStorage. Schema v6 uses seven object stores so frequently updated records
+never carry or rewrite binary `Blob` payloads (an earlier v5 schema embedded
+`rawFile` in `books` and `blob` in `segments`, forcing Chrome to churn external
+`.indexeddb.blob` files every 5 seconds during playback; `onupgradeneeded`
+atomically migrates v5 records, and `assertMetadataHasNoBlobs` blocks any
+`Blob` write to metadata stores):
 
-- `books`: original upload Blob, title/author/format metadata, estimated
-  duration, read/listen progress, generated coverage.
+- `books`: title/author/format metadata, sizes, estimated duration, read/listen
+  progress, and generated coverage (metadata only — no Blobs).
+- `bookFiles`: write-once original upload `rawFile` (and any legacy audio)
+  keyed by `bookId`.
 - `sections`: parsed book text sections keyed by book; EPUB/HTML sections also
   keep sanitized reader markup, with EPUB package images embedded as data URLs
   where possible.
 - `segments`: internal API-sized audio parts with status, exact source offsets,
-  estimated/decoded duration, and MP3 Blob.
+  and estimated/decoded duration (metadata only — no Blobs).
+- `segmentAudio`: write-once generated MP3 `blob` records keyed by segment key
+  and indexed by `bookId`.
 - `history`: local read/listen events (play/pause, segment transitions, jumps,
-  samples, per-day aggregation inputs).
+  30s listening samples coalesced in place per segment/day and flushed on
+  pause/end/hide, capped at 2,000 oldest-trimmed rows).
 - `research`: complete per-book AI Research request/results: source text,
   question, answer, citations, images, model/configuration, elapsed time, and
   whether speech was enabled at return.
+
+Every IndexedDB owner (`BooksStorage`, `PlayerHistoryDB`, and
+`coolness-combine.js`) settles write transactions only on `tx.oncomplete` and
+handles `onversionchange` so cross-tab upgrades or `deleteDatabase` calls close
+cleanly without blocking. Long-lived connections (`BooksStorage`,
+`PlayerHistoryDB`) also clear stale cached handles on `onclose` and `InvalidStateError`
+closing errors; `PlayerHistoryDB` reconnects automatically, while Books checks
+whether the open book survived and, if Chrome cleared the store mid-session,
+halts generation, warns not to reload, and lets the user restore the open book
+from RAM (copying blobs via `arrayBuffer()` per item so unlinked backing files
+reset cleanly) or download its audio/original.
+
+`dev-error-monitor.js` keeps `First (#1)` alongside `Latest (#N)` (and collapses
+identical repeats as `repeated Nx`) so repeating follow-on errors cannot erase
+the root cause from the overlay.
 
 Books code: `ebook.js` is the page controller (state, views, and UI). Four
 libraries hold everything that does not need page state, each loaded before it:

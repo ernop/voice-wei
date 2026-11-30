@@ -226,7 +226,11 @@ const CoolnessCombine = (function () {
                     request.result.createObjectStore(STORE, { autoIncrement: true });
                 }
             };
-            request.onsuccess = () => resolve(request.result);
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onversionchange = () => db.close();
+                resolve(db);
+            };
             request.onerror = () => reject(request.error);
         });
     }
@@ -243,6 +247,7 @@ const CoolnessCombine = (function () {
             tx.objectStore(STORE).add(entry);
             tx.oncomplete = () => { db.close(); resolve(undefined); };
             tx.onerror = () => { db.close(); reject(tx.error); };
+            tx.onabort = () => { db.close(); reject(tx.error || new Error('Log batch aborted')); };
         });
     }
 

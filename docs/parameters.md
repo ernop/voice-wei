@@ -408,14 +408,17 @@ are records, not settings, and no control changes them.
 ## Books (`ebookSettings`, API key in `openaiApiKey`, library in IndexedDB)
 
 Books persists TTS preferences and the OpenAI API key in browser localStorage.
-Large book data is stored in IndexedDB (`voice-wei-books`): original upload
-Blobs, parsed book-section records, sanitized EPUB/HTML reader markup, planned
-internal TTS audio parts, generated MP3 Blobs, separate read/listen progress,
-local history events, and complete AI Research records. EPUB imports prefer the
-official `nav`/NCX table of contents
-for chapter names; PDF imports use outline entries when available. The visible
-Log panel is page-session state and is cleared on reload. Books requests
-persistent browser storage automatically where supported.
+Large book data is stored in IndexedDB (`voice-wei-books`) with original upload
+files (`bookFiles`) and generated MP3s (`segmentAudio`) separated into
+write-once stores so frequent read/listen progress and decoded-duration saves
+write only lightweight metadata (`books`, `segments`). Parsed book-section
+records (including sanitized EPUB/HTML reader markup), coalesced local history
+events (capped at 2,000 rows), and complete AI Research records persist in the
+same database. EPUB imports prefer the official `nav`/NCX table of contents for
+chapter names; PDF imports use outline entries when available. The visible Log
+panel is page-session state and is cleared on reload. Books requests persistent
+browser storage automatically where supported and shows an inline warning when
+retention stays best-effort or browser storage nears quota.
 
 | Setting | Default | Values | Behavior |
 |---------|---------|--------|----------|

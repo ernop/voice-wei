@@ -29,6 +29,7 @@ interface Window {
     // Our global instances (defined in JS files, declared here for cross-file access)
     scalesController?: import('../scales.js').ScalesController;
     musicController?: PlayerController;
+    booksController?: BooksController;
     VoiceOutput?: any;
     AudioVolume?: {
         PIANO_DB: number;

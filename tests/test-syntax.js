@@ -96,5 +96,37 @@ function collectJsFiles(dir, out) {
         report.errors.push('phrases.js must not call piano.playMidi outside the private phraseAudio boundary');
     }
 
+    // IndexedDB lifecycle and Books metadata-vs-blob separation guards.
+    for (const owner of ['ebook-storage.js', 'player-history-db.js', 'coolness-combine.js']) {
+        const source = fs.readFileSync(path.join(ROOT, owner), 'utf8');
+        const hasVersionChange = /\.onversionchange\b/.test(source);
+        report.check(`${owner} handles IndexedDB onversionchange`, hasVersionChange);
+        if (!hasVersionChange) {
+            report.errors.push(`${owner} must handle IDBDatabase.onversionchange so upgrades/deletes close cleanly`);
+        }
+    }
+    for (const owner of ['ebook-storage.js', 'player-history-db.js']) {
+        const source = fs.readFileSync(path.join(ROOT, owner), 'utf8');
+        const hasCloseHandler = /\.onclose\b/.test(source);
+        report.check(`${owner} handles unexpected IndexedDB onclose`, hasCloseHandler);
+        if (!hasCloseHandler) {
+            report.errors.push(`${owner} must handle IDBDatabase.onclose so stale connections are invalidated`);
+        }
+    }
+    const ebookStorage = fs.readFileSync(path.join(ROOT, 'ebook-storage.js'), 'utf8');
+    const hasBlobSeparation = /BOOK_FILE_STORE/.test(ebookStorage)
+        && /SEGMENT_AUDIO_STORE/.test(ebookStorage)
+        && /assertMetadataHasNoBlobs/.test(ebookStorage);
+    report.check('ebook-storage.js separates write-once Blobs and enforces Blob-free metadata', hasBlobSeparation);
+    if (!hasBlobSeparation) {
+        report.errors.push('ebook-storage.js must keep BOOK_FILE_STORE, SEGMENT_AUDIO_STORE, and assertMetadataHasNoBlobs');
+    }
+    const ebookController = fs.readFileSync(path.join(ROOT, 'ebook.js'), 'utf8');
+    const hasFireAndForgetStorage = /\bvoid\s+this\.storage\./.test(ebookController);
+    report.check('ebook.js has no fire-and-forget storage writes', !hasFireAndForgetStorage);
+    if (hasFireAndForgetStorage) {
+        report.errors.push('ebook.js must route every unawaited storage write through trackStorageWrite');
+    }
+
     report.finish();
 })();

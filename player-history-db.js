@@ -81,9 +81,17 @@ const PlayerHistoryDB = (function () {
         }
     }
 
+    /** @param {unknown} error */
+    function isConnectionClosingError(error) {
+        if (!error) return false;
+        const name = error instanceof Error || typeof error === 'object' ? String(/** @type {any} */ (error).name || '') : '';
+        const message = error instanceof Error ? error.message : String(/** @type {any} */ (error).message || error);
+        return name === 'InvalidStateError' || /database connection is closing/i.test(message);
+    }
+
     function openDb() {
         if (dbPromise) return dbPromise;
-        dbPromise = new Promise((resolve, reject) => {
+        const promise = new Promise((resolve, reject) => {
             const request = indexedDB.open(DB_NAME, DB_VERSION);
             request.onupgradeneeded = () => {
                 const db = request.result;
@@ -134,10 +142,25 @@ const PlayerHistoryDB = (function () {
                     store.createIndex('lastPlayedAt', 'lastPlayedAt');
                 }
             };
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error || new Error('Could not open music history database'));
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onclose = () => {
+                    if (dbPromise === promise) dbPromise = null;
+                    notify('Music history storage connection closed; reconnecting automatically.');
+                };
+                db.onversionchange = () => {
+                    if (dbPromise === promise) dbPromise = null;
+                    db.close();
+                };
+                resolve(db);
+            };
+            request.onerror = () => {
+                if (dbPromise === promise) dbPromise = null;
+                reject(request.error || new Error('Could not open music history database'));
+            };
         });
-        return dbPromise;
+        dbPromise = promise;
+        return promise;
     }
 
     function nowIso() {
@@ -150,45 +173,89 @@ const PlayerHistoryDB = (function () {
     }
 
     /**
-     * @param {string} storeName
+     * Execute one IndexedDB transaction, reconnecting once if the cached handle
+     * is closing, and settle only on tx.oncomplete / tx.onerror / tx.onabort.
+     * @template T
+     * @param {string | string[]} storeNames
      * @param {'readonly' | 'readwrite'} mode
-     * @returns {Promise<IDBObjectStore>}
+     * @param {(tx: IDBTransaction, setResult: (value: T) => void) => void} executor
+     * @returns {Promise<T>}
      */
-    async function store(storeName, mode) {
-        const db = await openDb();
-        return db.transaction(storeName, mode).objectStore(storeName);
-    }
-
-    /** @param {IDBRequest} request */
-    function requestPromise(request) {
+    async function runTransaction(storeNames, mode, executor) {
+        let db = await openDb();
+        /** @type {IDBTransaction} */
+        let tx;
+        try {
+            tx = db.transaction(storeNames, mode);
+        } catch (error) {
+            if (!isConnectionClosingError(error)) throw error;
+            dbPromise = null;
+            db = await openDb();
+            tx = db.transaction(storeNames, mode);
+        }
         return new Promise((resolve, reject) => {
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
+            /** @type {any} */
+            let result = undefined;
+            let settled = false;
+            /** @param {T} value */
+            const setResult = value => {
+                result = value;
+            };
+            tx.oncomplete = () => {
+                if (settled) return;
+                settled = true;
+                resolve(result);
+            };
+            tx.onerror = () => {
+                if (settled) return;
+                settled = true;
+                reject(tx.error || new Error('IndexedDB transaction failed'));
+            };
+            tx.onabort = () => {
+                if (settled) return;
+                settled = true;
+                reject(tx.error || new Error('IndexedDB transaction aborted'));
+            };
+            try {
+                executor(tx, setResult);
+            } catch (error) {
+                if (!settled) {
+                    settled = true;
+                    try { tx.abort(); } catch (_ignore) {}
+                    reject(error);
+                }
+            }
         });
     }
 
     /** @param {string} storeName */
-    async function getAll(storeName) {
-        const objectStore = await store(storeName, 'readonly');
-        return requestPromise(objectStore.getAll());
+    function getAll(storeName) {
+        return runTransaction(storeName, 'readonly', (tx, setResult) => {
+            const req = tx.objectStore(storeName).getAll();
+            req.onsuccess = () => setResult(req.result);
+        });
     }
 
     /** @param {string} storeName @param {unknown} value */
     async function put(storeName, value) {
-        const objectStore = await store(storeName, 'readwrite');
-        await requestPromise(objectStore.put(value));
+        await runTransaction(storeName, 'readwrite', tx => {
+            tx.objectStore(storeName).put(value);
+        });
     }
 
     /** @param {string} storeName @param {unknown} value */
     async function add(storeName, value) {
-        const objectStore = await store(storeName, 'readwrite');
-        await requestPromise(objectStore.add(value));
+        await runTransaction(storeName, 'readwrite', tx => {
+            tx.objectStore(storeName).add(value);
+        });
     }
 
     /** @param {string} storeName @param {IDBValidKey} key */
-    async function get(storeName, key) {
-        const objectStore = await store(storeName, 'readonly');
-        return requestPromise(objectStore.get(key));
+    function get(storeName, key) {
+        return runTransaction(storeName, 'readonly', (tx, setResult) => {
+            const req = tx.objectStore(storeName).get(key);
+            req.onsuccess = () => setResult(req.result);
+        });
     }
 
     /**
@@ -201,8 +268,10 @@ const PlayerHistoryDB = (function () {
         const cap = STORE_CAPS[storeName];
         if (!cap) return;
 
-        const counter = await store(storeName, 'readonly');
-        const total = /** @type {number} */ (await requestPromise(counter.count()));
+        const total = await runTransaction(storeName, 'readonly', (tx, setResult) => {
+            const req = tx.objectStore(storeName).count();
+            req.onsuccess = () => setResult(/** @type {number} */ (req.result));
+        });
 
         if (total >= Math.floor(cap * 0.9) && !warnedStores.has(storeName)) {
             warnedStores.add(storeName);
@@ -211,21 +280,16 @@ const PlayerHistoryDB = (function () {
 
         if (total <= cap) return;
 
-        const writable = await store(storeName, 'readwrite');
         let toDelete = total - cap;
-        await new Promise((resolve, reject) => {
-            const cursorRequest = writable.openCursor();
+        await runTransaction(storeName, 'readwrite', tx => {
+            const cursorRequest = tx.objectStore(storeName).openCursor();
             cursorRequest.onsuccess = () => {
                 const cursor = cursorRequest.result;
-                if (!cursor || toDelete <= 0) {
-                    resolve(undefined);
-                    return;
-                }
+                if (!cursor || toDelete <= 0) return;
                 cursor.delete();
                 toDelete--;
                 cursor.continue();
             };
-            cursorRequest.onerror = () => reject(cursorRequest.error || new Error('Trim cursor failed'));
         });
     }
 
@@ -283,16 +347,12 @@ const PlayerHistoryDB = (function () {
         if (records.length === 0) return;
         // Batch into a single readwrite transaction so restoring or loading
         // hundreds of favorites does one disk sync instead of hundreds.
-        capture(openDb().then(db => new Promise((resolve, reject) => {
-            const tx = db.transaction(STORES.SONGS, 'readwrite');
+        capture(runTransaction(STORES.SONGS, 'readwrite', tx => {
             const objectStore = tx.objectStore(STORES.SONGS);
             for (const record of records) {
                 objectStore.put(record);
             }
-            tx.oncomplete = () => resolve(undefined);
-            tx.onerror = () => reject(tx.error || new Error('Batch song write failed'));
-            tx.onabort = () => reject(tx.error || new Error('Batch song write aborted'));
-        })));
+        }));
     }
 
     /** @param {string} query @param {any[]} results @param {Record<string, any>} meta */
@@ -390,21 +450,24 @@ const PlayerHistoryDB = (function () {
         if (!addition || !addition.videoId) {
             throw new Error('addSongListening requires a videoId');
         }
-        const objectStore = await store(STORES.SONG_LISTENING, 'readwrite');
-        const existing = /** @type {SongListeningRecord | undefined} */ (
-            await requestPromise(objectStore.get(addition.videoId))
-        );
-        const at = nowIso();
-        const listenedSeconds = (existing ? existing.listenedSeconds : 0) + addition.listenedSeconds;
-        /** @type {SongListeningRecord} */
-        const record = {
-            videoId: addition.videoId,
-            playCount: (existing ? existing.playCount : 0) + addition.playStarts,
-            listenedSeconds: Math.round(listenedSeconds * 1000) / 1000,
-            firstPlayedAt: existing ? existing.firstPlayedAt : at,
-            lastPlayedAt: at
-        };
-        await requestPromise(objectStore.put(record));
+        await runTransaction(STORES.SONG_LISTENING, 'readwrite', tx => {
+            const objectStore = tx.objectStore(STORES.SONG_LISTENING);
+            const getReq = objectStore.get(addition.videoId);
+            getReq.onsuccess = () => {
+                const existing = /** @type {SongListeningRecord | undefined} */ (getReq.result);
+                const at = nowIso();
+                const listenedSeconds = (existing ? existing.listenedSeconds : 0) + addition.listenedSeconds;
+                /** @type {SongListeningRecord} */
+                const record = {
+                    videoId: addition.videoId,
+                    playCount: (existing ? existing.playCount : 0) + addition.playStarts,
+                    listenedSeconds: Math.round(listenedSeconds * 1000) / 1000,
+                    firstPlayedAt: existing ? existing.firstPlayedAt : at,
+                    lastPlayedAt: at
+                };
+                objectStore.put(record);
+            };
+        });
     }
 
     /** @returns {Promise<LyricStateRecord[]>} */
@@ -425,11 +488,10 @@ const PlayerHistoryDB = (function () {
             ([videoId, value]) => Boolean(videoId) && typeof value === 'number' && Number.isFinite(value)
         );
         if (entries.length === 0) return 0;
-        const db = await openDb();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORES.LYRIC_STATES, 'readwrite');
+        return runTransaction(STORES.LYRIC_STATES, 'readwrite', (tx, setResult) => {
             const objectStore = tx.objectStore(STORES.LYRIC_STATES);
             let changed = 0;
+            setResult(0);
             for (const [videoId, rawOffset] of entries) {
                 const offset = Math.round(rawOffset * 100) / 100;
                 const getReq = objectStore.get(videoId);
@@ -442,11 +504,9 @@ const PlayerHistoryDB = (function () {
                         : { videoId, status: 'none', checkedAt: 0, lyricOffsetSeconds: offset };
                     objectStore.put(next);
                     changed++;
+                    setResult(changed);
                 };
             }
-            tx.oncomplete = () => resolve(changed);
-            tx.onerror = () => reject(tx.error || new Error('Batch lyric offset merge failed'));
-            tx.onabort = () => reject(tx.error || new Error('Batch lyric offset merge aborted'));
         });
     }
 
@@ -467,11 +527,10 @@ const PlayerHistoryDB = (function () {
                 && Array.isArray(record.entries) && record.entries.length > 0
         );
         if (valid.length === 0) return 0;
-        const db = await openDb();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORES.SONG_REPORTS, 'readwrite');
+        return runTransaction(STORES.SONG_REPORTS, 'readwrite', (tx, setResult) => {
             const objectStore = tx.objectStore(STORES.SONG_REPORTS);
             let changed = 0;
+            setResult(0);
             for (const incoming of valid) {
                 const getReq = objectStore.get(incoming.videoId);
                 getReq.onsuccess = () => {
@@ -481,11 +540,9 @@ const PlayerHistoryDB = (function () {
                     if (existing && existingAt >= incomingAt) return;
                     objectStore.put(incoming);
                     changed++;
+                    setResult(changed);
                 };
             }
-            tx.oncomplete = () => resolve(changed);
-            tx.onerror = () => reject(tx.error || new Error('Batch song report merge failed'));
-            tx.onabort = () => reject(tx.error || new Error('Batch song report merge aborted'));
         });
     }
 
@@ -501,11 +558,10 @@ const PlayerHistoryDB = (function () {
             record => record && typeof record.videoId === 'string' && record.videoId
         );
         if (valid.length === 0) return 0;
-        const db = await openDb();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORES.SONG_LISTENING, 'readwrite');
+        return runTransaction(STORES.SONG_LISTENING, 'readwrite', (tx, setResult) => {
             const objectStore = tx.objectStore(STORES.SONG_LISTENING);
             let changed = 0;
+            setResult(0);
             for (const incoming of valid) {
                 const getReq = objectStore.get(incoming.videoId);
                 getReq.onsuccess = () => {
@@ -541,11 +597,9 @@ const PlayerHistoryDB = (function () {
                     };
                     objectStore.put(merged);
                     changed++;
+                    setResult(changed);
                 };
             }
-            tx.oncomplete = () => resolve(changed);
-            tx.onerror = () => reject(tx.error || new Error('Batch listening merge failed'));
-            tx.onabort = () => reject(tx.error || new Error('Batch listening merge aborted'));
         });
     }
 

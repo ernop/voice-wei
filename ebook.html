@@ -8,10 +8,10 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Books - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=390">
-    <link rel="stylesheet" href="practice-controls.css?v=390">
-    <link rel="stylesheet" href="media-player.css?v=390">
-    <link rel="stylesheet" href="ebook.css?v=390">
+    <link rel="stylesheet" href="style.css?v=391">
+    <link rel="stylesheet" href="practice-controls.css?v=391">
+    <link rel="stylesheet" href="media-player.css?v=391">
+    <link rel="stylesheet" href="ebook.css?v=391">
 </head>
 
 <body data-page="books" data-settings-button="true">
@@ -90,6 +90,17 @@
             <div class="status" id="status">Load a saved book or import a new one.</div>
 
             <section class="books-shell" id="booksShell">
+                <div class="books-inline-notice is-error storage-rescue-banner" id="storageRescueBanner" role="alert" hidden>
+                    <div class="storage-rescue-text" id="storageRescueText"></div>
+                    <div class="storage-rescue-actions">
+                        <button id="rescueRestoreBookBtn" class="primary-btn" type="button" hidden>Restore open book</button>
+                        <button id="rescueDownloadAudioBtn" class="secondary-btn" type="button" hidden>Download audio</button>
+                        <button id="rescueDownloadOriginalBtn" class="secondary-btn" type="button" hidden>Download original</button>
+                        <button id="rescueRetryBtn" class="secondary-btn" type="button" hidden>Retry storage</button>
+                        <button id="rescueDismissBtn" class="panel-action-btn" type="button" hidden>Dismiss</button>
+                    </div>
+                </div>
+
                 <!-- Bookshelf (shown when no book is open) -->
                 <section class="books-library-panel" id="booksLibraryPanel" aria-label="Bookshelf">
                     <div class="shelf-add-bar">
@@ -121,6 +132,11 @@
                             <span id="storageEstimate">Checking storage...</span>
                             <span id="storagePersistenceStatus"></span>
                         </div>
+                    </div>
+
+                    <div class="books-inline-notice is-warn storage-persistence-notice" id="storagePersistenceNotice" role="status" hidden>
+                        <span id="storagePersistenceNoticeText"></span>
+                        <button id="retryStoragePersistenceBtn" class="panel-action-btn" type="button" hidden>Retry persistence</button>
                     </div>
 
                     <div class="saved-book-list" id="savedBookList">
@@ -421,23 +437,23 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="dev-error-monitor.js?v=390"></script>
-    <script src="fuseki-stats.js?v=390"></script>
-    <script src="usage-stats.js?v=390"></script>
-    <script src="app-version.js?v=390"></script>
-    <script src="storage-keys.js?v=390"></script>
-    <script src="audio-volume.js?v=390"></script>
-    <script src="settings-store.js?v=390"></script>
-    <script src="api-keys-store.js?v=390"></script>
-    <script src="voice-output.js?v=390"></script>
-    <script src="shared-header.js?v=390"></script>
-    <script src="media-player.js?v=390"></script>
-    <script src="html-escape.js?v=390"></script>
-    <script src="ebook-storage.js?v=390"></script>
-    <script src="ebook-parse.js?v=390"></script>
-    <script src="ebook-tts.js?v=390"></script>
-    <script src="ebook-research.js?v=390"></script>
-    <script src="ebook.js?v=390"></script>
+    <script src="dev-error-monitor.js?v=391"></script>
+    <script src="fuseki-stats.js?v=391"></script>
+    <script src="usage-stats.js?v=391"></script>
+    <script src="app-version.js?v=391"></script>
+    <script src="storage-keys.js?v=391"></script>
+    <script src="audio-volume.js?v=391"></script>
+    <script src="settings-store.js?v=391"></script>
+    <script src="api-keys-store.js?v=391"></script>
+    <script src="voice-output.js?v=391"></script>
+    <script src="shared-header.js?v=391"></script>
+    <script src="media-player.js?v=391"></script>
+    <script src="html-escape.js?v=391"></script>
+    <script src="ebook-storage.js?v=391"></script>
+    <script src="ebook-parse.js?v=391"></script>
+    <script src="ebook-tts.js?v=391"></script>
+    <script src="ebook-research.js?v=391"></script>
+    <script src="ebook.js?v=391"></script>
 </body>
 
 </html>

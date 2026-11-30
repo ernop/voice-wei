@@ -46,6 +46,13 @@
             && location.port === '8765';
     }
 
+    /** @param {{ type: string, message: string, source?: string }} entry */
+    function formatEntry(entry) {
+        return entry.source
+            ? `${entry.type}: ${entry.message}\n${entry.source}`
+            : `${entry.type}: ${entry.message}`;
+    }
+
     function renderBanner() {
         const id = 'voiceWeiErrorBanner';
         let banner = document.getElementById(id);
@@ -59,6 +66,8 @@
                 'top:8px',
                 'right:8px',
                 'max-width:min(520px,calc(100vw - 16px))',
+                'max-height:70vh',
+                'overflow-y:auto',
                 'padding:10px 12px',
                 'border:1px solid rgba(248,113,113,.9)',
                 'border-radius:10px',
@@ -70,9 +79,21 @@
             ].join(';');
             document.documentElement.appendChild(banner);
         }
+        const first = errors[0];
         const latest = errors[errors.length - 1];
-        banner.textContent = `Voice-Wei frontend error (${errors.length})\n${latest.type}: ${latest.message}`;
-        if (latest.source) banner.textContent += `\n${latest.source}`;
+        if (errors.length === 1) {
+            banner.textContent = `Voice-Wei frontend error (1)\n${formatEntry(first)}`;
+            return;
+        }
+        if (latest.type === first.type && latest.message === first.message) {
+            banner.textContent = `Voice-Wei frontend error (${errors.length}) (repeated ${errors.length}x)\n${formatEntry(first)}`;
+            return;
+        }
+        banner.textContent = [
+            `Voice-Wei frontend error (${errors.length})`,
+            `First (#1) ${formatEntry(first)}`,
+            `Latest (#${errors.length}) ${formatEntry(latest)}`
+        ].join('\n\n');
     }
 
     /** @param {EventTarget | null} target */

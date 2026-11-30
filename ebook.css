@@ -369,6 +369,34 @@
     color: #fff;
 }
 
+.storage-rescue-banner {
+    margin-bottom: 10px;
+    align-items: flex-start;
+}
+
+.storage-rescue-text {
+    flex: 1 1 240px;
+    min-width: 0;
+    font-weight: 700;
+    color: #fff;
+}
+
+.storage-rescue-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.storage-persistence-notice {
+    margin: 0;
+}
+
+.storage-line .is-best-effort {
+    color: #fde68a;
+    font-weight: 700;
+}
+
 /* Top Listen Bar */
 .listen-bar {
     display: grid;
