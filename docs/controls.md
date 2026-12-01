@@ -109,29 +109,30 @@ that was executed:
 | `small-action-btn` (+ `.danger`) | `panel-action-btn` (+ `.danger`) |
 | `primary-action-btn`, `upload-button` | `primary-btn` |
 | `danger-action-btn` | `secondary-btn danger` |
-| `speed-step-btn` + `speed-control` | `step-field` + `step-btn` / `step-value` |
-| `voice-sample-btn` (+ `.selected`, `.playing`) | `vf-btn` (+ `.selected`); `.playing` styled as a scoped state in ebook.css |
+| `speed-step-btn` + `speed-control` | removed from Books (exact playback speed lives on MediaPlayer) |
+| `voice-sample-btn` (+ `.selected`, `.playing`) | `vf-btn` (+ `.selected`); Sample library `.vf-btn.playing` styled as a scoped state in ebook.css |
 | `back-library-btn` | `secondary-btn` |
 | `save-api-key-btn`, `api-key-action-btn`, `close-settings-btn`, `clear-log-btn` (Books markup only) | `panel-action-btn` (+ `.danger`) |
 | `model-selector` (Books' selects) | renamed `books-select` so the retired player dialect name stays dead |
 
-Books' OpenAI voice/model/accent/style `<select>`s stay (`books-select`, the
+Books' Gemini voice/model/accent/style `<select>`s stay (`books-select`, the
 dynamic-list exception in architecture.md; the former `Book TOC` `<select>` is
 retired). Every text/search/URL/API-key input and textarea uses `.text-input`,
 every on/off toggle uses `.display-toggle` (Keep 1h ahead, Read AI Research
-answers aloud), Active/Archive shelf scope and Contents/Read/Research/Manage
-workspace views use `.segment-row` of `.vf-btn` chips, and narration speed uses
-`.step-field`. The Listen bar embeds the shared media player (`media-player.js`
-/ `media-player.css`), themed in `ebook.css` only via `--mp-*` variables (58px
-driving targets, white text, green accent); its notched volume slider is the
-only range input on Books. Bookshelf rows, Contents chapter rows, Saved
-research rows, history rows, and URL import link rows are all one line per row,
-with fluid widths and no gray or dimmed text. AI Research lives in its own
-dedicated workspace view (reached via the top **Ask AI** button or the
-**Research** tab) with `primary-btn` submit and Play, plus `panel-action-btn`
-for the 6 answer navigation controls. Downloads, archive/delete, history, and
-the session log live in the **Manage** view; per-part controls and chunk dots
-sit inside collapsed **Advanced audio parts** under **Contents**. No new button
+answers aloud), Active/Archive shelf scope, Contents/Read/Research/Manage
+workspace views, Sex (`Male`/`Female`), and Sample passage (`Book excerpt`/
+`Built-in`) use `.segment-row` of `.vf-btn` chips. The Listen bar embeds the
+shared media player (`media-player.js` / `media-player.css`), themed in
+`ebook.css` only via `--mp-*` variables (58px driving targets, white text,
+green accent); its notched volume slider is the only range input on Books.
+Bookshelf rows, Contents chapter rows, Saved research rows, history rows, and
+URL import link rows are all one line per row, with fluid widths and no gray or
+dimmed text. AI Research lives in its own dedicated workspace view (reached via
+the top **Ask AI** button or the **Research** tab) with `primary-btn` submit
+and Play, plus `panel-action-btn` for the 6 answer navigation controls.
+Downloads, archive/delete, history, and the session log live in the **Manage**
+view; Sample library rows sit inside `#voiceSampleLibraryDetails` using shared
+`.vf-btn`, `.primary-btn`, and `.panel-action-btn` controls. No new button
 dialect is introduced.
 
 ## Other pages

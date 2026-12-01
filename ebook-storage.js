@@ -5,12 +5,14 @@
 // listening history, and saved research.
 
 const EBOOK_DB_NAME = 'voice-wei-books';
-const EBOOK_DB_VERSION = 7;
+const EBOOK_DB_VERSION = 8;
 const BOOK_STORE = 'books';
 const BOOK_FILE_STORE = 'bookFiles';
 const UNIT_STORE = 'units';
 const AUDIO_SPAN_STORE = 'audioSpans';
 const SPAN_AUDIO_STORE = 'spanAudio';
+const VOICE_SAMPLE_STORE = 'voiceSamples';
+const VOICE_SAMPLE_AUDIO_STORE = 'voiceSampleAudio';
 const HISTORY_STORE = 'history';
 const RESEARCH_STORE = 'research';
 const HISTORY_STORE_CAP = 2000;
@@ -77,6 +79,43 @@ const HISTORY_STORE_CAP = 2000;
  * @typedef {Object} SpanAudioRecord
  * @property {string} key
  * @property {string} bookId
+ * @property {Blob} blob
+ */
+
+/**
+ * @typedef {Object} VoiceSampleRecord
+ * @property {string} id
+ * @property {string} createdAt
+ * @property {string} sourceKind
+ * @property {string} sourceLabel
+ * @property {string} text
+ * @property {number} durationSec
+ * @property {number} audioSize
+ * @property {string} sexLabel
+ * @property {string} voiceLabel
+ * @property {string} summary
+ * @property {BooksSettings} settings
+ * @property {Blob | null} blob
+ */
+
+/**
+ * @typedef {Object} StoredVoiceSample
+ * @property {string} id
+ * @property {string} createdAt
+ * @property {string} sourceKind
+ * @property {string} sourceLabel
+ * @property {string} text
+ * @property {number} durationSec
+ * @property {number} audioSize
+ * @property {string} sexLabel
+ * @property {string} voiceLabel
+ * @property {string} summary
+ * @property {BooksSettings} settings
+ */
+
+/**
+ * @typedef {Object} VoiceSampleAudioRecord
+ * @property {string} id
  * @property {Blob} blob
  */
 
@@ -201,6 +240,18 @@ function toStoredAudioSpanRecord(span) {
     return clean;
 }
 
+/**
+ * @param {VoiceSampleRecord | StoredVoiceSample | Record<string, any>} sample
+ * @returns {StoredVoiceSample}
+ */
+function toStoredVoiceSampleRecord(sample) {
+    /** @type {any} */
+    const clean = { ...sample };
+    delete clean.blob;
+    assertMetadataHasNoBlobs(clean, VOICE_SAMPLE_STORE);
+    return clean;
+}
+
 class BooksStorage {
     /** @param {BooksStorageOptions} [options] */
     constructor(options = {}) {
@@ -283,6 +334,13 @@ class BooksStorage {
                 if (!db.objectStoreNames.contains(SPAN_AUDIO_STORE)) {
                     const spanAudio = db.createObjectStore(SPAN_AUDIO_STORE, { keyPath: 'key' });
                     spanAudio.createIndex('bookId', 'bookId');
+                }
+                if (!db.objectStoreNames.contains(VOICE_SAMPLE_STORE)) {
+                    const samples = db.createObjectStore(VOICE_SAMPLE_STORE, { keyPath: 'id' });
+                    samples.createIndex('createdAt', 'createdAt');
+                }
+                if (!db.objectStoreNames.contains(VOICE_SAMPLE_AUDIO_STORE)) {
+                    db.createObjectStore(VOICE_SAMPLE_AUDIO_STORE, { keyPath: 'id' });
                 }
                 if (!db.objectStoreNames.contains(HISTORY_STORE)) {
                     const history = db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
@@ -646,6 +704,63 @@ class BooksStorage {
         const records = await /** @type {Promise<AiResearchRecord[]>} */ (this.getAllByIndex(RESEARCH_STORE, 'bookId', bookId));
         records.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
         return records;
+    }
+
+    /**
+     * Atomically persist a voice sample's metadata and MP3 audio blob.
+     * @param {VoiceSampleRecord | StoredVoiceSample} sample
+     * @param {Blob} blob
+     */
+    async saveVoiceSample(sample, blob) {
+        if (typeof Blob !== 'undefined' && !(blob instanceof Blob)) {
+            throw new Error('voiceSampleAudio requires a Blob');
+        }
+        const cleanSample = toStoredVoiceSampleRecord(sample);
+        /** @type {VoiceSampleAudioRecord} */
+        const audioRecord = { id: cleanSample.id, blob };
+        await this.runTransaction([VOICE_SAMPLE_STORE, VOICE_SAMPLE_AUDIO_STORE], 'readwrite', tx => {
+            tx.objectStore(VOICE_SAMPLE_STORE).put(cleanSample);
+            tx.objectStore(VOICE_SAMPLE_AUDIO_STORE).put(audioRecord);
+        });
+    }
+
+    /** @returns {Promise<VoiceSampleRecord[]>} */
+    async getVoiceSamples() {
+        return this.runTransaction([VOICE_SAMPLE_STORE, VOICE_SAMPLE_AUDIO_STORE], 'readonly', (tx, setResult) => {
+            const metaReq = tx.objectStore(VOICE_SAMPLE_STORE).getAll();
+            const audioReq = tx.objectStore(VOICE_SAMPLE_AUDIO_STORE).getAll();
+            /** @type {StoredVoiceSample[] | null} */
+            let metas = null;
+            /** @type {VoiceSampleAudioRecord[] | null} */
+            let audios = null;
+            const tryResolve = () => {
+                if (!metas || !audios) return;
+                const audioById = new Map(audios.map(row => [row.id, row.blob]));
+                /** @type {VoiceSampleRecord[]} */
+                const merged = metas.map(row => ({
+                    ...row,
+                    blob: audioById.get(row.id) || null
+                }));
+                merged.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+                setResult(merged);
+            };
+            metaReq.onsuccess = () => {
+                metas = metaReq.result || [];
+                tryResolve();
+            };
+            audioReq.onsuccess = () => {
+                audios = audioReq.result || [];
+                tryResolve();
+            };
+        });
+    }
+
+    /** @param {string} sampleId */
+    async deleteVoiceSample(sampleId) {
+        await this.runTransaction([VOICE_SAMPLE_STORE, VOICE_SAMPLE_AUDIO_STORE], 'readwrite', tx => {
+            tx.objectStore(VOICE_SAMPLE_STORE).delete(sampleId);
+            tx.objectStore(VOICE_SAMPLE_AUDIO_STORE).delete(sampleId);
+        });
     }
 
     /** @param {string} storeName @param {any} value */

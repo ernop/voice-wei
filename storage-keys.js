@@ -36,6 +36,7 @@ const StorageKeys = Object.freeze({
     API_CLAUDE: 'voice-wei:api-key:claude',
     API_OPENAI: 'voice-wei:api-key:openai',
     API_GEMINI: 'voice-wei:api-key:gemini',
+    // Retired: Books is Gemini-only; keys remain reserved.
     API_ELEVENLABS: 'voice-wei:api-key:elevenlabs',
     API_INWORLD: 'voice-wei:api-key:inworld',
     API_DEEPGRAM: 'voice-wei:api-key:deepgram',

@@ -34,7 +34,7 @@ by choosing continuity as an unspoken constraint.
 | [Pitch](https://fuseki.net/voice-wei/pitch-meter.html) | Press Listen and sing to see your notes on a chart (nothing plays); scale finder; scored call-and-response and play-along exercises |
 | [Ears](https://fuseki.net/voice-wei/ears.html) | Interval ear training: identify them, sing them, drone matching |
 | [Lyrics](https://fuseki.net/voice-wei/player.html) | Music player with timed lyrics: typed artist/song terms become a keyless playlist; Ask AI (optional key) interprets fuzzy requests |
-| [Books](https://fuseki.net/voice-wei/ebook.html) | Ebook to audiobook via 6 phone-ready TTS engines (Gemini 3.8 Flash TTS, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, or local on-phone Kokoro-82M), author-native chapters/pages/whole-book timelines, and 1-minute audition compare; optional OpenAI key for AI Research |
+| [Books](https://fuseki.net/voice-wei/ebook.html) | Ebook to audiobook via Gemini 3.8 TTS (ordered Sex -> Accent -> Voice -> Style & Model -> 15s Sample setup), persistent Sample library with `Use this voice`, and author-native chapters/pages/whole-book timelines; optional OpenAI key for AI Research |
 
 Full usage details per tool: [docs/tools.md](docs/tools.md).
 

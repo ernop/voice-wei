@@ -405,39 +405,39 @@ and at the beginning of every later replay. Each played video's plays and
 seconds heard live in the `songListening` store, keyed by `videoId`; they
 are records, not settings, and no control changes them.
 
-## Books (`ebookSettings`, provider API keys, cached voices, library in IndexedDB)
+## Books (`ebookSettings`, API keys, cached voices, library and sample library in IndexedDB)
 
-Books persists TTS preferences (`voice-wei:ebook-settings`), cached API / Voice
-Design voices (`voice-wei:ebook-voices`), and per-provider API keys
-(`voice-wei:api-key:gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`,
-plus `openai` for AI Research) in browser localStorage.
-Large book data is stored in IndexedDB (`voice-wei-books` v7) with original upload
-files (`bookFiles`) and generated MP3s (`spanAudio`) separated into write-once
-stores so frequent read/listen progress and decoded-duration saves write only
-lightweight Blob-free metadata (`books`, `units`, `audioSpans`). Author-native
-unit records (`chapter`, `section`, `page`, `article`, or single unsubdivided
-`book`, including sanitized EPUB/HTML reader markup and subheading / `Page N`
-markers), coalesced local history events (capped at 2,000 rows), and complete
-AI Research records persist in the same database. EPUB imports use the official
-`nav`/NCX table of contents including `#fragment` anchors; PDF imports use
-outline entries (`Front matter` + chapters with `Page N` markers) or `Page 1..N`
-pages; HTML splits on `<h1>`/`<h2>` headings (or stays one `article`); TXT
-splits only on genuine author headings (`CHAPTER`, Markdown `#`, sequential
-Roman numerals), keeping unheaded text as one `Full book` unit. The visible Log
-panel is page-session state and is cleared on reload. Books requests persistent
-browser storage automatically where supported and shows an inline warning when
-retention stays best-effort or browser storage nears quota.
+Books persists Gemini TTS preferences (`voice-wei:ebook-settings`), cached
+Google Voice Library / Voice Design voices (`voice-wei:ebook-voices`), and API
+keys (`voice-wei:api-key:gemini` for narration plus `openai` for AI Research)
+in browser localStorage.
+Large book data is stored in IndexedDB (`voice-wei-books` v8) with original upload
+files (`bookFiles`), generated chapter MP3s (`spanAudio`), and saved 15s voice
+samples (`voiceSampleAudio`) separated into write-once stores so frequent
+read/listen progress, decoded-duration saves, and sample metadata reads write/read
+only lightweight Blob-free metadata (`books`, `units`, `audioSpans`, `voiceSamples`).
+Upgrading from v7 to v8 adds the sample library stores non-destructively without
+removing saved books or chapter audio. Author-native unit records (`chapter`,
+`section`, `page`, `article`, or single unsubdivided `book`, including sanitized
+EPUB/HTML reader markup and subheading / `Page N` markers), coalesced local history
+events (capped at 2,000 rows), and complete AI Research records persist in the same
+database. EPUB imports use the official `nav`/NCX table of contents including
+`#fragment` anchors; PDF imports use outline entries (`Front matter` + chapters
+with `Page N` markers) or `Page 1..N` pages; HTML splits on `<h1>`/`<h2>` headings
+(or stays one `article`); TXT splits only on genuine author headings (`CHAPTER`,
+Markdown `#`, sequential Roman numerals), keeping unheaded text as one `Full book`
+unit. The visible Log panel is page-session state and is cleared on reload. Books
+requests persistent browser storage automatically where supported and shows an
+inline warning when retention stays best-effort or browser storage nears quota.
 
 | Setting | Default | Values | Behavior |
 |---------|---------|--------|----------|
-| provider | gemini | gemini, elevenlabs, inworld, deepgram, cartesia, kokoro | immediate for the next sample, audition, or generation batch; legacy retired OpenAI TTS configs migrate cleanly to gemini on load |
-| model | gemini-3.8-flash-tts | provider-specific (`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `eleven_v4_turbo`, `eleven_v4`, `eleven_flash_v2_5`, `inworld-tts-2`, `inworld-tts-2-flash`, `aura-2`, `sonic-3.6`, `sonic-3`, `kokoro-82m-q8`) | immediate for the next sample/conversion request; UI displays current provider reference pricing |
-| voice | Kore | provider catalog voices (30 curated gender-labeled Gemini voices, ElevenLabs curated + fetched/shared accents, Inworld curated + catalog, 10 Deepgram Aura-2 US/British/Australian voices, Cartesia voices, 28 local US/British Kokoro voices) plus filtered API / Gemini Voice Design voices | immediate; clicking a voice sample pill both selects that voice and synthesizes a sample MP3 |
-| customVoiceId | empty | optional provider voice ID override | overrides `voice` when set (for clonable / shared / newly released provider voice IDs) |
-| speed | 1.0 | 0.25..4.0 in 0.1 button steps | immediate for the next sample/conversion request (clamped when a provider enforces tighter bounds, e.g. Cartesia 0.6–1.5) |
-| accent | default | default, American English, British English, Scottish English, Irish English, Welsh English, Australian English, New Zealand English, Canadian English, Indian English, Singaporean English, New York English, Southern US English, French-accented English, German-accented English, South African English | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts; inactive on models without instruction/tag steering; clicking an accent sample pill both selects that accent and synthesizes a sample MP3 |
-| style | audiobook | audiobook narrator, neutral, dramatic suspense, warm storyteller, documentary, calm bedtime, whisper | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts when supported by the model |
-| instructions | empty | text | appended to accent/style prompts when supported by the model |
+| provider | gemini | gemini | always `gemini`; any legacy non-Gemini saved configs migrate cleanly to `gemini` on load |
+| model | gemini-3.8-flash-tts | `gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts` | immediate for the next 15s sample or generation batch; UI displays current Gemini reference pricing |
+| voice | Kore | 30 studio Gemini voices filtered by UI Sex (`Male`/`Female`) plus Google Voice Library (`GET /v1beta/voices`) and Gemini Voice Design (`POST /v1beta/voices`) voices | immediate for the next sample or conversion request |
+| accent | default | default, American English, British English, Scottish English, Irish English, Welsh English, Australian English, New Zealand English, Canadian English, Indian English, Singaporean English, New York English, Southern US English, French-accented English, German-accented English, South African English | composed into Gemini `speech_metadata.style` (`POST /v1beta/interactions`) and paired with its BCP-47 `language_code` when loading Google library voices or designing custom voices |
+| style | audiobook | audiobook narrator, neutral, dramatic suspense, warm storyteller, documentary, calm bedtime, whisper | composed into Gemini `speech_metadata.style` |
+| instructions | empty | text | appended to accent/style instructions in `speech_metadata.style` (Gemini 3.8 exposes no numeric speaking-rate parameter) |
 | speakAiAnswers | false | true / false | evaluated when each AI Research response returns (not snapshotted at send time); when enabled, the answer is read through browser-native speech synthesis; the answer's local Play/Stop button remains available either way |
 
 Displayed reference pricing (and browser format path):
@@ -446,23 +446,22 @@ Displayed reference pricing (and browser format path):
   free tier in AI Studio); returns WAV, converted in-browser to MP3 via `lamejs`.
 - `gemini-3.8-flash-lite-tts`: ~$0.54/hr ($0.50/1M input + $6/1M audio tokens);
   WAV converted in-browser to MP3.
-- `eleven_v4_turbo` / `eleven_flash_v2_5`: $40 / 1M characters (~$2.16/hr);
-  `eleven_v4`: $80 / 1M characters (~$4.32/hr). Native MP3.
-- `inworld-tts-2`: $25 / 1M characters (~$1.35/hr); `inworld-tts-2-flash`:
-  $15 / 1M characters (~$0.81/hr). Base64 MP3.
-- `aura-2` (Deepgram): $30 / 1M characters (~$1.62/hr). Native MP3.
-- `sonic-3.6` / `sonic-3` (Cartesia): ~$49 / 1M characters (~$2.65/hr). Native MP3.
-- `kokoro-82m-q8`: Free local on-phone/browser synthesis via `kokoro-js`
-  (~92 MB cached WebGPU/WASM model, no key); Float32 PCM converted in-browser to MP3.
 
-The Voice settings disclosure (reachable from Bookshelf `Voice`, Settings `Voice & accents`, the Listen bar `Voice`, and Contents `Voice`) includes **Voice samples** buttons (with All / Male / Female filter, Short sample vs Book excerpt toggle, and **Sample current**), **Accents** one-tap sample buttons for promptable models, and the **Compare voices (1m)** bench lets one click synthesize
-~1-minute MP3 clips across every ready/keyed provider (and optionally Kokoro)
-over either the open chapter excerpt or the fixed sample passage: "It was a dark
-and stormy night. The datacenter was centrally located in the data plains of
-Torrenthia, humming along as usual, blotting out the sound of scraping from
-beneath." (extended to ~1 minute for 1-minute auditions). Changing narration
-settings on a book with already-generated audio raises the inline mismatch
-banner with **Regenerate 15 min** / **Regenerate chapter** / **Regenerate all generated** (plus per-unit **Regen** buttons in Contents).
+The **Gemini voice setup** disclosure (reachable from Bookshelf `Voice`,
+Settings `Voice & accents`, the Listen bar `Voice`, and Contents `Voice`) walks
+through **1. Sex** -> **2. Accent** -> **3. Voice** (**Load Google library** and
+collapsed **Design custom Gemini voice**) -> **4. Style & Model** -> **5. Sample
+(~15s)** over either the open book's ~15-second excerpt (default when a book is
+open) or the fixed ~15s passage: "It was a dark and stormy night. The
+datacenter sat quietly on the wet plains of Torrenthia, its glass towers humming
+through the rain while someone with a brass lantern climbed the narrow iron
+stairwell beneath the turbine hall." Every generated sample is stored persistently
+in the always-accessible **Sample library** (`#voiceSampleLibraryDetails`) with
+**Play**/**Pause**, **Use this voice** (restoring all saved settings into active
+narration state), **MP3**, and **Delete**. Changing narration settings on a book
+with already-generated audio raises the inline mismatch banner with
+**Regenerate 15 min** / **Regenerate chapter** / **Regenerate all generated**
+(plus per-unit **Regen** buttons in Contents).
 
 Actions: import creates a saved book plus author-native `BookUnit` records with
 zero pre-cut audio chunks. Each row in the **Contents** table of contents opens

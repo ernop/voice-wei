@@ -902,17 +902,14 @@ Other surfaces on the page:
 ## Books
 
 Local ebook library, interactive Table of Contents, one-chapter-at-a-time
-reader, phone-ready 6-engine audiobook generator, MP3 player, 1-minute voice
-comparison bench, and AI research companion. Provider API keys for cloud TTS
-engines (`gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`) and the
-optional OpenAI key for AI Research (`voice-wei:api-key:openai`) are entered in
-Settings or the dismissible key overlay and stored in this browser's
-localStorage; **On-phone Kokoro-82M** requires no API key and runs locally inside
-the browser via WebGPU/WASM (~92 MB cached model). Cloud requests go straight
-from the phone/desktop browser to the selected TTS provider, and WAV or Float32
-PCM outputs (Gemini / Kokoro) are converted in-browser to MP3 (`lamejs`). When
-a selected cloud TTS engine has no saved key, an open book shows an inline
-warning banner with an **Add key** button, and saving a key from the overlay
+reader, Gemini 3.8 audiobook generator, MP3 player, persistent 15s Sample
+library, and AI research companion. Your Gemini API key (`voice-wei:api-key:gemini`,
+free tier in Google AI Studio or PAYG) and optional OpenAI key for AI Research
+(`voice-wei:api-key:openai`) are entered in Settings or the dismissible key
+overlay and stored in this browser's localStorage. Requests go straight from
+the browser to Google Gemini, and WAV output is converted in-browser to MP3
+(`lamejs`). When no Gemini key is saved, an open book shows an inline warning
+banner with an **Add key** button, and saving a key from the overlay
 automatically resumes the action that requested it.
 
 ### Bookshelf and importing
@@ -925,12 +922,13 @@ automatically resumes the action that requested it.
   structure (`chapters`, `sections`, `pages`, `articles`, or one continuous
   `Full book` timeline for unheaded plain text) instead of cutting synthetic
   chunks. Originals, parsed units, hidden engine-native audio spans, generated
-  MP3s, progress, history, and saved research stay on this device in IndexedDB
-  (`voice-wei-books` v7). Books requests persistent browser storage automatically
-  where supported, warns with a **Retry persistence** chip when the browser
-  grants only best-effort storage or nears quota, and displays an in-session
-  rescue banner (do not reload, **Restore open book**, **Download audio**,
-  **Download original**) if the browser clears storage while a book is open.
+  MP3s, saved 15s voice samples, progress, history, and saved research stay on
+  this device in IndexedDB (`voice-wei-books` v8). Books requests persistent
+  browser storage automatically where supported, warns with a **Retry persistence**
+  chip when the browser grants only best-effort storage or nears quota, and
+  displays an in-session rescue banner (do not reload, **Restore open book**,
+  **Download audio**, **Download original**) if the browser clears storage
+  while a book is open.
 - **Web import**: paste a page URL and press **Import URL** (or Enter).
   Voice-Wei reads the page through `proxy.php?readUrl=`, then opens an overlay
   listing outbound links (checked by default) with live filter, **Select all**,
@@ -1021,42 +1019,51 @@ and read %) above four parts:
   **Read** and updates the saved reading bookmark; the row's right-hand
   **Play**, **Generate**, **Finish**, or **Regen** (when that unit has audio
   from a different voice/setting) chip controls audio without moving the reader.
-- **Engine-native span sizing**: each TTS engine generates contiguous
-  sentence-aligned MP3 spans sized for that engine (small ~320–440 char spans
-  for local Kokoro, larger ~1.4k–4.2k char spans for Gemini Flash TTS); engines
-  can be switched mid-book with zero manual rebuild step.
+- **Span sizing**: Gemini 3.8 generates contiguous sentence-aligned MP3 spans
+  (~1.4k chars on startup for fast first playback, then ~4.2k chars steady);
+  models and voices can be changed mid-book with zero manual rebuild step.
 - **Batch generation**: **+15 min**, **+1 hour** (extending contiguously from
   the active frontier on repeated presses without duplicating or gapping),
   **Whole book**, and the **Keep 1h ahead** toggle, plus estimated conversion
   cost so far. Auth, quota, rate-limit, model, network, or 3 consecutive
   failures pause remaining gaps cleanly for retry.
-- **Voice settings** (collapsible disclosure showing current summary, opened
-  from Bookshelf **Voice**, Settings **Voice & accents**, the Listen bar
+- **Gemini voice setup** (collapsible disclosure showing current summary,
+  opened from Bookshelf **Voice**, Settings **Voice & accents**, the Listen bar
   **Voice**, or **Contents** **Voice** across all tabs and screen widths):
-  provider (`gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`, or local
-  `kokoro`), model with reference pricing, voice selector with **Load voices from
-  API** (filtering Gemini `/v1beta/voices` by locale and gender or ElevenLabs by
-  English accent), optional custom voice ID, **Gemini Voice Design** (`POST
-  /v1beta/voices` custom prompted voices saved in this browser), narration speed
-  stepper (`0.25x`–`4x`), accent, style, extra instructions (active for
-  prompt/tag-capable models), gender-filtered clickable **Voice samples** (over
-  either the short built-in line or a **Book excerpt**, plus **Sample
-  current**), and one-tap **Accents** sample buttons that both select and
-  preview accents.
-- **Voice mismatch recovery**: whenever the active Voice settings differ from
-  already-generated audio on an open book, an inline banner offers one-click
-  **Regenerate 15 min** (replaces only the next ~15 minutes of mismatched spans
-  from the current listening point), **Regenerate chapter** (clears that
-  unit's mismatched spans and starts fresh with the new voice), or
+  ordered 5-step configuration:
+  1. **Sex** (`Male` / `Female`): filters studio and loaded Google library voices.
+  2. **Accent**: sets both the accent prompt cue sent in `speech_metadata.style`
+     on studio voices and the BCP-47 locale filter used in Step 3.
+  3. **Voice**: filtered voice dropdown (`30` built-in studio voices, plus
+     **Load Google library** calling `GET /v1beta/voices` with your active Sex
+     and Accent, and collapsed **Design custom Gemini voice** calling `POST
+     /v1beta/voices` inheriting Sex and Accent).
+  4. **Style & Model**: delivery style preset (`audiobook`, `neutral`,
+     `dramatic`, `warm`, `documentary`, `bedtime`, `whisper`), Gemini model
+     (`gemini-3.8-flash-tts` or `gemini-3.8-flash-lite-tts` with pricing), and
+     **Extra instructions** for pacing or expression cues (Gemini 3.8 has no
+     numeric speaking-rate API parameter; use the player speed control for
+     exact playback speed).
+  5. **Sample (~15s)**: **Book excerpt (~15s)** (default when a book is open)
+     or **Built-in (~15s)** source toggle plus **Make 15s sample** and **Stop
+     sample**. Generating a sample saves it automatically to **Sample library**
+     and plays it without overlapping book playback.
+- **Voice mismatch recovery**: whenever the active Gemini voice settings differ
+  from already-generated audio on an open book, an inline banner offers
+  one-click **Regenerate 15 min** (replaces only the next ~15 minutes of
+  mismatched spans from the current listening point), **Regenerate chapter**
+  (clears that unit's mismatched spans and starts fresh with the new voice), or
   **Regenerate all generated** (replaces only already-generated mismatched
   spans without generating untouched units), alongside per-row **Regen**
   buttons in **Contents**.
-- **1-Minute Voice Compare** (`#openShelfVoiceCompareBtn` on the shelf and inside
-  **Contents**): generates ~1-minute MP3 comparisons across every ready/keyed
-  cloud provider plus optional **On-phone Kokoro** from either the open unit's
-  first ~1-minute excerpt or a built-in ~1-minute passage via **Generate 1m for
-  all ready**, plays auditions without overlapping the main book player,
-  downloads MP3s, and switches active narration settings with **Use this**.
+- **Sample library** (`#openShelfSamplesBtn` on the shelf and always visible
+  below voice setup across Bookshelf and Open Book): persistent IndexedDB
+  library of every generated ~15s MP3 clip (and any sample audio returned by
+  Voice Design) showing voice name, source/duration/size/timestamp, exact
+  configuration summary, instructions cue, excerpt text, **Play**/**Pause**,
+  **Use this voice** (applies that sample's voice/accent/style/model/cues to
+  active settings and immediately flags mismatched spans for regeneration),
+  **MP3** download, and **Delete**.
 
 ### Read (one unit at a time)
 

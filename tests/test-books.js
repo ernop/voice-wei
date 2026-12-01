@@ -1,9 +1,10 @@
 // @ts-check
 // Books browser checks: full-width shelf, desktop split vs phone tabs,
 // interactive TOC, one-unit reader, author-native units (chapter/section/page/article/book),
-// engine-native audio spans, continuous BookChapterSource playback via MediaPlayer.attach,
-// calibrated timing, sentence-snapped on-demand seeking, voice config/compare,
-// AI Research, Books links, storage v7 invariants, and rendered display rules.
+// contiguous audio spans, continuous BookChapterSource playback via MediaPlayer.attach,
+// calibrated timing, sentence-snapped on-demand seeking, ordered Gemini voice setup,
+// persistent 15s Sample library, AI Research, Books links, storage v8 invariants,
+// and rendered display rules.
 
 const { BASE_URL, launch, collectErrors, installGrayTextScan, createReporter } = require('./helpers');
 
@@ -77,7 +78,7 @@ async function seedGeneratedBook(page) {
         const mp3Bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -191,7 +192,7 @@ async function seedTocReaderBook(page) {
         const mp3Bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -306,7 +307,7 @@ async function seedTocReaderBook(page) {
 async function seedGapBook(page) {
     await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -395,7 +396,7 @@ async function seedSecondGeneratedBook(page) {
         const mp3Bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -481,7 +482,7 @@ async function seedFrontMatterBook(page) {
         const mp3Bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -569,7 +570,7 @@ async function seedFrontMatterBook(page) {
 async function readSavedBooks(page) {
     return page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -604,7 +605,7 @@ async function readSavedBooks(page) {
 async function dropLastSpanAudio(page, bookId) {
     await page.evaluate(async id => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -634,7 +635,7 @@ async function dropLastSpanAudio(page, bookId) {
 async function countBookRecords(page, bookId) {
     return page.evaluate(async id => {
         const db = await new Promise((resolve, reject) => {
-            const req = indexedDB.open('voice-wei-books', 7);
+            const req = indexedDB.open('voice-wei-books', 8);
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
         });
@@ -685,7 +686,7 @@ async function countBookRecords(page, bookId) {
             const rows = Array.from(document.querySelectorAll('.saved-book-item'));
             const first = rows[0];
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -798,7 +799,7 @@ async function countBookRecords(page, bookId) {
             rowCount: document.querySelectorAll('.saved-book-item').length,
             open: Boolean(document.querySelector('.books-shell')?.classList.contains('book-open'))
         }));
-        report.check(`books delete a book on confirming second press across all 7 v7 stores (before ${JSON.stringify(storedBefore)}, after ${JSON.stringify(storedAfter)})`,
+        report.check(`books delete a book on confirming second press across all 7 v8 book stores (before ${JSON.stringify(storedBefore)}, after ${JSON.stringify(storedAfter)})`,
             storedBefore.books === 1 && storedBefore.bookFiles === 1 && storedBefore.units === 1
             && armed.text === 'Confirm: delete book' && armed.status.includes('Deleting removes') && armed.open
             && storedWhileArmed.books === 1
@@ -904,7 +905,7 @@ async function countBookRecords(page, bookId) {
         await page.waitForFunction(() => document.querySelectorAll('.saved-book-item').length === 2);
         const headedCheck = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1085,7 +1086,7 @@ async function countBookRecords(page, bookId) {
         await page.click('.toc-row[data-unit-id="unit-2"] [data-toc-action="play"]');
         const independentCursors = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1257,7 +1258,9 @@ async function countBookRecords(page, bookId) {
         const layout = await page.evaluate(() => ({
             workspaceMeta: document.querySelector('#workspaceMeta')?.textContent || '',
             batchButtons: Array.from(document.querySelectorAll('.toc-batch-actions button')).map(button => button.textContent?.trim() || ''),
-            providerOptions: Array.from(document.querySelectorAll('#generatorTtsProvider option')).map(option => option.value),
+            hasRetiredControls: Boolean(document.querySelector('#generatorTtsProvider, #generatorCustomVoiceId, [data-tts-speed-step], #voiceCompareDetails')),
+            sexButtons: Array.from(document.querySelectorAll('#voiceSexSegment button')).map(button => button.getAttribute('data-voice-sex') || ''),
+            femaleSelected: Boolean(document.querySelector('#voiceSexFemaleBtn')?.classList.contains('selected')),
             voiceOptions: Array.from(document.querySelectorAll('#generatorTtsVoice option')).map(option => option.value),
             modelOptions: Array.from(document.querySelectorAll('#generatorTtsModel option')).map(option => option.value),
             modelLabels: Array.from(document.querySelectorAll('#generatorTtsModel option')).map(option => option.textContent?.trim() || ''),
@@ -1265,9 +1268,9 @@ async function countBookRecords(page, bookId) {
             accentOptions: Array.from(document.querySelectorAll('#generatorTtsAccent option')).map(option => option.value),
             styleOptions: Array.from(document.querySelectorAll('#generatorTtsStyle option')).map(option => option.value),
             speedSliderCount: document.querySelectorAll('.speed-slider, input[type="range"][id*="TtsSpeed"], input[type="range"][id*="ttsSpeed"]').length,
-            speedButtonCount: document.querySelectorAll('[data-tts-speed-step]').length,
-            generatorSpeedValue: document.querySelector('#generatorTtsSpeedValue')?.textContent || '',
             hasInstructions: Boolean(document.querySelector('#generatorTtsInstructions')),
+            hasMakeSampleBtn: Boolean(document.querySelector('#makeVoiceSampleBtn')),
+            hasSampleLibrary: Boolean(document.querySelector('#voiceSampleLibraryDetails')),
             voiceConfigOpen: Boolean(document.querySelector('#voiceConfigDetails')?.open),
             voiceSummary: document.querySelector('#currentVoiceSummary')?.textContent || '',
             voiceMismatchVisible: !document.querySelector('#voiceMismatchBanner')?.hidden,
@@ -1286,7 +1289,7 @@ async function countBookRecords(page, bookId) {
             aiQuestionSpeakDefault: Boolean(/** @type {HTMLInputElement | null} */ (document.querySelector('#speakAiAnswersToggle'))?.checked),
             researchPaneHidden: Boolean(document.querySelector('#booksViewResearch')?.hidden),
             answerNavLabels: Array.from(document.querySelectorAll('#aiAnswerNavigation button')).map(button => button.textContent?.trim() || ''),
-            sampleButtons: Array.from(document.querySelectorAll('#voiceSampleGrid button')).map(button => button.textContent?.trim() || ''),
+            sampleSourceBookSelected: Boolean(document.querySelector('#voiceSampleSourceBookBtn')?.classList.contains('selected')),
             sampleStatus: document.querySelector('#voiceSampleStatus')?.textContent || '',
             controlLabels: Array.from(document.querySelectorAll('.listen-player .mp-controls button'))
                 .filter(button => /** @type {HTMLElement} */ (button).offsetParent)
@@ -1302,28 +1305,29 @@ async function countBookRecords(page, bookId) {
             nativeAudioDisplay: getComputedStyle(document.querySelector('#audioPlayer')).display,
             readerParagraphCount: document.querySelectorAll('#readerView .reader-paragraph').length
         }));
-        report.check('books continuous chapter player, single Play rule, voice config, markers, and zero chunk UI',
+        report.check('books continuous chapter player, single Play rule, ordered Gemini setup, markers, and zero chunk UI',
             layout.workspaceMeta.includes('2 chapters') && layout.workspaceMeta.includes('Played') && layout.workspaceMeta.includes('Audio')
             && ['+15 min', '+1 hour', 'Whole book'].every(label => layout.batchButtons.includes(label))
-            && ['gemini', 'elevenlabs', 'inworld', 'deepgram', 'cartesia', 'kokoro'].every(p => layout.providerOptions.includes(p))
-            && ['Kore', 'Charon', 'Aoede', 'Puck', 'Fenrir', 'Leda', 'Zephyr'].every(voice => layout.voiceOptions.includes(voice))
-            && layout.modelOptions.includes('gemini-3.8-flash-tts') && layout.hasInstructions
+            && !layout.hasRetiredControls
+            && layout.sexButtons.join(',') === 'male,female' && layout.femaleSelected
+            && layout.voiceOptions.length === 15
+            && ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Sulafat'].every(voice => layout.voiceOptions.includes(voice))
+            && layout.modelOptions.includes('gemini-3.8-flash-tts') && layout.modelOptions.includes('gemini-3.8-flash-lite-tts') && layout.hasInstructions
             && layout.modelLabels.some(label => label.includes('$0.81/hr'))
-            && layout.pricingLine.includes('~$0.81/hr')
+            && layout.pricingLine.includes('$0.81/hr')
             && ['default', 'american', 'british', 'scottish', 'irish', 'australian', 'indian', 'new-york', 'southern-us']
                 .every(accent => layout.accentOptions.includes(accent))
             && ['audiobook', 'neutral', 'dramatic', 'warm', 'documentary', 'bedtime', 'whisper']
                 .every(style => layout.styleOptions.includes(style))
-            && layout.speedSliderCount === 0 && layout.speedButtonCount === 2 && layout.generatorSpeedValue === '1x'
+            && layout.speedSliderCount === 0
+            && layout.hasMakeSampleBtn && layout.hasSampleLibrary
+            && layout.sampleSourceBookSelected
             && !layout.voiceConfigOpen && layout.voiceSummary.includes('Gemini 3.8 Flash TTS') && layout.voiceSummary.includes('Kore')
             && !layout.voiceMismatchVisible
             && layout.conversionCost.includes('$') && layout.tocRowCount === 2 && !layout.hasChunkUi
             && layout.playFromProgressHidden && layout.listenPlayerVisible && layout.generationBarHidden
             && layout.sourceDuration === 720 && layout.markerTicks >= 1
-            && ['Kore (F)', 'Charon (M)', 'Aoede (F)', 'Puck (M)', 'Fenrir (M)', 'Leda (F)', 'Orus (M)', 'Zephyr (F)', 'Sulafat (F)', 'Algenib (M)', 'Schedar (M)']
-                .every(voice => layout.sampleButtons.includes(voice))
-            && layout.voiceOptions.length === 30
-            && layout.sampleStatus.includes('short sample')
+            && layout.sampleStatus.includes('Make 15s sample')
             && ['Previous chapter', 'Play', 'Next chapter', '-30', '+30', 'Half back', 'Half fwd']
                 .every(label => layout.controlLabels.some(text => text.startsWith(label)))
             && !layout.controlLabels.includes('Previous part') && !layout.controlLabels.includes('Next part')
@@ -1410,24 +1414,30 @@ async function countBookRecords(page, bookId) {
             };
         }, TEST_WAV_B64);
 
-        // Voice sample with selected speech settings + WAV -> MP3.
+        // Ordered Gemini setup: Sex -> Accent -> Voice -> Style -> Make 15s built-in sample & save to Sample library.
         await page.click('#voiceConfigDetails > summary');
         await page.waitForFunction(() => Boolean(document.querySelector('#voiceConfigDetails')?.open));
+        await page.click('#voiceSexMaleBtn');
         await page.selectOption('#generatorTtsAccent', 'british');
+        await page.selectOption('#generatorTtsVoice', 'Charon');
         await page.selectOption('#generatorTtsStyle', 'dramatic');
-        await page.click('#generatorTtsSpeedValue + [data-tts-speed-step="0.1"]');
-        await page.click('[data-voice-sample="Charon"]');
+        await page.click('#voiceSampleSourceShortBtn');
+        await page.click('#makeVoiceSampleBtn');
         await page.waitForFunction(() => window.__bookSpeechPayloads?.length === 1
-            && (document.querySelector('#voiceSampleStatus')?.textContent || '').includes('Playing Charon'));
+            && window.booksController.voiceSamples.length === 1
+            && Boolean(document.querySelector('#voiceSampleLibraryList [data-sample-row]')));
         const sampleCheck = await page.evaluate(() => ({
             payload: window.__bookSpeechPayloads[0],
             selectedVoice: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsVoice'))?.value || '',
             savedVoice: JSON.parse(localStorage.getItem('voice-wei:ebook-settings') || '{}').data?.voice || '',
-            status: document.querySelector('#voiceSampleStatus')?.textContent || ''
+            status: document.querySelector('#voiceSampleStatus')?.textContent || '',
+            libraryOpen: Boolean(document.querySelector('#voiceSampleLibraryDetails')?.open),
+            libraryCount: document.querySelectorAll('#voiceSampleLibraryList [data-sample-row]').length,
+            hasUseBtn: Boolean(document.querySelector('#voiceSampleLibraryList [data-sample-action="use"]'))
         }));
         const sampleContent = sampleCheck.payload?.input?.[0]?.content?.[0] || {};
         const sampleStyle = sampleContent?.annotations?.[0]?.style || '';
-        report.check('books voice sample uses selected speech settings, selects clicked voice, and encodes WAV to MP3',
+        report.check('books ordered Gemini setup synthesizes ~15s sample, excludes pace hack, and saves into Sample library',
             sampleCheck.payload?.model === 'gemini-3.8-flash-tts'
             && sampleCheck.payload?.generation_config?.speech_config?.[0]?.voice === 'Charon'
             && sampleCheck.selectedVoice === 'Charon'
@@ -1435,7 +1445,10 @@ async function countBookRecords(page, bookId) {
             && String(sampleContent.text || '').includes('Torrenthia')
             && sampleStyle.includes('British RP English accent')
             && sampleStyle.includes('dramatic suspense')
-            && sampleStyle.includes('1.1x pace')
+            && !sampleStyle.includes('x pace')
+            && sampleCheck.libraryOpen
+            && sampleCheck.libraryCount === 1
+            && sampleCheck.hasUseBtn
             && sampleCheck.status.includes('Charon'));
 
         // Start playback via shared MediaPlayer Play button, test seamless internal span advance, then click Ask AI.
@@ -1492,7 +1505,7 @@ async function countBookRecords(page, bookId) {
             const contextIndex = String(payload.input || '').indexOf(contextMarker);
             const saved = JSON.parse(localStorage.getItem('voice-wei:ebook-settings') || '{}');
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1641,7 +1654,7 @@ async function countBookRecords(page, bookId) {
         await page.waitForSelector('#booksViewManage:not([hidden])');
         const player = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1677,7 +1690,7 @@ async function countBookRecords(page, bookId) {
         });
         await page.waitForFunction(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1691,7 +1704,7 @@ async function countBookRecords(page, bookId) {
         });
         const actualDuration = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -1808,7 +1821,7 @@ async function countBookRecords(page, bookId) {
         });
         const enqueue = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2086,7 +2099,7 @@ async function countBookRecords(page, bookId) {
 
         const mobileCheck = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2193,7 +2206,7 @@ async function countBookRecords(page, bookId) {
         await page.click('#closeApiKeyOverlayBtn');
         const dismissedOverlay = await page.evaluate(() => Boolean(document.querySelector('#apiKeyOverlay')?.hidden));
         report.check('books Play without API key shows inline notice and dismissible overlay',
-            noKeyOverlay.visible && noKeyOverlay.notice.includes('Gemini 3.8 Flash TTS API key') && dismissedOverlay);
+            noKeyOverlay.visible && noKeyOverlay.notice.includes('Gemini 3.8 TTS API key') && dismissedOverlay);
 
         // Play again, save key -> auto-resumes generation, reveals live bar with Cancel,
         // reveals #listenPlayer on first span, hides duplicate Play button, preserves open disclosure.
@@ -2346,7 +2359,10 @@ async function countBookRecords(page, bookId) {
                     const body = JSON.parse(String(init?.body || '{}'));
                     window.__seekPayloads.push(body.input?.[0]?.content?.[0]?.text || '');
                     if (window.__seekGated) {
-                        await new Promise(resolve => window.__seekReleases.push(resolve));
+                        await new Promise((resolve, reject) => {
+                            window.__seekReleases.push(resolve);
+                            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                        });
                     }
                     return new Response(JSON.stringify({
                         steps: [{ type: 'audio', mime_type: 'audio/wav', data: wavB64 }]
@@ -2354,39 +2370,33 @@ async function countBookRecords(page, bookId) {
                 }
                 return originalFetch(input, init);
             };
-            BooksTts.setKokoroLoader(async () => ({
-                KokoroTTS: {
-                    from_pretrained: async () => ({
-                        generate: async () => {
-                            const pcm = new Float32Array(1200);
-                            for (let i = 0; i < pcm.length; i++) pcm[i] = Math.sin(i * 0.1) * 0.4;
-                            return { audio: pcm, sampling_rate: 24000 };
-                        }
-                    })
-                }
-            }));
         }, TEST_WAV_B64);
 
         try {
-            // Switch temporarily to Kokoro for span #1 -> small ~280-char span, then cancel Kokoro batch cleanly before testing Gemini.
+            // Start span #1 with gemini-3.8-flash-lite-tts, release only span #1, cancel during span #2,
+            // then switch mid-book to gemini-3.8-flash-tts with ~14k chars still ungenerated.
+            await page.evaluate(() => { window.__seekGated = true; });
             await page.click('#voiceConfigDetails > summary');
-            await page.selectOption('#generatorTtsProvider', 'kokoro');
+            await page.selectOption('#generatorTtsModel', 'gemini-3.8-flash-lite-tts');
             await page.click('#generateNext15Btn');
-            await page.waitForFunction(() => window.booksController.audioSpans.some(s => s.audioSettings?.provider === 'kokoro'));
+            await page.waitForFunction(() => window.__seekReleases.length === 1);
+            await page.evaluate(() => window.__seekReleases.shift()?.());
+            await page.waitForFunction(() => window.booksController.audioSpans.some(s => s.audioSettings?.model === 'gemini-3.8-flash-lite-tts')
+                && window.__seekReleases.length === 1);
             await page.click('#cancelGenerationBtn');
             await page.waitForFunction(() => !window.booksController.isGenerating);
-            const kokoroSpan = await page.evaluate(() => {
-                const s = window.booksController.audioSpans.find(item => item.audioSettings?.provider === 'kokoro');
+            await page.evaluate(() => { window.__seekReleases.length = 0; });
+            const liteSpan = await page.evaluate(() => {
+                const s = window.booksController.audioSpans.find(item => item.audioSettings?.model === 'gemini-3.8-flash-lite-tts');
                 return s ? { len: s.charEnd - s.charStart, charEnd: s.charEnd } : null;
             });
 
-            // Switch immediately to Gemini on the very same book -> large Gemini span, contiguously after Kokoro!
-            await page.selectOption('#generatorTtsProvider', 'gemini');
-            await page.evaluate(() => { window.__seekGated = true; });
+            // Switch immediately to gemini-3.8-flash-tts on the very same book -> contiguous span joining + on-demand seek preemption!
+            await page.selectOption('#generatorTtsModel', 'gemini-3.8-flash-tts');
             await page.click('#generateAllBtn');
             await page.waitForFunction(() => window.__seekReleases.length === 1);
 
-            // Seek far into the ungenerated ~80% tail while span #2 ([280, 4480)) is in flight!
+            // Seek far into the ungenerated ~80% tail while span #2 is in flight!
             const midSeekState = await page.evaluate(() => {
                 const tl = window.booksController.unitTimelines.get(window.booksController.units[0].id);
                 const midTime = (tl?.totalSec || 100) * 0.8;
@@ -2401,10 +2411,10 @@ async function countBookRecords(page, bookId) {
                 };
             });
 
-            // Resolve in-flight Gemini span #2 and wait for the high-priority seek request to fire next!
+            // Resolve in-flight span #2 and wait for the high-priority seek request to fire next!
             await page.evaluate(() => window.__seekReleases.shift()?.());
-            await page.waitForFunction(() => window.__seekReleases.length === 1 && window.__seekPayloads.length === 2);
-            const seekPreemptedText = await page.evaluate(() => window.__seekPayloads[1] || '');
+            await page.waitForFunction(() => window.__seekReleases.length === 1 && window.__seekPayloads.length === 4);
+            const seekPreemptedText = await page.evaluate(() => window.__seekPayloads[3] || '');
             // Resolve the high-priority seek span -> must auto-start playback right there!
             await page.evaluate(() => window.__seekReleases.shift()?.());
             await page.waitForFunction(() => window.__seekPlayCalls.length >= 1);
@@ -2412,15 +2422,14 @@ async function countBookRecords(page, bookId) {
 
             const afterSeekReady = await page.evaluate(() => {
                 const spans = window.booksController.audioSpans.slice().sort((a, b) => a.charStart - b.charStart);
-                const kokoroSpans = spans.filter(s => s.audioSettings?.provider === 'kokoro');
-                const lastKokoro = kokoroSpans[kokoroSpans.length - 1];
-                const geminiLead = spans.find(s => s.audioSettings?.provider === 'gemini');
+                const liteSpans = spans.filter(s => s.audioSettings?.model === 'gemini-3.8-flash-lite-tts');
+                const lastLite = liteSpans[liteSpans.length - 1];
+                const flashLead = spans.find(s => s.audioSettings?.model === 'gemini-3.8-flash-tts');
                 const playedSpan = spans.find(s => s.id === document.querySelector('#audioPlayer')?.dataset.spanId);
                 return {
-                    kokoroCount: kokoroSpans.length,
-                    kokoroMaxLen: Math.max(0, ...kokoroSpans.map(s => s.charEnd - s.charStart)),
-                    geminiStartsAtKokoroEnd: Boolean(geminiLead && lastKokoro && geminiLead.charStart === lastKokoro.charEnd),
-                    geminiLen: geminiLead ? geminiLead.charEnd - geminiLead.charStart : 0,
+                    liteCount: liteSpans.length,
+                    flashStartsAtLiteEnd: Boolean(flashLead && lastLite && flashLead.charStart === lastLite.charEnd),
+                    flashLen: flashLead ? flashLead.charEnd - flashLead.charStart : 0,
                     activeSpanId: document.querySelector('#audioPlayer')?.dataset.spanId || '',
                     playedStartChar: playedSpan?.charStart ?? -1,
                     waitingCleared: window.booksController.chapterSource?.waitingForCharOffset === null,
@@ -2429,11 +2438,11 @@ async function countBookRecords(page, bookId) {
                 };
             });
 
-            report.check(`engine-native span sizing + on-demand seek snaps to sentence start and preempts batch (${JSON.stringify({ kokoroSpan, afterSeekReady })})`,
-                Boolean(kokoroSpan && kokoroSpan.len <= 450)
-                && afterSeekReady.kokoroCount >= 1 && afterSeekReady.kokoroMaxLen <= 450
-                && afterSeekReady.geminiStartsAtKokoroEnd
-                && afterSeekReady.geminiLen >= 1000 && afterSeekReady.geminiLen <= 4800
+            report.check(`multi-model contiguous spans + on-demand seek snaps to sentence start and preempts batch (${JSON.stringify({ liteSpan, afterSeekReady })})`,
+                Boolean(liteSpan && liteSpan.len >= 500 && liteSpan.len <= 4800)
+                && afterSeekReady.liteCount >= 1
+                && afterSeekReady.flashStartsAtLiteEnd
+                && afterSeekReady.flashLen >= 1000 && afterSeekReady.flashLen <= 4800
                 && afterSeekReady.noOverlap
                 && (midSeekState.waitingChar || 0) > 6000
                 && midSeekState.notice.startsWith('Generating audio at ')
@@ -2441,7 +2450,6 @@ async function countBookRecords(page, bookId) {
                 && afterSeekReady.playedStartChar === midSeekState.waitingChar
                 && afterSeekReady.waitingCleared && !afterSeekReady.paused);
         } finally {
-            await page.evaluate(() => BooksTts.setKokoroLoader(null));
             await page.close();
         }
     }
@@ -2473,7 +2481,7 @@ async function countBookRecords(page, bookId) {
         await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
         const upgradeCheck = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2494,7 +2502,7 @@ async function countBookRecords(page, bookId) {
         });
         await page.waitForFunction(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2515,7 +2523,7 @@ async function countBookRecords(page, bookId) {
         });
         const isolationCheck = await page.evaluate(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2536,11 +2544,83 @@ async function countBookRecords(page, bookId) {
                 hasSpanAudioBlob: spanAudio?.blob instanceof Blob
             };
         });
-        report.check(`v6 -> v7 upgrade cleanly replaces legacy stores and isolates Blobs from metadata (${JSON.stringify(upgradeCheck)})`,
-            upgradeCheck.version === 7
-            && upgradeCheck.names.join(',') === 'audioSpans,bookFiles,books,history,research,spanAudio,units'
+        report.check(`v6 -> v8 upgrade cleanly replaces legacy stores and isolates Blobs from metadata (${JSON.stringify(upgradeCheck)})`,
+            upgradeCheck.version === 8
+            && upgradeCheck.names.join(',') === 'audioSpans,bookFiles,books,history,research,spanAudio,units,voiceSampleAudio,voiceSamples'
             && !isolationCheck.bookHasBlob && !isolationCheck.spanHasBlob
             && isolationCheck.hasRawFile && isolationCheck.hasSpanAudioBlob);
+
+        // Verify v7 -> v8 upgrade is non-destructive and preserves existing user books while creating sample stores.
+        await clearBooksDb(page);
+        await page.evaluate(async () => {
+            await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 7);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    db.createObjectStore('books', { keyPath: 'id' });
+                    db.createObjectStore('bookFiles', { keyPath: 'bookId' });
+                    db.createObjectStore('units', { keyPath: 'key' });
+                    db.createObjectStore('audioSpans', { keyPath: 'key' });
+                    db.createObjectStore('spanAudio', { keyPath: 'key' });
+                    db.createObjectStore('history', { keyPath: 'id' });
+                    db.createObjectStore('research', { keyPath: 'id' });
+                };
+                req.onsuccess = () => {
+                    const db = req.result;
+                    const tx = db.transaction('books', 'readwrite');
+                    tx.objectStore('books').put({
+                        id: 'v7-preserved-book',
+                        schemaVersion: 4,
+                        title: 'Preserved V7 Book',
+                        author: 'Tester',
+                        format: 'txt',
+                        fileName: 'preserved.txt',
+                        fileType: 'text/plain',
+                        fileSize: 100,
+                        unitCount: 1,
+                        unitKind: 'book',
+                        wordCount: 10,
+                        charCount: 50,
+                        estimatedDurationSec: 4,
+                        generatedDurationSec: 0,
+                        playedDurationSec: 0,
+                        createdAt: '2026-10-01T00:00:00.000Z',
+                        updatedAt: '2026-10-01T00:00:00.000Z',
+                        lastOpenedAt: '2026-10-01T00:00:00.000Z',
+                        archivedAt: '',
+                        readingUnitId: 'unit-0',
+                        readingCharOffset: 0,
+                        listeningUnitId: 'unit-0',
+                        listeningCharOffset: 0,
+                        listeningTimeSec: 0
+                    });
+                    tx.oncomplete = () => { db.close(); resolve(undefined); };
+                    tx.onerror = () => reject(tx.error);
+                };
+                req.onerror = () => reject(req.error);
+            });
+        });
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        const v7ToV8Check = await page.evaluate(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 8);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const names = Array.from(db.objectStoreNames).sort();
+            const keptBook = await new Promise((resolve, reject) => {
+                const req = db.transaction('books', 'readonly').objectStore('books').get('v7-preserved-book');
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            return { version: db.version, names, keptTitle: keptBook?.title || '' };
+        });
+        report.check(`v7 -> v8 upgrade preserves existing books and adds sample library stores (${JSON.stringify(v7ToV8Check)})`,
+            v7ToV8Check.version === 8
+            && v7ToV8Check.keptTitle === 'Preserved V7 Book'
+            && v7ToV8Check.names.includes('voiceSamples')
+            && v7ToV8Check.names.includes('voiceSampleAudio'));
         await page.close();
     }
 
@@ -2570,7 +2650,7 @@ async function countBookRecords(page, bookId) {
         });
         await page.waitForFunction(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2615,7 +2695,7 @@ async function countBookRecords(page, bookId) {
         });
         await page.waitForFunction(async () => {
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -2743,14 +2823,14 @@ async function countBookRecords(page, bookId) {
             && repeatBanner.includes('RepeatedErrorGamma'));
     }
 
-    // 17. In-browser WAV/PCM -> MP3 conversion via lamejs and legacy OpenAI settings migration.
+    // 17. In-browser WAV -> MP3 conversion via lamejs, 15s excerpt helper, and legacy multi-provider settings migration.
     {
         const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
         collectErrors(page, 'books-mp3-conversion', report.errors);
         await page.addInitScript(() => {
             localStorage.setItem('voice-wei:ebook-settings', JSON.stringify({
                 v: 1,
-                data: { model: 'gpt-4o-mini-tts', voice: 'alloy', speed: 1.25 }
+                data: { provider: 'elevenlabs', model: 'eleven_v4_turbo', voice: 'JBFqnCBsd6RMkjVDRZzb', speed: 1.25 }
             }));
         });
         await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
@@ -2766,49 +2846,47 @@ async function countBookRecords(page, bookId) {
             const singleBytes = new Uint8Array(await singleBlob.arrayBuffer());
             const multiBlob = BooksTts.concatWavsToMp3Blob([b64ToBuf(wavB64), b64ToBuf(junkWavB64)]);
             const multiBytes = new Uint8Array(await multiBlob.arrayBuffer());
-            const float32 = new Float32Array(2400);
-            for (let i = 0; i < float32.length; i++) float32[i] = Math.sin(i * 0.1) * 0.4;
-            const pcmBlob = BooksTts.pcmFloat32ToMp3Blob(float32, 24000);
-            const pcmBytes = new Uint8Array(await pcmBlob.arrayBuffer());
+            const longChapter = 'The harbor bell rang once in the cold morning fog while sailors carried oak crates across the granite pier. '.repeat(8);
+            const excerpt15 = BooksTts.extractFifteenSecondExcerpt(longChapter, 0);
+            const openAiMigrated = BooksTts.normalizeSettings({ model: 'gpt-4o-mini-tts', voice: 'alloy' });
             return {
                 migrated: {
                     provider: window.booksController.settings.provider,
                     model: window.booksController.settings.model,
                     voice: window.booksController.settings.voice,
-                    speed: window.booksController.settings.speed
+                    hasSpeed: Object.prototype.hasOwnProperty.call(window.booksController.settings, 'speed'),
+                    hasCustomVoiceId: Object.prototype.hasOwnProperty.call(window.booksController.settings, 'customVoiceId')
                 },
+                openAiMigrated,
+                excerptWords: excerpt15.split(/\s+/).filter(Boolean).length,
+                excerptLen: excerpt15.length,
                 singleType: singleBlob.type,
                 singleSize: singleBytes.length,
                 singleMpeg: isMpegFrame(singleBytes),
                 multiSize: multiBytes.length,
-                multiMpeg: isMpegFrame(multiBytes),
-                pcmType: pcmBlob.type,
-                pcmSize: pcmBytes.length,
-                pcmMpeg: isMpegFrame(pcmBytes)
+                multiMpeg: isMpegFrame(multiBytes)
             };
         }, { wavB64: TEST_WAV_B64, junkWavB64: TEST_WAV_JUNK_B64 });
-        report.check('books migrates retired OpenAI TTS settings to Gemini and converts RIFF WAV + Float32 PCM to real MP3 frames',
+        report.check('books migrates retired OpenAI/multi-provider settings to Gemini, slices ~15s excerpts, and converts RIFF WAV to MP3 frames',
             mp3Check.migrated.provider === 'gemini'
             && mp3Check.migrated.model === 'gemini-3.8-flash-tts'
             && mp3Check.migrated.voice === 'Kore'
-            && mp3Check.migrated.speed === 1.25
+            && !mp3Check.migrated.hasSpeed && !mp3Check.migrated.hasCustomVoiceId
+            && mp3Check.openAiMigrated.provider === 'gemini' && mp3Check.openAiMigrated.voice === 'Kore'
+            && mp3Check.excerptWords >= 20 && mp3Check.excerptWords <= 45 && mp3Check.excerptLen <= 270
             && mp3Check.singleType === 'audio/mpeg' && mp3Check.singleMpeg
-            && mp3Check.multiMpeg && mp3Check.multiSize > mp3Check.singleSize
-            && mp3Check.pcmType === 'audio/mpeg' && mp3Check.pcmMpeg && mp3Check.pcmSize > 100);
+            && mp3Check.multiMpeg && mp3Check.multiSize > mp3Check.singleSize);
         await page.close();
     }
 
-    // 18. All 6 phone-ready TTS providers (Gemini, ElevenLabs, Inworld, Deepgram, Cartesia, on-phone Kokoro).
+    // 18. Gemini-only TTS API contract: chunk splitting, speech_metadata annotations, both Flash/Lite models, and API key store.
     {
         const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-        collectErrors(page, 'books-six-providers', report.errors);
+        collectErrors(page, 'books-gemini-api-contract', report.errors);
         await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
-        const sixCheck = await page.evaluate(async wavB64 => {
+        const gemCheck = await page.evaluate(async wavB64 => {
             const requests = [];
-            const kokoroCalls = [];
             const originalFetch = window.fetch.bind(window);
-            const fakeMp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00, 0x01, 0x02]);
-            const fakeMp3B64 = btoa(String.fromCharCode(...fakeMp3));
             window.fetch = async (input, init = {}) => {
                 const url = typeof input === 'string' ? input : input.url;
                 const headers = {};
@@ -2820,102 +2898,63 @@ async function countBookRecords(page, bookId) {
                 if (url === 'https://generativelanguage.googleapis.com/v1beta/interactions') {
                     return new Response(JSON.stringify({ steps: [{ type: 'audio', mime_type: 'audio/wav', data: wavB64 }] }), { status: 200 });
                 }
-                if (url.startsWith('https://api.elevenlabs.io/v1/text-to-speech/')) {
-                    return new Response(fakeMp3.slice(), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
-                }
-                if (url === 'https://api.inworld.ai/tts/v1/voice') {
-                    return new Response(JSON.stringify({ audioContent: fakeMp3B64 }), { status: 200 });
-                }
-                if (url.startsWith('https://api.deepgram.com/v1/speak')) {
-                    return new Response(fakeMp3.slice(), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
-                }
-                if (url === 'https://api.cartesia.ai/tts/bytes') {
-                    return new Response(fakeMp3.slice(), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
-                }
                 return originalFetch(input, init);
             };
-            BooksTts.setKokoroLoader(async () => ({
-                KokoroTTS: {
-                    from_pretrained: async () => ({
-                        generate: async (chunk, opts) => {
-                            kokoroCalls.push({ chunkLen: chunk.length, voice: opts.voice, speed: opts.speed });
-                            const pcm = new Float32Array(1200);
-                            for (let i = 0; i < pcm.length; i++) pcm[i] = Math.sin(i * 0.1) * 0.4;
-                            return { audio: pcm, sampling_rate: 24000 };
-                        }
-                    })
-                }
-            }));
 
-            try {
-                const longText = 'Sentence one has clear rhythm and balanced cadence. '.repeat(45);
-                const base = { speed: 1, accent: 'british', style: 'dramatic', instructions: 'Quiet edge', speakAiAnswers: false };
-
-                const geminiRes = await BooksTts.synthesizeToMp3('Hello world.', { ...base, provider: 'gemini', model: 'gemini-3.8-flash-tts', voice: 'Kore', customVoiceId: '' }, { apiKey: 'AIza-key' });
-                const elTurbo = await BooksTts.synthesizeToMp3('Hello world.', { ...base, provider: 'elevenlabs', model: 'eleven_v4_turbo', voice: 'JBFqnCBsd6RMkjVDRZzb', customVoiceId: '' }, { apiKey: 'xi-key' });
-                const elFlash = await BooksTts.synthesizeToMp3('Hello world.', { ...base, provider: 'elevenlabs', model: 'eleven_flash_v2_5', voice: 'JBFqnCBsd6RMkjVDRZzb', customVoiceId: '' }, { apiKey: 'xi-key' });
-                const inworld2 = await BooksTts.synthesizeToMp3(longText, { ...base, provider: 'inworld', model: 'inworld-tts-2', voice: 'Edward', customVoiceId: '' }, { apiKey: 'inw-key' });
-                const inworldFlash = await BooksTts.synthesizeToMp3('Short.', { ...base, provider: 'inworld', model: 'inworld-tts-2-flash', voice: 'Edward', customVoiceId: '' }, { apiKey: 'inw-key' });
-                const deepgramRes = await BooksTts.synthesizeToMp3(longText, { ...base, provider: 'deepgram', model: 'aura-2', voice: 'aura-2-draco-en', customVoiceId: '' }, { apiKey: 'dg-key' });
-                const cartesiaRes = await BooksTts.synthesizeToMp3('Hello world.', { ...base, provider: 'cartesia', model: 'sonic-3.6', voice: '694f9389-aac1-45b6-b726-9d9369183238', customVoiceId: '', speed: 2.0 }, { apiKey: 'car-key' });
-                const kokoroRes = await BooksTts.synthesizeToMp3('Part one sentence here. '.repeat(45), { ...base, provider: 'kokoro', model: 'kokoro-82m-q8', voice: 'bm_george', customVoiceId: '', speed: 1.1 }, { apiKey: '' });
-                const kokoroBytes = new Uint8Array(await kokoroRes.blob.arrayBuffer());
-
-                return {
-                    requests,
-                    kokoroCalls,
-                    geminiConverted: geminiRes.convertedFrom,
-                    elTurboType: elTurbo.blob.type,
-                    elFlashType: elFlash.blob.type,
-                    inworld2Chunks: inworld2.chunks,
-                    inworldFlashSize: inworldFlash.blob.size,
-                    deepgramChunks: deepgramRes.chunks,
-                    cartesiaSize: cartesiaRes.blob.size,
-                    kokoroConverted: kokoroRes.convertedFrom,
-                    kokoroMpeg: kokoroBytes[0] === 0xff && (kokoroBytes[1] & 0xe0) === 0xe0
-                };
-            } finally {
-                BooksTts.setKokoroLoader(null);
-            }
+            const longText = 'Sentence one has clear rhythm and balanced cadence across the long harbor chapter. '.repeat(75);
+            const flashRes = await BooksTts.synthesizeToMp3(longText, {
+                provider: 'gemini',
+                model: 'gemini-3.8-flash-tts',
+                voice: 'Charon',
+                accent: 'australian',
+                style: 'dramatic',
+                instructions: 'Crisp pauses on dialogue.',
+                speakAiAnswers: false
+            }, { apiKey: 'AIza-flash-key' });
+            const liteRes = await BooksTts.synthesizeToMp3('Short line.', {
+                provider: 'gemini',
+                model: 'gemini-3.8-flash-lite-tts',
+                voice: 'Kore',
+                accent: 'default',
+                style: 'audiobook',
+                instructions: '',
+                speakAiAnswers: false
+            }, { apiKey: 'AIza-lite-key' });
+            const flashBytes = new Uint8Array(await flashRes.blob.arrayBuffer());
+            const auAccent = BooksTts.accentFor('australian');
+            return {
+                providerIds: BooksTts.providers().map(p => p.id),
+                auLanguageCode: auAccent.languageCode,
+                requests,
+                flashChunks: flashRes.chunks,
+                flashConverted: flashRes.convertedFrom,
+                flashMpeg: flashBytes[0] === 0xff && (flashBytes[1] & 0xe0) === 0xe0,
+                liteModel: requests[requests.length - 1]?.body?.model || ''
+            };
         }, TEST_WAV_B64);
 
-        const gemReq = sixCheck.requests.find(r => r.url.includes('generativelanguage.googleapis.com'));
-        const elTurboReq = sixCheck.requests.find(r => r.url.includes('elevenlabs.io') && r.body?.model_id === 'eleven_v4_turbo');
-        const elFlashReq = sixCheck.requests.find(r => r.url.includes('elevenlabs.io') && r.body?.model_id === 'eleven_flash_v2_5');
-        const inwReqs = sixCheck.requests.filter(r => r.url.includes('api.inworld.ai') && r.body?.modelId === 'inworld-tts-2');
-        const inwFlashReq = sixCheck.requests.find(r => r.url.includes('api.inworld.ai') && r.body?.modelId === 'inworld-tts-2-flash');
-        const dgReqs = sixCheck.requests.filter(r => r.url.includes('api.deepgram.com'));
-        const carReq = sixCheck.requests.find(r => r.url.includes('api.cartesia.ai'));
-
-        report.check('books supports all 6 phone-ready TTS providers with exact headers, splitting, tags, and local encoding',
-            gemReq?.headers['x-goog-api-key'] === 'AIza-key'
-            && gemReq?.body?.input?.[0]?.content?.[0]?.annotations?.[0]?.style.includes('British RP English accent')
-            && sixCheck.geminiConverted === 'wav'
-            && elTurboReq?.headers['xi-api-key'] === 'xi-key'
-            && elTurboReq?.url.includes('output_format=mp3_44100_128')
-            && elTurboReq?.body?.text.startsWith('[British accent;')
-            && !elFlashReq?.body?.text.startsWith('[')
-            && inwReqs.length >= 2 && inwReqs[0].headers['authorization'] === 'Basic inw-key'
-            && inwReqs[0].body?.text.startsWith('[say British accent;')
-            && !inwFlashReq?.body?.text.startsWith('[say')
-            && dgReqs.length >= 2 && dgReqs[0].headers['authorization'] === 'Token dg-key'
-            && dgReqs[0].url.includes('model=aura-2-draco-en&encoding=mp3')
-            && carReq?.headers['authorization'] === 'Bearer car-key'
-            && carReq?.headers['cartesia-version'] === '2026-08-14'
-            && carReq?.body?.voice?.id === '694f9389-aac1-45b6-b726-9d9369183238'
-            && carReq?.body?.voice?.mode === undefined
-            && carReq?.body?.generation_config?.speed === 1.5
-            && sixCheck.kokoroCalls.length >= 2
-            && sixCheck.kokoroConverted === 'pcm' && sixCheck.kokoroMpeg);
+        const flashReq = gemCheck.requests[0];
+        const flashStyle = flashReq?.body?.input?.[0]?.content?.[0]?.annotations?.[0]?.style || '';
+        report.check('books enforces Gemini-only contract with chunking, speech_metadata annotations, and WAV -> MP3 encoding',
+            gemCheck.providerIds.join(',') === 'gemini'
+            && gemCheck.auLanguageCode === 'en-AU'
+            && gemCheck.flashChunks >= 2
+            && flashReq?.headers['x-goog-api-key'] === 'AIza-flash-key'
+            && flashReq?.body?.generation_config?.speech_config?.[0]?.voice === 'Charon'
+            && flashStyle.includes('Australian English accent')
+            && flashStyle.includes('dramatic suspense')
+            && flashStyle.includes('Crisp pauses on dialogue.')
+            && !flashStyle.includes('x pace')
+            && gemCheck.flashConverted === 'wav' && gemCheck.flashMpeg
+            && gemCheck.liteModel === 'gemini-3.8-flash-lite-tts');
         await page.close();
     }
 
-    // 19. ElevenLabs accent Voice Library fetch + Gemini Voice Design creation and reload persistence.
+    // 19. Sex + Accent filtered Google Voice Library fetch + Gemini Voice Design inheriting Sex & Accent + sample capture + reload persistence.
     {
         const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
         collectErrors(page, 'books-catalog-and-design', report.errors);
         await page.addInitScript(() => {
-            localStorage.setItem('voice-wei:api-key:elevenlabs', 'xi-catalog-test');
             localStorage.setItem('voice-wei:api-key:gemini', 'AIza-design-test');
         });
         await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
@@ -2925,83 +2964,87 @@ async function countBookRecords(page, bookId) {
         await page.reload({ waitUntil: 'load' });
         await page.click('.saved-book-item[data-book-id="book-suite-toc-reader"]');
         await page.waitForSelector('#bookWorkspace:not([hidden])');
-        await page.evaluate(() => {
+        await page.evaluate(wavB64 => {
             window.__catalogUrls = [];
             window.__designedPayloads = [];
             const originalFetch = window.fetch.bind(window);
             window.fetch = async (input, init = {}) => {
                 const url = typeof input === 'string' ? input : input.url;
-                if (url === 'https://api.elevenlabs.io/v1/voices') {
+                const method = (init.method || 'GET').toUpperCase();
+                if (url.startsWith('https://generativelanguage.googleapis.com/v1beta/voices?') && method === 'GET') {
                     window.__catalogUrls.push(url);
                     return new Response(JSON.stringify({
-                        voices: [{ voice_id: 'el-acct-1', name: 'Evelyn', labels: { accent: 'british', description: 'Crisp studio read' } }]
+                        voices: [
+                            { id: 'au-male-1', display_name: 'Lachlan', language_code: 'en-AU', accent: 'Australian', gender: 'male', persona: 'Warm Sydney narrator' }
+                        ]
                     }), { status: 200 });
                 }
-                if (url.startsWith('https://api.elevenlabs.io/v1/shared-voices')) {
-                    window.__catalogUrls.push(url);
-                    return new Response(JSON.stringify({
-                        voices: [{ voice_id: 'el-scot-1', name: 'Callum', accent: 'scottish', description: 'Warm Edinburgh narrator' }]
-                    }), { status: 200 });
-                }
-                if (url === 'https://generativelanguage.googleapis.com/v1beta/voices' && (init.method || 'GET').toUpperCase() === 'POST') {
+                if (url === 'https://generativelanguage.googleapis.com/v1beta/voices' && method === 'POST') {
                     window.__designedPayloads.push(JSON.parse(String(init.body || '{}')));
                     return new Response(JSON.stringify({
-                        id: 'voices/custom-edinburgh-1',
-                        display_name: 'Edinburgh Storyteller',
-                        language_code: 'en-GB'
+                        id: 'voices/custom-au-male-1',
+                        display_name: 'Outback Historian',
+                        language_code: 'en-AU',
+                        sample_audio: { mime_type: 'audio/wav', data: wavB64 }
                     }), { status: 200 });
                 }
                 return originalFetch(input, init);
             };
-        });
+        }, TEST_WAV_B64);
 
         await page.click('#voiceConfigDetails > summary');
         await page.waitForFunction(() => Boolean(document.querySelector('#voiceConfigDetails')?.open));
-        await page.selectOption('#generatorTtsProvider', 'elevenlabs');
-        await page.selectOption('#elevenLabsAccentFilter', 'scottish');
+        await page.click('#voiceSexMaleBtn');
+        await page.selectOption('#generatorTtsAccent', 'australian');
         await page.click('#loadProviderVoicesBtn');
-        await page.waitForFunction(() => Boolean(document.querySelector('#generatorTtsVoice option[value="el-scot-1"]')));
-        await page.selectOption('#generatorTtsVoice', 'el-scot-1');
-        const elCatalogState = await page.evaluate(() => ({
-            urls: window.__catalogUrls,
-            cached: JSON.parse(localStorage.getItem('voice-wei:ebook-voices') || '{}').data?.elevenlabs?.map(v => v.id) || []
-        }));
+        await page.waitForFunction(() => Boolean(document.querySelector('#generatorTtsVoice option[value="au-male-1"]')));
 
-        await page.selectOption('#generatorTtsProvider', 'gemini');
-        await page.fill('#geminiDesignName', 'Edinburgh Storyteller');
-        await page.selectOption('#geminiDesignLang', 'en-GB');
-        await page.selectOption('#geminiDesignGender', 'female');
-        await page.fill('#geminiDesignPrompt', 'Warm Edinburgh storyteller with rhythmic clarity');
+        await page.click('#geminiVoiceDesignDetails > summary');
+        await page.fill('#geminiDesignName', 'Outback Historian');
+        await page.fill('#geminiDesignPrompt', 'Warm middle-aged Australian male historian reading calmly');
         await page.click('#createGeminiVoiceBtn');
-        await page.waitForFunction(() => /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsVoice'))?.value === 'voices/custom-edinburgh-1');
-        const designedPayload = await page.evaluate(() => window.__designedPayloads[0]);
+        await page.waitForFunction(() => /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsVoice'))?.value === 'voices/custom-au-male-1'
+            && window.booksController.voiceSamples.length === 1);
+        const designResult = await page.evaluate(() => ({
+            catalogUrls: window.__catalogUrls,
+            designedPayload: window.__designedPayloads[0],
+            voiceOptions: Array.from(document.querySelectorAll('#generatorTtsVoice option')).map(o => o.value),
+            sampleVoiceLabel: window.booksController.voiceSamples[0]?.voiceLabel || ''
+        }));
 
         await page.reload({ waitUntil: 'load' });
         await page.click('.saved-book-item[data-book-id="book-suite-toc-reader"]');
         await page.waitForSelector('#bookWorkspace:not([hidden])');
         await page.click('#voiceConfigDetails > summary');
         const persistedVoice = await page.evaluate(() => ({
-            provider: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsProvider'))?.value || '',
-            voice: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsVoice'))?.value || ''
+            voice: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsVoice'))?.value || '',
+            maleSelected: Boolean(document.querySelector('#voiceSexMaleBtn')?.classList.contains('selected')),
+            accent: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsAccent'))?.value || '',
+            sampleCount: window.booksController.voiceSamples.length
         }));
 
-        report.check('books loads accent-filtered ElevenLabs voices and persists Gemini Voice Design custom voices',
-            elCatalogState.urls.some(u => u.includes('/v1/shared-voices?language=en&accent=scottish'))
-            && elCatalogState.cached.includes('el-scot-1')
-            && designedPayload?.voice?.type === 'prompted'
-            && designedPayload?.voice?.prompted?.input.includes('Edinburgh storyteller')
-            && persistedVoice.provider === 'gemini'
-            && persistedVoice.voice === 'voices/custom-edinburgh-1');
+        report.check('books loads Sex+Accent filtered Google library voices and persists Voice Design inheriting Sex & Accent plus sample preview',
+            designResult.catalogUrls.some(u => u.includes('language_code=en-AU') && u.includes('gender=male'))
+            && designResult.voiceOptions.includes('au-male-1')
+            && !designResult.voiceOptions.includes('Kore')
+            && designResult.designedPayload?.voice?.type === 'prompted'
+            && designResult.designedPayload?.voice?.gender === 'male'
+            && designResult.designedPayload?.voice?.language_code === 'en-AU'
+            && designResult.designedPayload?.voice?.prompted?.input.includes('Australian male historian')
+            && designResult.sampleVoiceLabel.includes('Outback Historian')
+            && persistedVoice.voice === 'voices/custom-au-male-1'
+            && persistedVoice.maleSelected
+            && persistedVoice.accent === 'australian'
+            && persistedVoice.sampleCount === 1);
         await page.close();
     }
 
-    // 20. 1-Minute Voice Compare: generate for all ready options, switch passage, non-overlapping playback, and Use this.
+    // 20. Persistent 15s Sample Library: shelf & open-book access, reload survival, non-overlapping playback, Use this voice, and Delete.
     {
         const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-        collectErrors(page, 'books-voice-compare', report.errors);
+        collectErrors(page, 'books-sample-library', report.errors);
         await page.addInitScript(() => {
-            localStorage.setItem('voice-wei:api-key:gemini', 'AIza-compare-test');
-            localStorage.setItem('voice-wei:api-key:deepgram', 'dg-compare-test');
+            localStorage.setItem('voice-wei:api-key:gemini', 'AIza-sample-library-test');
         });
         await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
         await clearBooksDb(page);
@@ -3009,14 +3052,7 @@ async function countBookRecords(page, bookId) {
         await seedGeneratedBook(page);
         await page.reload({ waitUntil: 'load' });
 
-        await page.click('#openShelfVoiceCompareBtn');
-        await page.waitForFunction(() => Boolean(document.querySelector('#voiceCompareDetails')?.open));
-        const shelfSampleOnly = await page.evaluate(() => Boolean(/** @type {HTMLButtonElement | null} */ (document.querySelector('#auditionSourceChapterBtn'))?.disabled));
-
-        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
-        await page.waitForSelector('#bookWorkspace:not([hidden])');
         await page.evaluate(wavB64 => {
-            const fakeMp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x00, 0x01, 0x02]);
             const pausedState = new WeakMap();
             Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
                 configurable: true,
@@ -3031,75 +3067,97 @@ async function countBookRecords(page, bookId) {
                 pausedState.set(this, true);
                 this.dispatchEvent(new Event('pause'));
             };
+            window.__sampleReqBodies = [];
+            const originalFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (url === 'https://generativelanguage.googleapis.com/v1beta/interactions') {
+                    window.__sampleReqBodies.push(JSON.parse(String(init?.body || '{}')));
+                    return new Response(JSON.stringify({ steps: [{ type: 'audio', mime_type: 'audio/wav', data: wavB64 }] }), { status: 200 });
+                }
+                return originalFetch(input, init);
+            };
+        }, TEST_WAV_B64);
+
+        // On Bookshelf: Samples button opens Sample library; make built-in 15s Male Australian Charon sample.
+        await page.click('#openShelfSamplesBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#voiceSampleLibraryDetails')?.open));
+        const shelfSourceDisabled = await page.evaluate(() => Boolean(/** @type {HTMLButtonElement | null} */ (document.querySelector('#voiceSampleSourceBookBtn'))?.disabled));
+
+        await page.click('#openShelfVoiceBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#voiceConfigDetails')?.open));
+        await page.click('#voiceSexMaleBtn');
+        await page.selectOption('#generatorTtsAccent', 'australian');
+        await page.selectOption('#generatorTtsVoice', 'Charon');
+        await page.click('#makeVoiceSampleBtn');
+        await page.waitForFunction(() => window.booksController.voiceSamples.length === 1);
+
+        // Open book -> source defaults to Book excerpt (~15s); switch to Female British Aoede and make second sample.
+        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.click('#voiceSexFemaleBtn');
+        await page.selectOption('#generatorTtsAccent', 'british');
+        await page.selectOption('#generatorTtsVoice', 'Aoede');
+        await page.click('#makeVoiceSampleBtn');
+        await page.waitForFunction(() => window.booksController.voiceSamples.length === 2);
+
+        // Verify chapter vs library playback non-overlap.
+        await page.click('.listen-player .mp-play');
+        const bookPlayingBefore = await page.evaluate(() => !window.booksController.chapterSource?.paused);
+        const charonId = await page.evaluate(() => window.booksController.voiceSamples.find(s => s.settings.voice === 'Charon')?.id || '');
+        await page.click(`[data-sample-action="play"][data-sample-id="${charonId}"]`);
+        const overlapCheck = await page.evaluate(() => ({
+            bookSourcePaused: Boolean(window.booksController.chapterSource?.paused),
+            bookAudioPaused: /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer')).paused,
+            playingId: window.booksController.sampleLibraryPlayingId
+        }));
+
+        // Reload page -> both samples survive in IndexedDB and appear from Bookshelf or Open Book.
+        await page.reload({ waitUntil: 'load' });
+        await page.evaluate(wavB64 => {
             const originalFetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
                 const url = typeof input === 'string' ? input : input.url;
                 if (url === 'https://generativelanguage.googleapis.com/v1beta/interactions') {
                     return new Response(JSON.stringify({ steps: [{ type: 'audio', mime_type: 'audio/wav', data: wavB64 }] }), { status: 200 });
                 }
-                if (url.startsWith('https://api.deepgram.com/v1/speak')) {
-                    return new Response(fakeMp3.slice(), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
-                }
                 return originalFetch(input, init);
             };
-            BooksTts.setKokoroLoader(async () => ({
-                KokoroTTS: {
-                    from_pretrained: async () => ({
-                        generate: async () => {
-                            const pcm = new Float32Array(1200);
-                            for (let i = 0; i < pcm.length; i++) pcm[i] = Math.sin(i * 0.1) * 0.4;
-                            return { audio: pcm, sampling_rate: 24000 };
-                        }
-                    })
-                }
-            }));
         }, TEST_WAV_B64);
+        await page.waitForFunction(() => window.booksController.voiceSamples.length === 2);
+        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.click('#voiceSampleLibraryDetails > summary');
+        const loadedRows = await page.evaluate(() => document.querySelectorAll('#voiceSampleLibraryList [data-sample-row]').length);
 
-        try {
-            await page.click('#voiceConfigDetails > summary');
-            await page.click('#jumpToCompareVoicesBtn');
-            await page.waitForFunction(() => Boolean(document.querySelector('#voiceCompareDetails')?.open));
-            await page.click('#auditionSourceChapterBtn');
-            const chapterPassage = await page.evaluate(() => document.querySelector('#auditionPassageText')?.textContent || '');
-            await page.click('#auditionSourceSampleBtn');
-            const samplePassage = await page.evaluate(() => document.querySelector('#auditionPassageText')?.textContent || '');
+        // Use this voice on Charon Australian sample -> switches active Sex/Accent/Voice and raises mismatch banner.
+        await page.click(`[data-sample-action="use"][data-sample-id="${charonId}"]`);
+        const afterUse = await page.evaluate(cid => ({
+            voice: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsVoice'))?.value || '',
+            accent: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsAccent'))?.value || '',
+            maleSelected: Boolean(document.querySelector('#voiceSexMaleBtn')?.classList.contains('selected')),
+            mismatchVisible: !document.querySelector('#voiceMismatchBanner')?.hidden,
+            activeRow: Boolean(document.querySelector(`[data-sample-row="${cid}"]`)?.classList.contains('is-active-settings')),
+            libraryStopped: window.booksController.sampleLibraryPlayingId === null
+        }), charonId);
 
-            await page.click('#generateAllAuditionsBtn');
-            await page.waitForFunction(() =>
-                Boolean(document.querySelector('[data-audition-action="play"][data-audition-provider="gemini"]'))
-                && Boolean(document.querySelector('[data-audition-action="play"][data-audition-provider="deepgram"]'))
-                && Boolean(document.querySelector('[data-audition-action="play"][data-audition-provider="kokoro"]')));
+        // Delete Aoede sample -> count becomes 1 and stays 1 across reload.
+        const aoedeId = await page.evaluate(() => window.booksController.voiceSamples.find(s => s.settings.voice === 'Aoede')?.id || '');
+        await page.click(`[data-sample-action="delete"][data-sample-id="${aoedeId}"]`);
+        await page.waitForFunction(() => window.booksController.voiceSamples.length === 1);
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForFunction(() => window.booksController.voiceSamples.length === 1);
+        const countAfterDeleteReload = await page.evaluate(() => document.querySelectorAll('#voiceSampleLibraryList [data-sample-row]').length);
 
-            await page.click('.listen-player .mp-play');
-            const bookPlayingBefore = await page.evaluate(() => !window.booksController.chapterSource?.paused);
-            await page.click('[data-audition-action="play"][data-audition-provider="deepgram"]');
-            const playOverlapCheck = await page.evaluate(() => ({
-                bookSourcePaused: Boolean(window.booksController.chapterSource?.paused),
-                bookAudioPaused: /** @type {HTMLAudioElement} */ (document.querySelector('#audioPlayer')).paused,
-                auditionPlaying: window.booksController.auditionPlayingProvider
-            }));
-            await page.click('[data-audition-action="use"][data-audition-provider="deepgram"]');
-            const afterUse = await page.evaluate(() => ({
-                provider: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsProvider'))?.value || '',
-                summary: document.querySelector('#currentVoiceSummary')?.textContent || '',
-                auditionStopped: window.booksController.auditionPlayingProvider === null
-            }));
-
-            report.check('books 1-Minute Voice Compare generates ready options, avoids playback overlap, and switches voice via Use this',
-                shelfSampleOnly
-                && chapterPassage.includes('First paragraph opens the chapter')
-                && samplePassage.includes('ferry cleared the breakwater')
-                && bookPlayingBefore
-                && playOverlapCheck.bookSourcePaused
-                && playOverlapCheck.bookAudioPaused
-                && playOverlapCheck.auditionPlaying === 'deepgram'
-                && afterUse.provider === 'deepgram'
-                && afterUse.summary.includes('Aura-2')
-                && afterUse.auditionStopped);
-        } finally {
-            await page.evaluate(() => BooksTts.setKokoroLoader(null));
-            await page.close();
-        }
+        report.check('books persistent 15s Sample Library survives reloads, prevents audio overlap, restores via Use this voice, and deletes cleanly',
+            shelfSourceDisabled
+            && bookPlayingBefore
+            && overlapCheck.bookSourcePaused && overlapCheck.bookAudioPaused && overlapCheck.playingId === charonId
+            && loadedRows === 2
+            && afterUse.voice === 'Charon' && afterUse.accent === 'australian' && afterUse.maleSelected
+            && afterUse.mismatchVisible && afterUse.activeRow && afterUse.libraryStopped
+            && countAfterDeleteReload === 1);
+        await page.close();
     }
 
     // 21. Voice mismatch notice appears when settings diverge from generated audio and Regenerate chapter updates audio.
@@ -3125,7 +3183,7 @@ async function countBookRecords(page, bookId) {
             const mp3Bytes = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -3235,8 +3293,8 @@ async function countBookRecords(page, bookId) {
             return b64;
         })();
 
-        // Mobile viewport test for shelf/settings/workspace shortcuts, zero overflow, gender/accent sampling,
-        // rapid non-overlapping abort, book excerpt sample, and filtered Gemini GET /v1beta/voices.
+        // Mobile viewport test for shelf/settings/workspace shortcuts, zero overflow, Sex filter,
+        // cancellable sample generation, book excerpt 15s sample, and filtered Gemini GET /v1beta/voices.
         const page = await browser.newPage({ viewport: { width: 412, height: 915 } });
         collectErrors(page, 'books-voice-discoverability-and-accents', report.errors);
         await page.addInitScript(() => {
@@ -3274,14 +3332,23 @@ async function countBookRecords(page, bookId) {
         await page.evaluate(wavB64 => {
             window.__samplePayloads = [];
             window.__catalogUrls = [];
-            window.__firstSampleRelease = null;
-            window.__playedSampleAudios = [];
-            const origAudio = window.Audio;
-            window.Audio = class extends origAudio {
-                play() {
-                    window.__playedSampleAudios.push(window.booksController.voiceSampleVoice + ':' + window.booksController.voiceSampleAccent);
-                    return Promise.resolve();
+            window.__playedSampleIds = [];
+            const pausedState = new WeakMap();
+            Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
+                configurable: true,
+                get() { return pausedState.has(this) ? pausedState.get(this) : true; }
+            });
+            HTMLMediaElement.prototype.play = function () {
+                pausedState.set(this, false);
+                if (window.booksController.sampleLibraryPlayingId) {
+                    window.__playedSampleIds.push(window.booksController.sampleLibraryPlayingId);
                 }
+                this.dispatchEvent(new Event('play'));
+                return Promise.resolve();
+            };
+            HTMLMediaElement.prototype.pause = function () {
+                pausedState.set(this, true);
+                this.dispatchEvent(new Event('pause'));
             };
             const originalFetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
@@ -3298,10 +3365,9 @@ async function countBookRecords(page, bookId) {
                     const body = JSON.parse(String(init?.body || '{}'));
                     window.__samplePayloads.push(body);
                     const voice = body?.generation_config?.speech_config?.[0]?.voice || '';
-                    if (voice === 'Orus' && !window.__firstSampleDone) {
-                        window.__firstSampleDone = true;
-                        await new Promise((resolve, reject) => {
-                            window.__firstSampleRelease = resolve;
+                    if (voice === 'Orus' && !window.__firstSampleAborted) {
+                        window.__firstSampleAborted = true;
+                        await new Promise((_resolve, reject) => {
                             init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
                         });
                     }
@@ -3311,27 +3377,32 @@ async function countBookRecords(page, bookId) {
             };
         }, TEST_WAV_B64);
 
-        // Male gender filter shows only male voices; rapid Orus -> Puck tap aborts Orus so only Puck plays.
-        await page.click('[data-voice-gender-filter="male"]');
-        const malePills = await page.evaluate(() => Array.from(document.querySelectorAll('#voiceSampleGrid button')).map(b => b.textContent?.trim() || ''));
-        await page.click('[data-voice-sample="Orus"]');
-        await page.click('[data-voice-sample="Puck"]');
-        await page.waitForFunction(() => window.__playedSampleAudios.length === 1);
+        // Step 1: Male filters Voice dropdown to Male only; Stop cancels in-flight Orus without saving.
+        await page.click('#voiceSexMaleBtn');
+        const maleOptions = await page.evaluate(() => Array.from(document.querySelectorAll('#generatorTtsVoice option')).map(o => o.value));
+        await page.selectOption('#generatorTtsVoice', 'Orus');
+        await page.click('#makeVoiceSampleBtn');
+        await page.waitForFunction(() => !document.querySelector('#stopVoiceSampleBtn')?.hidden);
+        await page.click('#stopVoiceSampleBtn');
+        await page.waitForFunction(() => (document.querySelector('#voiceSampleStatus')?.textContent || '').includes('stopped')
+            && window.booksController.voiceSamples.length === 0);
 
-        // Book excerpt toggle + one-tap Australian accent sample.
+        // Step 2 & 3 & 5: Australian accent + Puck + Book excerpt -> Make 15s sample saves and plays.
+        await page.selectOption('#generatorTtsAccent', 'australian');
+        await page.selectOption('#generatorTtsVoice', 'Puck');
         await page.click('#voiceSampleSourceBookBtn');
-        await page.click('[data-accent-sample="australian"]');
-        await page.waitForFunction(() => window.__playedSampleAudios.length === 2);
+        await page.click('#makeVoiceSampleBtn');
+        await page.waitForFunction(() => window.booksController.voiceSamples.length === 1 && window.__playedSampleIds.length === 1);
 
-        // Filtered Gemini GET /v1beta/voices fetch.
-        await page.selectOption('#geminiCatalogLocaleFilter', 'en-AU');
-        await page.selectOption('#geminiCatalogGenderFilter', 'male');
+        // Filtered Gemini GET /v1beta/voices fetch inherits Sex (male) + Accent (en-AU).
         await page.click('#loadProviderVoicesBtn');
         await page.waitForFunction(() => Boolean(document.querySelector('#generatorTtsVoice option[value="au-male-1"]')));
 
+        await page.evaluate(installGrayTextScan);
         const mobileVoiceState = await page.evaluate(() => ({
             scrollWidth: document.documentElement.scrollWidth,
-            played: window.__playedSampleAudios,
+            grayHits: window.__scanGrayText(),
+            playedCount: window.__playedSampleIds.length,
             accentPayloadStyle: window.__samplePayloads[window.__samplePayloads.length - 1]?.input?.[0]?.content?.[0]?.annotations?.[0]?.style || '',
             accentPayloadText: window.__samplePayloads[window.__samplePayloads.length - 1]?.input?.[0]?.content?.[0]?.text || '',
             accentSelectValue: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsAccent'))?.value || '',
@@ -3339,16 +3410,15 @@ async function countBookRecords(page, bookId) {
             auOptionLabel: document.querySelector('#generatorTtsVoice option[value="au-male-1"]')?.textContent?.trim() || ''
         }));
 
-        report.check('books Voice shortcuts open across Shelf/Settings/Read on 412px mobile with gender filter, non-overlapping samples, accent grid, book excerpt, and filtered Gemini voices',
+        report.check(`books ordered mobile (412px) shortcuts, Sex filter, cancellable 15s sample, book excerpt, zero gray text, and filtered Google library work (${JSON.stringify({ grayHits: mobileVoiceState.grayHits })})`,
             shelfOpenScroll.open
             && shelfOpenScroll.scrollWidth <= 412
             && shelfOpenScroll.bookSourceDisabled
             && mobileVoiceState.scrollWidth <= 412
-            && malePills.includes('Charon (M)')
-            && !malePills.includes('Kore (F)')
-            && mobileVoiceState.played.length === 2
-            && mobileVoiceState.played[0] === 'Puck:default'
-            && mobileVoiceState.played[1] === 'Puck:australian'
+            && mobileVoiceState.grayHits.length === 0
+            && maleOptions.includes('Charon')
+            && !maleOptions.includes('Kore')
+            && mobileVoiceState.playedCount === 1
             && mobileVoiceState.accentSelectValue === 'australian'
             && mobileVoiceState.accentPayloadStyle.includes('Australian English accent')
             && mobileVoiceState.accentPayloadText.includes('First paragraph opens the chapter')
@@ -3370,7 +3440,7 @@ async function countBookRecords(page, bookId) {
             const mp3Bytes = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
             const db = await new Promise((resolve, reject) => {
-                const req = indexedDB.open('voice-wei-books', 7);
+                const req = indexedDB.open('voice-wei-books', 8);
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
@@ -3478,8 +3548,9 @@ async function countBookRecords(page, bookId) {
             };
         }, TEST_WAV_B64);
 
-        // Switch voice to Charon + Australian.
+        // Switch voice to Male Charon + Australian.
         await regenPage.click('#voiceConfigDetails > summary');
+        await regenPage.click('#voiceSexMaleBtn');
         await regenPage.selectOption('#generatorTtsVoice', 'Charon');
         await regenPage.selectOption('#generatorTtsAccent', 'australian');
         await regenPage.waitForFunction(() => !document.querySelector('#voiceMismatchBanner')?.hidden

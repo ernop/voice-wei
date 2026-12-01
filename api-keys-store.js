@@ -4,7 +4,7 @@
 // Single read/write/remove path for provider API keys in localStorage.
 //-----------------------------------------------------------------------
 
-/** @typedef {'claude' | 'openai' | 'gemini' | 'elevenlabs' | 'inworld' | 'deepgram' | 'cartesia'} ApiKeyProvider */
+/** @typedef {'claude' | 'openai' | 'gemini'} ApiKeyProvider */
 
 const ApiKeysStore = (function () {
     'use strict';
@@ -13,11 +13,7 @@ const ApiKeysStore = (function () {
     const PROVIDER_STORAGE_KEYS = Object.freeze({
         claude: StorageKeys.API_CLAUDE,
         openai: StorageKeys.API_OPENAI,
-        gemini: StorageKeys.API_GEMINI,
-        elevenlabs: StorageKeys.API_ELEVENLABS,
-        inworld: StorageKeys.API_INWORLD,
-        deepgram: StorageKeys.API_DEEPGRAM,
-        cartesia: StorageKeys.API_CARTESIA
+        gemini: StorageKeys.API_GEMINI
     });
 
     /** @param {ApiKeyProvider} provider */
