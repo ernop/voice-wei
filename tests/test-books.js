@@ -1320,8 +1320,9 @@ async function countBookRecords(page, bookId) {
             && layout.conversionCost.includes('$') && layout.tocRowCount === 2 && !layout.hasChunkUi
             && layout.playFromProgressHidden && layout.listenPlayerVisible && layout.generationBarHidden
             && layout.sourceDuration === 720 && layout.markerTicks >= 1
-            && ['Kore', 'Charon', 'Aoede', 'Puck', 'Fenrir', 'Leda', 'Orus', 'Zephyr', 'Sulafat']
+            && ['Kore (F)', 'Charon (M)', 'Aoede (F)', 'Puck (M)', 'Fenrir (M)', 'Leda (F)', 'Orus (M)', 'Zephyr (F)', 'Sulafat (F)', 'Algenib (M)', 'Schedar (M)']
                 .every(voice => layout.sampleButtons.includes(voice))
+            && layout.voiceOptions.length === 30
             && layout.sampleStatus.includes('short sample')
             && ['Previous chapter', 'Play', 'Next chapter', '-30', '+30', 'Half back', 'Half fwd']
                 .every(label => layout.controlLabels.some(text => text.startsWith(label)))
@@ -3220,7 +3221,315 @@ async function countBookRecords(page, bookId) {
             && regenCheck.count === 1
             && regenCheck.style.includes('Irish English accent')
             && regenCheck.spanAccent === 'irish');
+        // 22. Discoverability (shelf/settings/workspace shortcuts, mobile width), gender/accent sampling,
+        // non-overlapping rapid sample taps, filtered Gemini catalog, and partial/TOC/mismatch regeneration.
         await page.close();
+    }
+
+    {
+        const mp3B64 = cachedValidMp3B64 || await (async () => {
+            const tmp = await browser.newPage();
+            await tmp.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+            const b64 = await getValidMp3Base64(tmp);
+            await tmp.close();
+            return b64;
+        })();
+
+        // Mobile viewport test for shelf/settings/workspace shortcuts, zero overflow, gender/accent sampling,
+        // rapid non-overlapping abort, book excerpt sample, and filtered Gemini GET /v1beta/voices.
+        const page = await browser.newPage({ viewport: { width: 412, height: 915 } });
+        collectErrors(page, 'books-voice-discoverability-and-accents', report.errors);
+        await page.addInitScript(() => {
+            localStorage.setItem('voice-wei:api-key:gemini', 'AIza-discover-test');
+        });
+        await page.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(page);
+        await page.reload({ waitUntil: 'load' });
+        await seedGeneratedBook(page);
+        await page.reload({ waitUntil: 'load' });
+
+        await page.click('#openShelfVoiceBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#voiceConfigDetails')?.open));
+        const shelfOpenScroll = await page.evaluate(() => ({
+            open: Boolean(document.querySelector('#voiceConfigDetails')?.open),
+            scrollWidth: document.documentElement.scrollWidth,
+            bookSourceDisabled: Boolean(/** @type {HTMLButtonElement | null} */ (document.querySelector('#voiceSampleSourceBookBtn'))?.disabled)
+        }));
+        await page.click('#voiceConfigDetails > summary');
+        await page.waitForFunction(() => !document.querySelector('#voiceConfigDetails')?.open);
+
+        await page.click('#settingsBtn');
+        await page.waitForSelector('#settingsPanel:not([hidden])');
+        await page.click('#openSettingsVoiceBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#voiceConfigDetails')?.open)
+            && Boolean(document.querySelector('#settingsPanel')?.hidden));
+
+        await page.click('.saved-book-item[data-book-id="book-suite-generated"]');
+        await page.waitForSelector('#bookWorkspace:not([hidden])');
+        await page.click('#tabReadBtn');
+        await page.click('#voiceConfigDetails > summary');
+        await page.click('#openWorkspaceVoiceBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#voiceConfigDetails')?.open));
+
+        await page.evaluate(wavB64 => {
+            window.__samplePayloads = [];
+            window.__catalogUrls = [];
+            window.__firstSampleRelease = null;
+            window.__playedSampleAudios = [];
+            const origAudio = window.Audio;
+            window.Audio = class extends origAudio {
+                play() {
+                    window.__playedSampleAudios.push(window.booksController.voiceSampleVoice + ':' + window.booksController.voiceSampleAccent);
+                    return Promise.resolve();
+                }
+            };
+            const originalFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (url.startsWith('https://generativelanguage.googleapis.com/v1beta/voices?') && (init?.method || 'GET').toUpperCase() === 'GET') {
+                    window.__catalogUrls.push(url);
+                    return new Response(JSON.stringify({
+                        voices: [
+                            { id: 'au-male-1', display_name: 'Jacko', language_code: 'en-AU', accent: 'Australian', gender: 'male', persona: 'Laid-back Australian narrator' }
+                        ]
+                    }), { status: 200 });
+                }
+                if (url === 'https://generativelanguage.googleapis.com/v1beta/interactions') {
+                    const body = JSON.parse(String(init?.body || '{}'));
+                    window.__samplePayloads.push(body);
+                    const voice = body?.generation_config?.speech_config?.[0]?.voice || '';
+                    if (voice === 'Orus' && !window.__firstSampleDone) {
+                        window.__firstSampleDone = true;
+                        await new Promise((resolve, reject) => {
+                            window.__firstSampleRelease = resolve;
+                            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                        });
+                    }
+                    return new Response(JSON.stringify({ steps: [{ type: 'audio', mime_type: 'audio/wav', data: wavB64 }] }), { status: 200 });
+                }
+                return originalFetch(input, init);
+            };
+        }, TEST_WAV_B64);
+
+        // Male gender filter shows only male voices; rapid Orus -> Puck tap aborts Orus so only Puck plays.
+        await page.click('[data-voice-gender-filter="male"]');
+        const malePills = await page.evaluate(() => Array.from(document.querySelectorAll('#voiceSampleGrid button')).map(b => b.textContent?.trim() || ''));
+        await page.click('[data-voice-sample="Orus"]');
+        await page.click('[data-voice-sample="Puck"]');
+        await page.waitForFunction(() => window.__playedSampleAudios.length === 1);
+
+        // Book excerpt toggle + one-tap Australian accent sample.
+        await page.click('#voiceSampleSourceBookBtn');
+        await page.click('[data-accent-sample="australian"]');
+        await page.waitForFunction(() => window.__playedSampleAudios.length === 2);
+
+        // Filtered Gemini GET /v1beta/voices fetch.
+        await page.selectOption('#geminiCatalogLocaleFilter', 'en-AU');
+        await page.selectOption('#geminiCatalogGenderFilter', 'male');
+        await page.click('#loadProviderVoicesBtn');
+        await page.waitForFunction(() => Boolean(document.querySelector('#generatorTtsVoice option[value="au-male-1"]')));
+
+        const mobileVoiceState = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            played: window.__playedSampleAudios,
+            accentPayloadStyle: window.__samplePayloads[window.__samplePayloads.length - 1]?.input?.[0]?.content?.[0]?.annotations?.[0]?.style || '',
+            accentPayloadText: window.__samplePayloads[window.__samplePayloads.length - 1]?.input?.[0]?.content?.[0]?.text || '',
+            accentSelectValue: /** @type {HTMLSelectElement | null} */ (document.querySelector('#generatorTtsAccent'))?.value || '',
+            catalogUrls: window.__catalogUrls,
+            auOptionLabel: document.querySelector('#generatorTtsVoice option[value="au-male-1"]')?.textContent?.trim() || ''
+        }));
+
+        report.check('books Voice shortcuts open across Shelf/Settings/Read on 412px mobile with gender filter, non-overlapping samples, accent grid, book excerpt, and filtered Gemini voices',
+            shelfOpenScroll.open
+            && shelfOpenScroll.scrollWidth <= 412
+            && shelfOpenScroll.bookSourceDisabled
+            && mobileVoiceState.scrollWidth <= 412
+            && malePills.includes('Charon (M)')
+            && !malePills.includes('Kore (F)')
+            && mobileVoiceState.played.length === 2
+            && mobileVoiceState.played[0] === 'Puck:default'
+            && mobileVoiceState.played[1] === 'Puck:australian'
+            && mobileVoiceState.accentSelectValue === 'australian'
+            && mobileVoiceState.accentPayloadStyle.includes('Australian English accent')
+            && mobileVoiceState.accentPayloadText.includes('First paragraph opens the chapter')
+            && mobileVoiceState.catalogUrls.some(u => u.includes('language_code=en-AU') && u.includes('gender=male') && u.includes('page_size=200'))
+            && mobileVoiceState.auOptionLabel === 'Jacko (Australian, M)');
+        await page.close();
+
+        // Partial regeneration (Regenerate 15 min), TOC Regen, Regenerate all generated, and missing-key safety.
+        const regenPage = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+        collectErrors(regenPage, 'books-partial-and-toc-regen', report.errors);
+        await regenPage.addInitScript(() => {
+            localStorage.setItem('voice-wei:api-key:gemini', 'AIza-regen-suite');
+        });
+        await regenPage.goto(`${BASE_URL}/ebook.html`, { waitUntil: 'load' });
+        await clearBooksDb(regenPage);
+        await regenPage.reload({ waitUntil: 'load' });
+        await regenPage.evaluate(async b64 => {
+            const bin = atob(b64 || '');
+            const mp3Bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) mp3Bytes[i] = bin.charCodeAt(i);
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open('voice-wei-books', 7);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const put = (store, value) => new Promise((resolve, reject) => {
+                const tx = db.transaction(store, 'readwrite');
+                tx.objectStore(store).put(value);
+                tx.oncomplete = () => resolve(undefined);
+                tx.onerror = () => reject(tx.error);
+            });
+            const now = new Date().toISOString();
+            const oldSettings = BooksTts.normalizeSettings({});
+            const ch1Part1 = 'First span opens chapter one clearly. ';
+            const ch1Part2 = 'Second span continues chapter one steadily. ';
+            const ch1Part3 = 'Third span finishes chapter one cleanly.';
+            const ch1Text = ch1Part1 + ch1Part2 + ch1Part3;
+            const ch2Text = 'Chapter two already generated text.';
+            const ch3Text = 'Chapter three untouched text.';
+            await put('books', {
+                id: 'book-suite-partial-regen',
+                schemaVersion: 4,
+                title: 'Partial Regen Book',
+                author: 'Suite',
+                format: 'txt',
+                fileName: 'partial-regen.txt',
+                fileType: 'text/plain',
+                fileSize: 120,
+                unitCount: 3,
+                unitKind: 'chapter',
+                wordCount: 26,
+                charCount: ch1Text.length + ch2Text.length + ch3Text.length,
+                estimatedDurationSec: 3600,
+                generatedDurationSec: 3120,
+                playedDurationSec: 0,
+                createdAt: now,
+                updatedAt: now,
+                lastOpenedAt: now,
+                archivedAt: '',
+                readingUnitId: 'unit-0',
+                readingCharOffset: 0,
+                listeningUnitId: 'unit-0',
+                listeningCharOffset: 0,
+                listeningTimeSec: 0,
+                narrateWhenOpen: false
+            });
+            await put('bookFiles', { bookId: 'book-suite-partial-regen', rawFile: new Blob(['x']) });
+            await put('units', {
+                key: 'book-suite-partial-regen:unit-0', bookId: 'book-suite-partial-regen', id: 'unit-0',
+                orderIndex: 0, kind: 'chapter', title: 'Chapter 1', text: ch1Text, html: '',
+                charStart: 0, charEnd: ch1Text.length, wordCount: 18, estimatedDurationSec: 2520, markers: []
+            });
+            await put('units', {
+                key: 'book-suite-partial-regen:unit-1', bookId: 'book-suite-partial-regen', id: 'unit-1',
+                orderIndex: 1, kind: 'chapter', title: 'Chapter 2', text: ch2Text, html: '',
+                charStart: ch1Text.length, charEnd: ch1Text.length + ch2Text.length, wordCount: 5, estimatedDurationSec: 600, markers: []
+            });
+            await put('units', {
+                key: 'book-suite-partial-regen:unit-2', bookId: 'book-suite-partial-regen', id: 'unit-2',
+                orderIndex: 2, kind: 'chapter', title: 'Chapter 3', text: ch3Text, html: '',
+                charStart: ch1Text.length + ch2Text.length, charEnd: ch1Text.length + ch2Text.length + ch3Text.length, wordCount: 4, estimatedDurationSec: 600, markers: []
+            });
+            await put('audioSpans', {
+                key: 'book-suite-partial-regen:span-0', bookId: 'book-suite-partial-regen', id: 'span-0', unitId: 'unit-0',
+                charStart: 0, charEnd: ch1Part1.length, wordCount: 6, durationSec: 960, durationVerified: false,
+                audioSize: mp3Bytes.length, generatedAt: now, audioSettings: oldSettings
+            });
+            await put('spanAudio', { key: 'book-suite-partial-regen:span-0', bookId: 'book-suite-partial-regen', blob: new Blob([mp3Bytes], { type: 'audio/mpeg' }) });
+            await put('audioSpans', {
+                key: 'book-suite-partial-regen:span-1', bookId: 'book-suite-partial-regen', id: 'span-1', unitId: 'unit-0',
+                charStart: ch1Part1.length, charEnd: ch1Part1.length + ch1Part2.length, wordCount: 6, durationSec: 960, durationVerified: false,
+                audioSize: mp3Bytes.length, generatedAt: now, audioSettings: oldSettings
+            });
+            await put('spanAudio', { key: 'book-suite-partial-regen:span-1', bookId: 'book-suite-partial-regen', blob: new Blob([mp3Bytes], { type: 'audio/mpeg' }) });
+            await put('audioSpans', {
+                key: 'book-suite-partial-regen:span-2', bookId: 'book-suite-partial-regen', id: 'span-2', unitId: 'unit-0',
+                charStart: ch1Part1.length + ch1Part2.length, charEnd: ch1Text.length, wordCount: 6, durationSec: 600, durationVerified: false,
+                audioSize: mp3Bytes.length, generatedAt: now, audioSettings: oldSettings
+            });
+            await put('spanAudio', { key: 'book-suite-partial-regen:span-2', bookId: 'book-suite-partial-regen', blob: new Blob([mp3Bytes], { type: 'audio/mpeg' }) });
+            await put('audioSpans', {
+                key: 'book-suite-partial-regen:span-3', bookId: 'book-suite-partial-regen', id: 'span-3', unitId: 'unit-1',
+                charStart: 0, charEnd: ch2Text.length, wordCount: 5, durationSec: 600, durationVerified: false,
+                audioSize: mp3Bytes.length, generatedAt: now, audioSettings: oldSettings
+            });
+            await put('spanAudio', { key: 'book-suite-partial-regen:span-3', bookId: 'book-suite-partial-regen', blob: new Blob([mp3Bytes], { type: 'audio/mpeg' }) });
+            db.close();
+        }, mp3B64);
+
+        await regenPage.reload({ waitUntil: 'load' });
+        await regenPage.click('.saved-book-item[data-book-id="book-suite-partial-regen"]');
+        await regenPage.waitForSelector('#bookWorkspace:not([hidden])');
+        await regenPage.evaluate(wavB64 => {
+            window.__partialPayloads = [];
+            HTMLMediaElement.prototype.play = function () {
+                this.dispatchEvent(new Event('play'));
+                return Promise.resolve();
+            };
+            const originalFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+                const url = typeof input === 'string' ? input : input.url;
+                if (url === 'https://generativelanguage.googleapis.com/v1beta/interactions') {
+                    window.__partialPayloads.push(JSON.parse(String(init?.body || '{}')));
+                    return new Response(JSON.stringify({ steps: [{ type: 'audio', mime_type: 'audio/wav', data: wavB64 }] }), { status: 200 });
+                }
+                return originalFetch(input, init);
+            };
+        }, TEST_WAV_B64);
+
+        // Switch voice to Charon + Australian.
+        await regenPage.click('#voiceConfigDetails > summary');
+        await regenPage.selectOption('#generatorTtsVoice', 'Charon');
+        await regenPage.selectOption('#generatorTtsAccent', 'australian');
+        await regenPage.waitForFunction(() => !document.querySelector('#voiceMismatchBanner')?.hidden
+            && Boolean(document.querySelector('[data-toc-action="regenerate"][data-unit-id="unit-0"]')));
+
+        // Without API key, clicking regenerate must prompt overlay and NOT delete existing audio.
+        await regenPage.evaluate(() => localStorage.removeItem('voice-wei:api-key:gemini'));
+        await regenPage.click('#regenerate15MinBtn');
+        const noKeyGuard = await regenPage.evaluate(() => ({
+            overlayVisible: !document.querySelector('#apiKeyOverlay')?.hidden,
+            spanCount: window.booksController.audioSpans.length
+        }));
+        await regenPage.click('#closeApiKeyOverlayBtn');
+        await regenPage.evaluate(() => localStorage.setItem('voice-wei:api-key:gemini', 'AIza-regen-suite'));
+
+        // Regenerate 15 min replaces span-0 (~0.14s) + span-1 (960s) >= 900s in one contiguous synthesis call,
+        // leaving span-2 (rest of Chapter 1) and span-3 (Chapter 2) in Kore.
+        await regenPage.click('#regenerate15MinBtn');
+        await regenPage.waitForFunction(() => window.__partialPayloads.length === 1 && !window.booksController.isGenerating);
+        const after15 = await regenPage.evaluate(() => ({
+            ch1Spans: window.booksController.audioSpans.filter(s => s.unitId === 'unit-0').sort((a, b) => a.charStart - b.charStart).map(s => s.audioSettings?.voice),
+            ch2Voices: window.booksController.audioSpans.filter(s => s.unitId === 'unit-1').map(s => s.audioSettings?.voice),
+            bannerStillVisible: !document.querySelector('#voiceMismatchBanner')?.hidden
+        }));
+
+        // TOC Regen on unit-0 replaces only the remaining mismatched span-2 in Chapter 1, leaving Chapter 2 still mismatched.
+        await regenPage.click('[data-toc-action="regenerate"][data-unit-id="unit-0"]');
+        await regenPage.waitForFunction(() => window.__partialPayloads.length === 2 && !window.booksController.isGenerating);
+        const afterTocRegen = await regenPage.evaluate(() => ({
+            ch1Spans: window.booksController.audioSpans.filter(s => s.unitId === 'unit-0').sort((a, b) => a.charStart - b.charStart).map(s => s.audioSettings?.voice),
+            ch1HasRegenBtn: Boolean(document.querySelector('[data-toc-action="regenerate"][data-unit-id="unit-0"]')),
+            ch2HasRegenBtn: Boolean(document.querySelector('[data-toc-action="regenerate"][data-unit-id="unit-1"]'))
+        }));
+
+        // Regenerate all generated replaces Chapter 2 without generating untouched Chapter 3.
+        await regenPage.click('#regenerateBookBtn');
+        await regenPage.waitForFunction(() => window.__partialPayloads.length === 3 && !window.booksController.isGenerating);
+        const afterAllGenerated = await regenPage.evaluate(() => ({
+            ch2Voices: window.booksController.audioSpans.filter(s => s.unitId === 'unit-1').map(s => s.audioSettings?.voice),
+            ch3Spans: window.booksController.audioSpans.filter(s => s.unitId === 'unit-2').length,
+            bannerHidden: Boolean(document.querySelector('#voiceMismatchBanner')?.hidden)
+        }));
+
+        report.check('books partial Regenerate 15 min, TOC Regen, Regenerate all generated, and missing-key guard work without deleting/billing untouched chapters',
+            noKeyGuard.overlayVisible && noKeyGuard.spanCount === 4
+            && after15.ch1Spans.length === 2 && after15.ch1Spans[0] === 'Charon' && after15.ch1Spans[1] === 'Kore'
+            && after15.ch2Voices[0] === 'Kore' && after15.bannerStillVisible
+            && afterTocRegen.ch1Spans.every(v => v === 'Charon') && !afterTocRegen.ch1HasRegenBtn && afterTocRegen.ch2HasRegenBtn
+            && afterAllGenerated.ch2Voices[0] === 'Charon' && afterAllGenerated.ch3Spans === 0 && afterAllGenerated.bannerHidden);
+        await regenPage.close();
     }
 
     await browser.close();

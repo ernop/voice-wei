@@ -1019,8 +1019,8 @@ and read %) above four parts:
   progress bar. Books with more than 6 units also show a live filter.
 - **Independent reading and listening**: tapping a row opens that unit in
   **Read** and updates the saved reading bookmark; the row's right-hand
-  **Play**, **Generate**, or **Finish** chip controls audio without moving the
-  reader.
+  **Play**, **Generate**, **Finish**, or **Regen** (when that unit has audio
+  from a different voice/setting) chip controls audio without moving the reader.
 - **Engine-native span sizing**: each TTS engine generates contiguous
   sentence-aligned MP3 spans sized for that engine (small ~320–440 char spans
   for local Kokoro, larger ~1.4k–4.2k char spans for Gemini Flash TTS); engines
@@ -1030,19 +1030,27 @@ and read %) above four parts:
   **Whole book**, and the **Keep 1h ahead** toggle, plus estimated conversion
   cost so far. Auth, quota, rate-limit, model, network, or 3 consecutive
   failures pause remaining gaps cleanly for retry.
-- **Voice settings** (collapsible disclosure showing current summary):
+- **Voice settings** (collapsible disclosure showing current summary, opened
+  from Bookshelf **Voice**, Settings **Voice & accents**, the Listen bar
+  **Voice**, or **Contents** **Voice** across all tabs and screen widths):
   provider (`gemini`, `elevenlabs`, `inworld`, `deepgram`, `cartesia`, or local
   `kokoro`), model with reference pricing, voice selector with **Load voices from
-  API** (including ElevenLabs' English accent filter for British, Scottish, Irish,
-  Australian, Indian, American, and African accents), optional custom voice ID,
-  **Gemini Voice Design** (`POST /v1beta/voices` custom prompted voices saved
-  in this browser), narration speed stepper (`0.25x`–`4x`), accent, style, extra
-  instructions (active for prompt/tag-capable models), and clickable **Voice
-  samples** buttons that both select the clicked voice and preview a sample MP3.
+  API** (filtering Gemini `/v1beta/voices` by locale and gender or ElevenLabs by
+  English accent), optional custom voice ID, **Gemini Voice Design** (`POST
+  /v1beta/voices` custom prompted voices saved in this browser), narration speed
+  stepper (`0.25x`–`4x`), accent, style, extra instructions (active for
+  prompt/tag-capable models), gender-filtered clickable **Voice samples** (over
+  either the short built-in line or a **Book excerpt**, plus **Sample
+  current**), and one-tap **Accents** sample buttons that both select and
+  preview accents.
 - **Voice mismatch recovery**: whenever the active Voice settings differ from
   already-generated audio on an open book, an inline banner offers one-click
-  **Regenerate chapter** (clears that unit's old spans and starts fresh with
-  the new voice) or **Regenerate book**.
+  **Regenerate 15 min** (replaces only the next ~15 minutes of mismatched spans
+  from the current listening point), **Regenerate chapter** (clears that
+  unit's mismatched spans and starts fresh with the new voice), or
+  **Regenerate all generated** (replaces only already-generated mismatched
+  spans without generating untouched units), alongside per-row **Regen**
+  buttons in **Contents**.
 - **1-Minute Voice Compare** (`#openShelfVoiceCompareBtn` on the shelf and inside
   **Contents**): generates ~1-minute MP3 comparisons across every ready/keyed
   cloud provider plus optional **On-phone Kokoro** from either the open unit's

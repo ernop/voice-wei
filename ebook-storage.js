@@ -556,6 +556,23 @@ class BooksStorage {
     }
 
     /**
+     * Atomically delete specific generated audio spans + blobs by key.
+     * @param {string[]} spanKeys
+     */
+    async deleteAudioSpans(spanKeys) {
+        const keys = Array.isArray(spanKeys) ? spanKeys.filter(k => typeof k === 'string' && k) : [];
+        if (keys.length === 0) return;
+        await this.runTransaction([AUDIO_SPAN_STORE, SPAN_AUDIO_STORE], 'readwrite', tx => {
+            const spanStore = tx.objectStore(AUDIO_SPAN_STORE);
+            const audioStore = tx.objectStore(SPAN_AUDIO_STORE);
+            for (const key of keys) {
+                spanStore.delete(key);
+                audioStore.delete(key);
+            }
+        });
+    }
+
+    /**
      * Atomically clear all generated audio spans + blobs for a book without
      * rewriting rawFile in bookFiles.
      * @param {string} bookId

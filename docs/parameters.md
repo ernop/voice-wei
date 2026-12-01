@@ -432,10 +432,10 @@ retention stays best-effort or browser storage nears quota.
 |---------|---------|--------|----------|
 | provider | gemini | gemini, elevenlabs, inworld, deepgram, cartesia, kokoro | immediate for the next sample, audition, or generation batch; legacy retired OpenAI TTS configs migrate cleanly to gemini on load |
 | model | gemini-3.8-flash-tts | provider-specific (`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`, `eleven_v4_turbo`, `eleven_v4`, `eleven_flash_v2_5`, `inworld-tts-2`, `inworld-tts-2-flash`, `aura-2`, `sonic-3.6`, `sonic-3`, `kokoro-82m-q8`) | immediate for the next sample/conversion request; UI displays current provider reference pricing |
-| voice | Kore | provider catalog voices (16 curated Gemini, ElevenLabs curated + fetched/shared accents, Inworld curated + catalog, 10 Deepgram Aura-2 US/British/Australian voices, Cartesia voices, 28 local US/British Kokoro voices) plus any Gemini Voice Design voice | immediate; clicking a voice sample pill both selects that voice and synthesizes a sample MP3 |
+| voice | Kore | provider catalog voices (30 curated gender-labeled Gemini voices, ElevenLabs curated + fetched/shared accents, Inworld curated + catalog, 10 Deepgram Aura-2 US/British/Australian voices, Cartesia voices, 28 local US/British Kokoro voices) plus filtered API / Gemini Voice Design voices | immediate; clicking a voice sample pill both selects that voice and synthesizes a sample MP3 |
 | customVoiceId | empty | optional provider voice ID override | overrides `voice` when set (for clonable / shared / newly released provider voice IDs) |
 | speed | 1.0 | 0.25..4.0 in 0.1 button steps | immediate for the next sample/conversion request (clamped when a provider enforces tighter bounds, e.g. Cartesia 0.6–1.5) |
-| accent | default | default, American English, British English, Scottish English, Irish English, Australian English, Indian English, New York English, Southern US English, French-accented English, German-accented English, South African English | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts; inactive on models without instruction/tag steering |
+| accent | default | default, American English, British English, Scottish English, Irish English, Welsh English, Australian English, New Zealand English, Canadian English, Indian English, Singaporean English, New York English, Southern US English, French-accented English, German-accented English, South African English | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts; inactive on models without instruction/tag steering; clicking an accent sample pill both selects that accent and synthesizes a sample MP3 |
 | style | audiobook | audiobook narrator, neutral, dramatic suspense, warm storyteller, documentary, calm bedtime, whisper | composed into Gemini `speech_metadata.style` and ElevenLabs/Inworld inline prompts when supported by the model |
 | instructions | empty | text | appended to accent/style prompts when supported by the model |
 | speakAiAnswers | false | true / false | evaluated when each AI Research response returns (not snapshotted at send time); when enabled, the answer is read through browser-native speech synthesis; the answer's local Play/Stop button remains available either way |
@@ -455,16 +455,14 @@ Displayed reference pricing (and browser format path):
 - `kokoro-82m-q8`: Free local on-phone/browser synthesis via `kokoro-js`
   (~92 MB cached WebGPU/WASM model, no key); Float32 PCM converted in-browser to MP3.
 
-The Voice settings disclosure includes **Voice samples** buttons for available
-voices (clicking both selects the voice and generates a sample MP3 using
-current settings) and the **Compare voices (1m)** bench lets one click synthesize
+The Voice settings disclosure (reachable from Bookshelf `Voice`, Settings `Voice & accents`, the Listen bar `Voice`, and Contents `Voice`) includes **Voice samples** buttons (with All / Male / Female filter, Short sample vs Book excerpt toggle, and **Sample current**), **Accents** one-tap sample buttons for promptable models, and the **Compare voices (1m)** bench lets one click synthesize
 ~1-minute MP3 clips across every ready/keyed provider (and optionally Kokoro)
 over either the open chapter excerpt or the fixed sample passage: "It was a dark
 and stormy night. The datacenter was centrally located in the data plains of
 Torrenthia, humming along as usual, blotting out the sound of scraping from
 beneath." (extended to ~1 minute for 1-minute auditions). Changing narration
 settings on a book with already-generated audio raises the inline mismatch
-banner with **Regenerate chapter** / **Regenerate book**.
+banner with **Regenerate 15 min** / **Regenerate chapter** / **Regenerate all generated** (plus per-unit **Regen** buttons in Contents).
 
 Actions: import creates a saved book plus author-native `BookUnit` records with
 zero pre-cut audio chunks. Each row in the **Contents** table of contents opens

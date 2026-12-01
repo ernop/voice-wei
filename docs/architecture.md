@@ -825,9 +825,9 @@ loaded before it:
 
 | Module | Owns |
 |--------|------|
-| `ebook-storage.js` | `BooksStorage`, the only IndexedDB access for Books (lint-enforced), schema v7 stores, Blob-free metadata enforcement, and stored record shapes |
+| `ebook-storage.js` | `BooksStorage`, the only IndexedDB access for Books (lint-enforced), schema v7 stores, atomic `deleteAudioSpans` partial span cleanup, Blob-free metadata enforcement, and stored record shapes |
 | `ebook-parse.js` | `BooksParse`: author-native `BookUnit` builders (`buildBookUnits`, EPUB `#fragment` TOC splitting, PDF outline + `Page N` markers vs `Page 1..N`, HTML `<h1>`/`<h2>` vs `article`, TXT/Markdown/Roman vs single `book`), `snapToSentenceStart`, `extractSpanSlice`, `extractResearchWindow`, `splitParagraphsWithOffsets`, `inferChapterLabels`, `unitDisplayTerms`; pdf.js and JSZip |
-| `ebook-tts.js` | `BooksTts`: 6 phone-ready TTS providers (Gemini 3.8, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, and local on-phone `kokoro-js`), engine-native `spanBudgetFor` budgets, in-browser WAV/PCM-to-MP3 conversion (`lamejs`), `mergeMp3Blobs`, live voice catalog / Gemini Voice Design, 1-minute audition excerpts, saved settings normalization, and cost estimates |
+| `ebook-tts.js` | `BooksTts`: 6 phone-ready TTS providers (Gemini 3.8 with all 30 gender-labeled studio voices, ElevenLabs v4, Inworld TTS-2, Deepgram Aura-2, Cartesia Sonic 3.6, and local on-phone `kokoro-js`), engine-native `spanBudgetFor` budgets, in-browser WAV/PCM-to-MP3 conversion (`lamejs`), `mergeMp3Blobs`, filtered live voice catalog / Gemini Voice Design, 16 English accents, short/1-minute audition excerpts, saved settings normalization, and cost estimates |
 | `ebook-timeline.js` | `BooksTimeline` (calibrated speaking-rate calculation, non-overlapping `[0, totalSec]` unit timeline composition, buffered range mapping, `snapGapSeekChar`, `planNextGapSlice`, `computeBookTotals`) and `BookChapterSource extends MediaPlayer.Source` (continuous virtual playback over `<audio id="audioPlayer">` + next-span preload for `MediaPlayer.attach`) |
 | `ebook-research.js` | `BooksResearch`: the Ask AI request (OpenAI Responses API), reading its result, and rendering answer, sources and images |
 

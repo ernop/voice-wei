@@ -16,12 +16,15 @@
  * @property {number} costPerChar
  * @property {boolean} supportsInstructions
  *
+ * @typedef {'female' | 'male' | 'neutral'} TtsVoiceGender
+ *
  * @typedef {Object} TtsVoiceSpec
  * @property {string} id
  * @property {string} label
  * @property {string} accent
  * @property {string} description
  * @property {'curated' | 'api' | 'designed'} [source]
+ * @property {TtsVoiceGender} [gender]
  *
  * @typedef {Object} TtsSpanBudget
  * @property {number} firstChars
@@ -101,22 +104,36 @@ const TTS_PROVIDERS = [
             }
         ],
         voices: [
-            { id: 'Kore', label: 'Kore', accent: 'Promptable', description: 'Firm, clear narrator; adapts well to accent style prompts.', source: 'curated' },
-            { id: 'Charon', label: 'Charon', accent: 'Promptable', description: 'Informative, steady baritone for non-fiction and essays.', source: 'curated' },
-            { id: 'Aoede', label: 'Aoede', accent: 'Promptable', description: 'Breezy and expressive for narrative prose.', source: 'curated' },
-            { id: 'Puck', label: 'Puck', accent: 'Promptable', description: 'Upbeat and lively pacing.', source: 'curated' },
-            { id: 'Fenrir', label: 'Fenrir', accent: 'Promptable', description: 'Excitable, punchy dramatic delivery.', source: 'curated' },
-            { id: 'Leda', label: 'Leda', accent: 'Promptable', description: 'Youthful and articulate.', source: 'curated' },
-            { id: 'Orus', label: 'Orus', accent: 'Promptable', description: 'Firm and grounded.', source: 'curated' },
-            { id: 'Zephyr', label: 'Zephyr', accent: 'Promptable', description: 'Bright and open.', source: 'curated' },
-            { id: 'Sulafat', label: 'Sulafat', accent: 'Promptable', description: 'Warm, relaxed storyteller.', source: 'curated' },
-            { id: 'Achernar', label: 'Achernar', accent: 'Promptable', description: 'Soft and calm.', source: 'curated' },
-            { id: 'Achird', label: 'Achird', accent: 'Promptable', description: 'Friendly and conversational.', source: 'curated' },
-            { id: 'Sadachbia', label: 'Sadachbia', accent: 'Promptable', description: 'Lively and animated.', source: 'curated' },
-            { id: 'Laomedeia', label: 'Laomedeia', accent: 'Promptable', description: 'Upbeat and bright.', source: 'curated' },
-            { id: 'Autonoe', label: 'Autonoe', accent: 'Promptable', description: 'Crisp and clear.', source: 'curated' },
-            { id: 'Enceladus', label: 'Enceladus', accent: 'Promptable', description: 'Breathy, intimate close-mic read.', source: 'curated' },
-            { id: 'Iapetus', label: 'Iapetus', accent: 'Promptable', description: 'Calm and measured.', source: 'curated' }
+            { id: 'Kore', label: 'Kore (F)', accent: 'Promptable', gender: 'female', description: 'Firm, clear female narrator; adapts well to accent style prompts.', source: 'curated' },
+            { id: 'Charon', label: 'Charon (M)', accent: 'Promptable', gender: 'male', description: 'Informative, steady male baritone for non-fiction and essays.', source: 'curated' },
+            { id: 'Aoede', label: 'Aoede (F)', accent: 'Promptable', gender: 'female', description: 'Breezy, expressive female voice for narrative prose.', source: 'curated' },
+            { id: 'Orus', label: 'Orus (M)', accent: 'Promptable', gender: 'male', description: 'Firm, grounded male narrator.', source: 'curated' },
+            { id: 'Leda', label: 'Leda (F)', accent: 'Promptable', gender: 'female', description: 'Youthful, articulate female voice.', source: 'curated' },
+            { id: 'Puck', label: 'Puck (M)', accent: 'Promptable', gender: 'male', description: 'Upbeat, lively male pacing.', source: 'curated' },
+            { id: 'Zephyr', label: 'Zephyr (F)', accent: 'Promptable', gender: 'female', description: 'Bright, open female voice.', source: 'curated' },
+            { id: 'Fenrir', label: 'Fenrir (M)', accent: 'Promptable', gender: 'male', description: 'Excitable, punchy dramatic male delivery.', source: 'curated' },
+            { id: 'Sulafat', label: 'Sulafat (F)', accent: 'Promptable', gender: 'female', description: 'Warm, relaxed female storyteller.', source: 'curated' },
+            { id: 'Algenib', label: 'Algenib (M)', accent: 'Promptable', gender: 'male', description: 'Deep, gravelly male storyteller.', source: 'curated' },
+            { id: 'Achernar', label: 'Achernar (F)', accent: 'Promptable', gender: 'female', description: 'Soft, calm female voice.', source: 'curated' },
+            { id: 'Algieba', label: 'Algieba (M)', accent: 'Promptable', gender: 'male', description: 'Smooth, flowing male narrator.', source: 'curated' },
+            { id: 'Laomedeia', label: 'Laomedeia (F)', accent: 'Promptable', gender: 'female', description: 'Upbeat, bright female voice.', source: 'curated' },
+            { id: 'Alnilam', label: 'Alnilam (M)', accent: 'Promptable', gender: 'male', description: 'Firm, confident male narrator.', source: 'curated' },
+            { id: 'Autonoe', label: 'Autonoe (F)', accent: 'Promptable', gender: 'female', description: 'Crisp, clear female voice.', source: 'curated' },
+            { id: 'Rasalgethi', label: 'Rasalgethi (M)', accent: 'Promptable', gender: 'male', description: 'Informative documentary-style male voice.', source: 'curated' },
+            { id: 'Callirrhoe', label: 'Callirrhoe (F)', accent: 'Promptable', gender: 'female', description: 'Easy-going, conversational female narrator.', source: 'curated' },
+            { id: 'Schedar', label: 'Schedar (M)', accent: 'Promptable', gender: 'male', description: 'Even, steady-paced male narrator.', source: 'curated' },
+            { id: 'Despina', label: 'Despina (F)', accent: 'Promptable', gender: 'female', description: 'Smooth, refined female voice.', source: 'curated' },
+            { id: 'Iapetus', label: 'Iapetus (M)', accent: 'Promptable', gender: 'male', description: 'Calm, measured male voice.', source: 'curated' },
+            { id: 'Erinome', label: 'Erinome (F)', accent: 'Promptable', gender: 'female', description: 'Crisp, articulate female voice.', source: 'curated' },
+            { id: 'Enceladus', label: 'Enceladus (M)', accent: 'Promptable', gender: 'male', description: 'Breathy, intimate close-mic male read.', source: 'curated' },
+            { id: 'Gacrux', label: 'Gacrux (F)', accent: 'Promptable', gender: 'female', description: 'Mature, seasoned female narrator.', source: 'curated' },
+            { id: 'Achird', label: 'Achird (M)', accent: 'Promptable', gender: 'male', description: 'Friendly, conversational male voice.', source: 'curated' },
+            { id: 'Pulcherrima', label: 'Pulcherrima (F)', accent: 'Promptable', gender: 'female', description: 'Clear, forward-projected female voice.', source: 'curated' },
+            { id: 'Sadachbia', label: 'Sadachbia (M)', accent: 'Promptable', gender: 'male', description: 'Lively, animated male voice.', source: 'curated' },
+            { id: 'Vindemiatrix', label: 'Vindemiatrix (F)', accent: 'Promptable', gender: 'female', description: 'Gentle, unhurried female voice.', source: 'curated' },
+            { id: 'Umbriel', label: 'Umbriel (M)', accent: 'Promptable', gender: 'male', description: 'Easy-going, relaxed male narrator.', source: 'curated' },
+            { id: 'Sadaltager', label: 'Sadaltager (F)', accent: 'Promptable', gender: 'female', description: 'Knowledgeable, clear female presenter.', source: 'curated' },
+            { id: 'Zubenelgenubi', label: 'Zubenelgenubi (M)', accent: 'Promptable', gender: 'male', description: 'Casual, natural male narrator.', source: 'curated' }
         ]
     },
     {
@@ -164,15 +181,15 @@ const TTS_PROVIDERS = [
             }
         ],
         voices: [
-            { id: 'JBFqnCBsd6RMkjVDRZzb', label: 'George (British)', accent: 'British', description: 'Warm, slightly raspy British storyteller.', source: 'curated' },
-            { id: 'Xb7hH8MSUJpSbSDYk0k2', label: 'Alice (British)', accent: 'British', description: 'Clear, confident British narrator.', source: 'curated' },
-            { id: 'onwK4e9ZLuTAKqWW03F9', label: 'Daniel (British)', accent: 'British', description: 'Deep, authoritative British voice.', source: 'curated' },
-            { id: 'pFZP5JQG7iQjIQuC4Bku', label: 'Lily (British)', accent: 'British', description: 'Velvety British audiobook voice.', source: 'curated' },
-            { id: 'IKne3meq5aSn9XLyUdCD', label: 'Charlie (Australian)', accent: 'Australian', description: 'Casual, natural Australian voice.', source: 'curated' },
-            { id: 'N2lVS1w4EtoT3dr4eOWO', label: 'Callum (Transatlantic)', accent: 'Transatlantic', description: 'Intense mid-Atlantic storyteller.', source: 'curated' },
-            { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah (American)', accent: 'American', description: 'Soft, clear American narrator.', source: 'curated' },
-            { id: 'XrExE9yKIg1WjnnlVkGX', label: 'Matilda (American)', accent: 'American', description: 'Warm American audiobook voice.', source: 'curated' },
-            { id: 'TX3LPaxmHKxFdv7VOQHJ', label: 'Liam (American)', accent: 'American', description: 'Articulate, neutral American voice.', source: 'curated' }
+            { id: 'JBFqnCBsd6RMkjVDRZzb', label: 'George (British)', accent: 'British', gender: 'male', description: 'Warm, slightly raspy British storyteller.', source: 'curated' },
+            { id: 'Xb7hH8MSUJpSbSDYk0k2', label: 'Alice (British)', accent: 'British', gender: 'female', description: 'Clear, confident British narrator.', source: 'curated' },
+            { id: 'onwK4e9ZLuTAKqWW03F9', label: 'Daniel (British)', accent: 'British', gender: 'male', description: 'Deep, authoritative British voice.', source: 'curated' },
+            { id: 'pFZP5JQG7iQjIQuC4Bku', label: 'Lily (British)', accent: 'British', gender: 'female', description: 'Velvety British audiobook voice.', source: 'curated' },
+            { id: 'IKne3meq5aSn9XLyUdCD', label: 'Charlie (Australian)', accent: 'Australian', gender: 'male', description: 'Casual, natural Australian voice.', source: 'curated' },
+            { id: 'N2lVS1w4EtoT3dr4eOWO', label: 'Callum (Transatlantic)', accent: 'Transatlantic', gender: 'male', description: 'Intense mid-Atlantic storyteller.', source: 'curated' },
+            { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Sarah (American)', accent: 'American', gender: 'female', description: 'Soft, clear American narrator.', source: 'curated' },
+            { id: 'XrExE9yKIg1WjnnlVkGX', label: 'Matilda (American)', accent: 'American', gender: 'female', description: 'Warm American audiobook voice.', source: 'curated' },
+            { id: 'TX3LPaxmHKxFdv7VOQHJ', label: 'Liam (American)', accent: 'American', gender: 'male', description: 'Articulate, neutral American voice.', source: 'curated' }
         ]
     },
     {
@@ -212,14 +229,14 @@ const TTS_PROVIDERS = [
             }
         ],
         voices: [
-            { id: 'Edward', label: 'Edward', accent: 'Steerable', description: 'Measured male voice; takes [say ...] accent cues.', source: 'curated' },
-            { id: 'Sarah', label: 'Sarah', accent: 'Steerable', description: 'Warm, clear female narrator.', source: 'curated' },
-            { id: 'Ashley', label: 'Ashley', accent: 'Steerable', description: 'Expressive conversational female voice.', source: 'curated' },
-            { id: 'Dennis', label: 'Dennis', accent: 'Steerable', description: 'Steady, rich male voice.', source: 'curated' },
-            { id: 'Chloe', label: 'Chloe', accent: 'Steerable', description: 'Bright, nimble narrator.', source: 'curated' },
-            { id: 'Alex', label: 'Alex', accent: 'Steerable', description: 'Balanced, engaging narrator.', source: 'curated' },
-            { id: 'Olivia', label: 'Olivia', accent: 'Steerable', description: 'Gentle, attentive storyteller.', source: 'curated' },
-            { id: 'Marcus', label: 'Marcus', accent: 'Steerable', description: 'Deep, authoritative non-fiction voice.', source: 'curated' }
+            { id: 'Edward', label: 'Edward', accent: 'Steerable', gender: 'male', description: 'Measured male voice; takes [say ...] accent cues.', source: 'curated' },
+            { id: 'Sarah', label: 'Sarah', accent: 'Steerable', gender: 'female', description: 'Warm, clear female narrator.', source: 'curated' },
+            { id: 'Ashley', label: 'Ashley', accent: 'Steerable', gender: 'female', description: 'Expressive conversational female voice.', source: 'curated' },
+            { id: 'Dennis', label: 'Dennis', accent: 'Steerable', gender: 'male', description: 'Steady, rich male voice.', source: 'curated' },
+            { id: 'Chloe', label: 'Chloe', accent: 'Steerable', gender: 'female', description: 'Bright, nimble narrator.', source: 'curated' },
+            { id: 'Alex', label: 'Alex', accent: 'Steerable', gender: 'male', description: 'Balanced, engaging narrator.', source: 'curated' },
+            { id: 'Olivia', label: 'Olivia', accent: 'Steerable', gender: 'female', description: 'Gentle, attentive storyteller.', source: 'curated' },
+            { id: 'Marcus', label: 'Marcus', accent: 'Steerable', gender: 'male', description: 'Deep, authoritative non-fiction voice.', source: 'curated' }
         ]
     },
     {
@@ -251,16 +268,16 @@ const TTS_PROVIDERS = [
             }
         ],
         voices: [
-            { id: 'aura-2-draco-en', label: 'Draco (British)', accent: 'British', description: 'Warm, approachable British baritone.', source: 'curated' },
-            { id: 'aura-2-pandora-en', label: 'Pandora (British)', accent: 'British', description: 'Smooth, calm, melodic British narrator.', source: 'curated' },
-            { id: 'aura-2-hyperion-en', label: 'Hyperion (Australian)', accent: 'Australian', description: 'Warm, caring Australian voice.', source: 'curated' },
-            { id: 'aura-2-thalia-en', label: 'Thalia (American)', accent: 'American', description: 'Clear, energetic American voice.', source: 'curated' },
-            { id: 'aura-2-andromeda-en', label: 'Andromeda (American)', accent: 'American', description: 'Expressive, casual American voice.', source: 'curated' },
-            { id: 'aura-2-helena-en', label: 'Helena (American)', accent: 'American', description: 'Caring, natural American narrator.', source: 'curated' },
-            { id: 'aura-2-apollo-en', label: 'Apollo (American)', accent: 'American', description: 'Confident, conversational American voice.', source: 'curated' },
-            { id: 'aura-2-arcas-en', label: 'Arcas (American)', accent: 'American', description: 'Smooth, natural American voice.', source: 'curated' },
-            { id: 'aura-2-aries-en', label: 'Aries (American)', accent: 'American', description: 'Warm, authoritative American voice.', source: 'curated' },
-            { id: 'aura-2-orpheus-en', label: 'Orpheus (American)', accent: 'American', description: 'Trustworthy, clear narrator.', source: 'curated' }
+            { id: 'aura-2-draco-en', label: 'Draco (British)', accent: 'British', gender: 'male', description: 'Warm, approachable British baritone.', source: 'curated' },
+            { id: 'aura-2-pandora-en', label: 'Pandora (British)', accent: 'British', gender: 'female', description: 'Smooth, calm, melodic British narrator.', source: 'curated' },
+            { id: 'aura-2-hyperion-en', label: 'Hyperion (Australian)', accent: 'Australian', gender: 'male', description: 'Warm, caring Australian voice.', source: 'curated' },
+            { id: 'aura-2-thalia-en', label: 'Thalia (American)', accent: 'American', gender: 'female', description: 'Clear, energetic American voice.', source: 'curated' },
+            { id: 'aura-2-andromeda-en', label: 'Andromeda (American)', accent: 'American', gender: 'female', description: 'Expressive, casual American voice.', source: 'curated' },
+            { id: 'aura-2-helena-en', label: 'Helena (American)', accent: 'American', gender: 'female', description: 'Caring, natural American narrator.', source: 'curated' },
+            { id: 'aura-2-apollo-en', label: 'Apollo (American)', accent: 'American', gender: 'male', description: 'Confident, conversational American voice.', source: 'curated' },
+            { id: 'aura-2-arcas-en', label: 'Arcas (American)', accent: 'American', gender: 'male', description: 'Smooth, natural American voice.', source: 'curated' },
+            { id: 'aura-2-aries-en', label: 'Aries (American)', accent: 'American', gender: 'male', description: 'Warm, authoritative American voice.', source: 'curated' },
+            { id: 'aura-2-orpheus-en', label: 'Orpheus (American)', accent: 'American', gender: 'male', description: 'Trustworthy, clear narrator.', source: 'curated' }
         ]
     },
     {
@@ -300,9 +317,9 @@ const TTS_PROVIDERS = [
             }
         ],
         voices: [
-            { id: '694f9389-aac1-45b6-b726-9d9369183238', label: 'Classy British Man', accent: 'British', description: 'Poised British narrator.', source: 'curated' },
-            { id: 'f146dcec-e481-45be-8ad2-96e1e40e7f32', label: 'Reading Man (American)', accent: 'American', description: 'Steady audiobook narrator.', source: 'curated' },
-            { id: 'a0e99841-438c-4a64-b679-ae501e7d6091', label: 'Barbershop Man (American)', accent: 'American', description: 'Warm, friendly baritone.', source: 'curated' }
+            { id: '694f9389-aac1-45b6-b726-9d9369183238', label: 'Classy British Man', accent: 'British', gender: 'male', description: 'Poised British narrator.', source: 'curated' },
+            { id: 'f146dcec-e481-45be-8ad2-96e1e40e7f32', label: 'Reading Man (American)', accent: 'American', gender: 'male', description: 'Steady audiobook narrator.', source: 'curated' },
+            { id: 'a0e99841-438c-4a64-b679-ae501e7d6091', label: 'Barbershop Man (American)', accent: 'American', gender: 'male', description: 'Warm, friendly baritone.', source: 'curated' }
         ]
     },
     {
@@ -334,51 +351,55 @@ const TTS_PROVIDERS = [
             }
         ],
         voices: [
-            { id: 'bm_george', label: 'George (British M)', accent: 'British', description: 'Clear British male audiobook voice.', source: 'curated' },
-            { id: 'bf_emma', label: 'Emma (British F)', accent: 'British', description: 'Natural British female narrator.', source: 'curated' },
-            { id: 'bf_isabella', label: 'Isabella (British F)', accent: 'British', description: 'Warm British female voice.', source: 'curated' },
-            { id: 'bm_fable', label: 'Fable (British M)', accent: 'British', description: 'Expressive British storyteller.', source: 'curated' },
-            { id: 'bm_daniel', label: 'Daniel (British M)', accent: 'British', description: 'Measured British male voice.', source: 'curated' },
-            { id: 'bm_lewis', label: 'Lewis (British M)', accent: 'British', description: 'Crisp British male voice.', source: 'curated' },
-            { id: 'bf_alice', label: 'Alice (British F)', accent: 'British', description: 'Bright British female voice.', source: 'curated' },
-            { id: 'bf_lily', label: 'Lily (British F)', accent: 'British', description: 'Gentle British female voice.', source: 'curated' },
-            { id: 'af_heart', label: 'Heart (American F)', accent: 'American', description: 'Kokoro flagship American female voice.', source: 'curated' },
-            { id: 'af_bella', label: 'Bella (American F)', accent: 'American', description: 'Top-rated warm American female voice.', source: 'curated' },
-            { id: 'af_sarah', label: 'Sarah (American F)', accent: 'American', description: 'Calm, even American narrator.', source: 'curated' },
-            { id: 'af_nicole', label: 'Nicole (American F)', accent: 'American', description: 'Intimate, close-mic narrator.', source: 'curated' },
-            { id: 'af_nova', label: 'Nova (American F)', accent: 'American', description: 'Friendly American female voice.', source: 'curated' },
-            { id: 'af_sky', label: 'Sky (American F)', accent: 'American', description: 'Light, crisp American voice.', source: 'curated' },
-            { id: 'af_aoede', label: 'Aoede (American F)', accent: 'American', description: 'Balanced American female voice.', source: 'curated' },
-            { id: 'af_alloy', label: 'Alloy (American F)', accent: 'American', description: 'Neutral American female voice.', source: 'curated' },
-            { id: 'af_jessica', label: 'Jessica (American F)', accent: 'American', description: 'Conversational American voice.', source: 'curated' },
-            { id: 'af_kore', label: 'Kore (American F)', accent: 'American', description: 'Clear American female voice.', source: 'curated' },
-            { id: 'af_river', label: 'River (American F)', accent: 'American', description: 'Soft American female voice.', source: 'curated' },
-            { id: 'am_michael', label: 'Michael (American M)', accent: 'American', description: 'Steady, natural American baritone.', source: 'curated' },
-            { id: 'am_fenrir', label: 'Fenrir (American M)', accent: 'American', description: 'Rich American male voice.', source: 'curated' },
-            { id: 'am_puck', label: 'Puck (American M)', accent: 'American', description: 'Energetic American male voice.', source: 'curated' },
-            { id: 'am_adam', label: 'Adam (American M)', accent: 'American', description: 'Classic American male narrator.', source: 'curated' },
-            { id: 'am_echo', label: 'Echo (American M)', accent: 'American', description: 'Articulate American male voice.', source: 'curated' },
-            { id: 'am_eric', label: 'Eric (American M)', accent: 'American', description: 'Casual American male voice.', source: 'curated' },
-            { id: 'am_liam', label: 'Liam (American M)', accent: 'American', description: 'Modern American male voice.', source: 'curated' },
-            { id: 'am_onyx', label: 'Onyx (American M)', accent: 'American', description: 'Deep American male voice.', source: 'curated' },
-            { id: 'am_santa', label: 'Santa (American M)', accent: 'American', description: 'Jovial deep storyteller voice.', source: 'curated' }
+            { id: 'bm_george', label: 'George (British M)', accent: 'British', gender: 'male', description: 'Clear British male audiobook voice.', source: 'curated' },
+            { id: 'bf_emma', label: 'Emma (British F)', accent: 'British', gender: 'female', description: 'Natural British female narrator.', source: 'curated' },
+            { id: 'bf_isabella', label: 'Isabella (British F)', accent: 'British', gender: 'female', description: 'Warm British female voice.', source: 'curated' },
+            { id: 'bm_fable', label: 'Fable (British M)', accent: 'British', gender: 'male', description: 'Expressive British storyteller.', source: 'curated' },
+            { id: 'bm_daniel', label: 'Daniel (British M)', accent: 'British', gender: 'male', description: 'Measured British male voice.', source: 'curated' },
+            { id: 'bm_lewis', label: 'Lewis (British M)', accent: 'British', gender: 'male', description: 'Crisp British male voice.', source: 'curated' },
+            { id: 'bf_alice', label: 'Alice (British F)', accent: 'British', gender: 'female', description: 'Bright British female voice.', source: 'curated' },
+            { id: 'bf_lily', label: 'Lily (British F)', accent: 'British', gender: 'female', description: 'Gentle British female voice.', source: 'curated' },
+            { id: 'af_heart', label: 'Heart (American F)', accent: 'American', gender: 'female', description: 'Kokoro flagship American female voice.', source: 'curated' },
+            { id: 'af_bella', label: 'Bella (American F)', accent: 'American', gender: 'female', description: 'Top-rated warm American female voice.', source: 'curated' },
+            { id: 'af_sarah', label: 'Sarah (American F)', accent: 'American', gender: 'female', description: 'Calm, even American narrator.', source: 'curated' },
+            { id: 'af_nicole', label: 'Nicole (American F)', accent: 'American', gender: 'female', description: 'Intimate, close-mic narrator.', source: 'curated' },
+            { id: 'af_nova', label: 'Nova (American F)', accent: 'American', gender: 'female', description: 'Friendly American female voice.', source: 'curated' },
+            { id: 'af_sky', label: 'Sky (American F)', accent: 'American', gender: 'female', description: 'Light, crisp American voice.', source: 'curated' },
+            { id: 'af_aoede', label: 'Aoede (American F)', accent: 'American', gender: 'female', description: 'Balanced American female voice.', source: 'curated' },
+            { id: 'af_alloy', label: 'Alloy (American F)', accent: 'American', gender: 'female', description: 'Neutral American female voice.', source: 'curated' },
+            { id: 'af_jessica', label: 'Jessica (American F)', accent: 'American', gender: 'female', description: 'Conversational American voice.', source: 'curated' },
+            { id: 'af_kore', label: 'Kore (American F)', accent: 'American', gender: 'female', description: 'Clear American female voice.', source: 'curated' },
+            { id: 'af_river', label: 'River (American F)', accent: 'American', gender: 'female', description: 'Soft American female voice.', source: 'curated' },
+            { id: 'am_michael', label: 'Michael (American M)', accent: 'American', gender: 'male', description: 'Steady, natural American baritone.', source: 'curated' },
+            { id: 'am_fenrir', label: 'Fenrir (American M)', accent: 'American', gender: 'male', description: 'Rich American male voice.', source: 'curated' },
+            { id: 'am_puck', label: 'Puck (American M)', accent: 'American', gender: 'male', description: 'Energetic American male voice.', source: 'curated' },
+            { id: 'am_adam', label: 'Adam (American M)', accent: 'American', gender: 'male', description: 'Classic American male narrator.', source: 'curated' },
+            { id: 'am_echo', label: 'Echo (American M)', accent: 'American', gender: 'male', description: 'Articulate American male voice.', source: 'curated' },
+            { id: 'am_eric', label: 'Eric (American M)', accent: 'American', gender: 'male', description: 'Casual American male voice.', source: 'curated' },
+            { id: 'am_liam', label: 'Liam (American M)', accent: 'American', gender: 'male', description: 'Modern American male voice.', source: 'curated' },
+            { id: 'am_onyx', label: 'Onyx (American M)', accent: 'American', gender: 'male', description: 'Deep American male voice.', source: 'curated' },
+            { id: 'am_santa', label: 'Santa (American M)', accent: 'American', gender: 'male', description: 'Jovial deep storyteller voice.', source: 'curated' }
         ]
     }
 ];
 
 const TTS_ACCENTS = [
-    { id: 'default', label: 'Default', instruction: '', promptTag: '' },
-    { id: 'american', label: 'American English', instruction: 'Use a natural American English accent.', promptTag: 'American accent' },
-    { id: 'british', label: 'British English', instruction: 'Use a natural British RP English accent.', promptTag: 'British accent' },
-    { id: 'scottish', label: 'Scottish English', instruction: 'Use a natural Scottish English accent.', promptTag: 'Scottish accent' },
-    { id: 'irish', label: 'Irish English', instruction: 'Use a natural Irish English accent.', promptTag: 'Irish accent' },
-    { id: 'australian', label: 'Australian English', instruction: 'Use a natural Australian English accent.', promptTag: 'Australian accent' },
-    { id: 'indian', label: 'Indian English', instruction: 'Use a natural Indian English accent.', promptTag: 'Indian English accent' },
-    { id: 'new-york', label: 'New York English', instruction: 'Use a light New York English accent.', promptTag: 'New York accent' },
-    { id: 'southern-us', label: 'Southern US English', instruction: 'Use a light Southern US English accent.', promptTag: 'Southern US accent' },
-    { id: 'french-english', label: 'French-accented English', instruction: 'Speak English with a gentle French accent.', promptTag: 'French accent' },
-    { id: 'german-english', label: 'German-accented English', instruction: 'Speak English with a gentle German accent.', promptTag: 'German accent' },
-    { id: 'south-african', label: 'South African English', instruction: 'Use a natural South African English accent.', promptTag: 'South African accent' }
+    { id: 'default', label: 'Default', shortLabel: 'Default', instruction: '', promptTag: '' },
+    { id: 'american', label: 'American English', shortLabel: 'American', instruction: 'Use a natural American English accent.', promptTag: 'American accent' },
+    { id: 'british', label: 'British English', shortLabel: 'British', instruction: 'Use a natural British RP English accent.', promptTag: 'British accent' },
+    { id: 'scottish', label: 'Scottish English', shortLabel: 'Scottish', instruction: 'Use a natural Scottish English accent.', promptTag: 'Scottish accent' },
+    { id: 'irish', label: 'Irish English', shortLabel: 'Irish', instruction: 'Use a natural Irish English accent.', promptTag: 'Irish accent' },
+    { id: 'welsh', label: 'Welsh English', shortLabel: 'Welsh', instruction: 'Use a natural Welsh English accent.', promptTag: 'Welsh accent' },
+    { id: 'australian', label: 'Australian English', shortLabel: 'Australian', instruction: 'Use a natural Australian English accent.', promptTag: 'Australian accent' },
+    { id: 'new-zealand', label: 'New Zealand English', shortLabel: 'New Zealand', instruction: 'Use a natural New Zealand English accent.', promptTag: 'New Zealand accent' },
+    { id: 'canadian', label: 'Canadian English', shortLabel: 'Canadian', instruction: 'Use a natural Canadian English accent.', promptTag: 'Canadian accent' },
+    { id: 'indian', label: 'Indian English', shortLabel: 'Indian', instruction: 'Use a natural Indian English accent.', promptTag: 'Indian English accent' },
+    { id: 'singaporean', label: 'Singaporean English', shortLabel: 'Singaporean', instruction: 'Use a natural Singaporean English accent.', promptTag: 'Singaporean accent' },
+    { id: 'new-york', label: 'New York English', shortLabel: 'New York', instruction: 'Use a light New York English accent.', promptTag: 'New York accent' },
+    { id: 'southern-us', label: 'Southern US English', shortLabel: 'Southern US', instruction: 'Use a light Southern US English accent.', promptTag: 'Southern US accent' },
+    { id: 'french-english', label: 'French-accented English', shortLabel: 'French', instruction: 'Speak English with a gentle French accent.', promptTag: 'French accent' },
+    { id: 'german-english', label: 'German-accented English', shortLabel: 'German', instruction: 'Speak English with a gentle German accent.', promptTag: 'German accent' },
+    { id: 'south-african', label: 'South African English', shortLabel: 'South African', instruction: 'Use a natural South African English accent.', promptTag: 'South African accent' }
 ];
 
 const TTS_STYLES = [
@@ -670,6 +691,32 @@ const BooksTts = (function () {
         const rawSlice = words.slice(0, targetWords).join(' ').slice(0, maxChars);
         const sentenceEnd = Math.max(rawSlice.lastIndexOf('. '), rawSlice.lastIndexOf('? '), rawSlice.lastIndexOf('! '));
         if (sentenceEnd >= Math.floor(rawSlice.length * 0.45)) {
+            return rawSlice.slice(0, sentenceEnd + 1).trim();
+        }
+        const lastSpace = rawSlice.lastIndexOf(' ');
+        const trimmed = (lastSpace > 40 ? rawSlice.slice(0, lastSpace) : rawSlice).trim();
+        return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+    }
+
+    /**
+     * Pick a short ~180–260 character sample snippet near `startChar`, falling
+     * back to VOICE_SAMPLE_TEXT only when no readable text exists.
+     * @param {string} text
+     * @param {number} [startChar]
+     */
+    function extractSampleExcerpt(text, startChar = 0) {
+        if (typeof text !== 'string' || !text.trim()) return VOICE_SAMPLE_TEXT;
+        const safeStart = Math.max(0, Math.min(text.length, Math.floor(Number(startChar) || 0)));
+        let windowText = text.slice(safeStart, safeStart + 600).replace(/\s+/g, ' ').trim();
+        if (!windowText) {
+            windowText = text.slice(0, 600).replace(/\s+/g, ' ').trim();
+        }
+        if (!windowText) return VOICE_SAMPLE_TEXT;
+        const maxChars = 250;
+        if (windowText.length <= maxChars) return windowText;
+        const rawSlice = windowText.slice(0, maxChars);
+        const sentenceEnd = Math.max(rawSlice.lastIndexOf('. '), rawSlice.lastIndexOf('? '), rawSlice.lastIndexOf('! '));
+        if (sentenceEnd >= 90) {
             return rawSlice.slice(0, sentenceEnd + 1).trim();
         }
         const lastSpace = rawSlice.lastIndexOf(' ');
@@ -1314,12 +1361,19 @@ const BooksTts = (function () {
         };
     }
 
+    /** @param {string | null | undefined} value @returns {TtsVoiceGender | undefined} */
+    function normalizeVoiceGender(value) {
+        const clean = typeof value === 'string' ? value.trim().toLowerCase() : '';
+        if (clean === 'male' || clean === 'female' || clean === 'neutral') return clean;
+        return undefined;
+    }
+
     /**
-     * Fetch a provider's live voice catalog (plus ElevenLabs accent-filtered
-     * Voice Library matches when accentFilter is given).
+     * Fetch a provider's live voice catalog (plus Gemini locale/gender/accent
+     * filters and ElevenLabs accent-filtered Voice Library matches).
      * @param {TtsProviderId} providerId
      * @param {string} apiKey
-     * @param {{ accentFilter?: string, signal?: AbortSignal | null }} [options]
+     * @param {{ accentFilter?: string, languageCode?: string, genderFilter?: string, signal?: AbortSignal | null }} [options]
      * @returns {Promise<TtsVoiceSpec[]>}
      */
     async function fetchProviderVoices(providerId, apiKey, options = {}) {
@@ -1341,7 +1395,16 @@ const BooksTts = (function () {
         };
 
         if (providerId === 'gemini') {
-            const response = await fetch('https://generativelanguage.googleapis.com/v1beta/voices', {
+            const params = new URLSearchParams();
+            params.set('page_size', '200');
+            const languageCode = typeof options.languageCode === 'string' ? options.languageCode.trim() : '';
+            const accentFilter = typeof options.accentFilter === 'string' ? options.accentFilter.trim() : '';
+            const genderFilter = normalizeVoiceGender(options.genderFilter);
+            if (languageCode) params.append('language_code', languageCode);
+            if (accentFilter) params.append('accent', accentFilter);
+            if (genderFilter) params.append('gender', genderFilter);
+
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/voices?${params.toString()}`, {
                 method: 'GET',
                 headers: { 'x-goog-api-key': cleanKey },
                 signal: options.signal || undefined
@@ -1351,15 +1414,28 @@ const BooksTts = (function () {
             for (const item of data?.voices || []) {
                 const id = item?.id || item?.name;
                 if (!id) continue;
-                const display = item.display_name || item.displayName || id;
-                const accent = item.language_code || item.languageCode || 'API';
-                const desc = item.prompted?.input || item.description || item.gender || 'Gemini voice';
+                const display = String(item.display_name || item.displayName || id);
+                const gender = normalizeVoiceGender(item.gender);
+                const genderTag = gender === 'male' ? 'M' : (gender === 'female' ? 'F' : '');
+                const locale = String(item.language_code || item.languageCode || '').trim();
+                const accentName = String(item.accent || '').trim();
+                const accent = accentName || locale || 'API';
+                const meta = [accent, genderTag].filter(Boolean).join(', ');
+                const descParts = [
+                    item.prompted?.input,
+                    item.description,
+                    item.persona,
+                    item.pitch ? `${item.pitch} pitch` : '',
+                    locale && locale !== accent ? locale : ''
+                ].filter(v => typeof v === 'string' && v.trim());
+                const source = String(item.type || '').toLowerCase() === 'prompted' ? 'designed' : 'api';
                 addVoice({
                     id: String(id),
-                    label: `${display} (${accent})`,
-                    accent: String(accent),
-                    description: String(desc),
-                    source: 'api'
+                    label: meta ? `${display} (${meta})` : display,
+                    accent,
+                    ...(gender ? { gender } : {}),
+                    description: descParts.join(' · ') || 'Gemini voice',
+                    source
                 });
             }
             return collected;
@@ -1376,11 +1452,13 @@ const BooksTts = (function () {
             for (const item of ownData?.voices || []) {
                 if (!item?.voice_id) continue;
                 const accent = item.labels?.accent || item.category || 'Account';
+                const gender = normalizeVoiceGender(item.labels?.gender);
                 const desc = item.labels?.description || item.description || item.labels?.gender || 'Account voice';
                 addVoice({
                     id: String(item.voice_id),
                     label: `${item.name || item.voice_id} (${accent})`,
                     accent: String(accent),
+                    ...(gender ? { gender } : {}),
                     description: String(desc),
                     source: 'api'
                 });
@@ -1400,11 +1478,13 @@ const BooksTts = (function () {
                 for (const item of sharedData?.voices || []) {
                     if (!item?.voice_id) continue;
                     const accent = item.accent || accentFilter;
+                    const gender = normalizeVoiceGender(item.gender);
                     const desc = item.description || item.descriptive || 'Shared library voice';
                     addVoice({
                         id: String(item.voice_id),
                         label: `${item.name || item.voice_id} (${accent})`,
                         accent: String(accent),
+                        ...(gender ? { gender } : {}),
                         description: String(desc),
                         source: 'api'
                     });
@@ -1509,10 +1589,13 @@ const BooksTts = (function () {
         if (typeof id !== 'string' || !id) {
             throw new Error('Gemini Voice Design did not return a voice ID');
         }
+        const parsedGender = normalizeVoiceGender(gender);
+        const genderTag = parsedGender === 'male' ? 'M' : (parsedGender === 'female' ? 'F' : '');
         return {
             id,
-            label: `${displayName} (${languageCode})`,
+            label: genderTag ? `${displayName} (${languageCode}, ${genderTag})` : `${displayName} (${languageCode})`,
             accent: languageCode,
+            ...(parsedGender ? { gender: parsedGender } : {}),
             description: prompt,
             source: 'designed'
         };
@@ -1561,6 +1644,7 @@ const BooksTts = (function () {
         estimateSpansCost,
         mergeMp3Blobs,
         extractOneMinuteExcerpt,
+        extractSampleExcerpt,
         splitForProvider,
         parseWavPcm16,
         encodePcm16ToMp3Blob,
