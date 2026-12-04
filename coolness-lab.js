@@ -468,6 +468,10 @@ const CoolnessLab = (function () {
         saveState();
         renderTable();
         renderFeatured();
+        window.Telemetry?.record('wording.score', {
+            count: words.length,
+            firstWord: words[0]
+        });
     }
 
     function clearTriedWords() {
@@ -525,6 +529,7 @@ const CoolnessLab = (function () {
         const expandBy = Number(expandSelect ? expandSelect.value : 0);
         saveState();
         if (runBtn) runBtn.disabled = true;
+        const startedAt = performance.now();
         try {
             await ensureRealWords();
             let expandedA = [];
@@ -561,8 +566,22 @@ const CoolnessLab = (function () {
             el('combineStatus')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
             await logCombineBatch();
             await appendLogCount();
+            window.Telemetry?.record('wording.combine', {
+                ok: true,
+                expandBy,
+                resultCount: combineResults.length,
+                droppedReal: combineDroppedReal,
+                ms: Math.round(performance.now() - startedAt)
+            });
         } catch (error) {
-            combineStatus(error instanceof Error ? error.message : String(error));
+            const msg = error instanceof Error ? error.message : String(error);
+            window.Telemetry?.record('wording.combine', {
+                ok: false,
+                expandBy,
+                ms: Math.round(performance.now() - startedAt),
+                error: msg
+            });
+            combineStatus(msg);
             el('combineStatus')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         } finally {
             if (runBtn) runBtn.disabled = false;
@@ -663,6 +682,7 @@ const CoolnessLab = (function () {
 
     async function exportDeviceLog() {
         const text = await CoolnessCombine.exportJsonl();
+        window.Telemetry?.record('wording.export', { bytes: text.length });
         const blob = new Blob([text], { type: 'application/jsonl' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);

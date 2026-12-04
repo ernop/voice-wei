@@ -379,6 +379,12 @@
         if (state.running) return;
         state.running = true;
         state.stopRequested = false;
+        window.Telemetry?.record('intervals.pattern.start', {
+            level: state.selectedLevel,
+            scale: state.scale,
+            root: state.root,
+            lengthMs: state.lengthMs
+        });
 
         await MediaSessionCore.activate();
         await PianoCore.ensureStarted();
@@ -448,6 +454,9 @@
     }
 
     function stopLoop() {
+        if (state.running) {
+            window.Telemetry?.record('intervals.pattern.stop');
+        }
         state.stopRequested = true;
         state.running = false;
         VoiceOutput.stop();

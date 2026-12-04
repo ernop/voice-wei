@@ -267,6 +267,7 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `media-player.js` + `media-player.css` | The Books listening player: transport, notched seek scale, keys, speed, volume, and the Media Session on Books | yes (tests/test-media-player.js) |
 | `fuseki-stats.js` | The usage-statistics client (vendored from fuseki4_ai, never edited here): player and session numbers, active time, pings to the page's own server | yes (tests/test-usage-stats.js; FusekiStats calls only inside try) |
 | `usage-stats.js` | The client's one "in use without input" check, composed from the sound and microphone owners | - |
+| `telemetry.js` | Flat asynchronous client telemetry: auto-captures page open/hide, delegated UI clicks/changes, `dev-error-monitor.js` runtime errors, and per-tool goal/failure outcomes; batches to `proxy.php?telemetry=1` | yes (never blocks/throws; scrubs secrets; lazy `SettingsStore` client id; HTTPS or opt-in send only) |
 
 ### The shared media player
 
@@ -749,6 +750,7 @@ Failures always log to the console as `[voice-wei persistence] ...`.
 | `PRACTICE_PROGRESS` | Scored take history (cap 1000) |
 | `API_*` | API keys (`API_CLAUDE`, `API_OPENAI`, `API_GEMINI`, `API_ELEVENLABS`, `API_INWORLD`, `API_DEEPGRAM`, `API_CARTESIA` via `api-keys-store.js`) |
 | `PANEL_*` | Pitch test panel options per page |
+| `TELEMETRY_CLIENT_ID` | Persistent random 16-hex browser identifier for telemetry correlation |
 
 Legacy unprefixed keys are listed in `LegacyStorageKeys` and migrated on
 first read.
@@ -761,7 +763,9 @@ Log is DOM-only. The shared media player keeps its own `media-player:` keys
 them on every site that uses it; Books turns off its remembered positions.
 The statistics client keeps its random player number under
 `fuseki-stats-player`, outside `storage-keys.js` for the same reason (see
-Usage statistics). The Music Log is persisted in its dedicated IndexedDB as
+Telemetry and usage statistics). `telemetry.js` uses `StorageKeys.TELEMETRY_CLIENT_ID`
+lazily through `SettingsStore` when loaded (falling back to session id on pages
+without `SettingsStore`). The Music Log is persisted in its dedicated IndexedDB as
 described under Music player durable history.
 
 Scored practice persists via `progress-store.js` → `PRACTICE_PROGRESS`.
@@ -872,10 +876,11 @@ flag is set, so narration interrupted by a closed or frozen tab resumes at the
 next opening rather than leaving a silent gap in the car. The link sets the flag
 when the page's estimated duration is at most `LINKED_PAGE_NARRATION_MAX_SECONDS`
 (3 hours), the most a link anyone can craft may spend on the owner's key;
-deleting the book's audio clears it. There is still no account identity or
-server-side audit trail; the site's usage statistics count Books only as active
-time cleanly via `!media.paused` on `<audio id="audioPlayer">` (see Usage
-statistics). Provider API keys, cached catalog voices, and TTS settings use
+deleting the book's audio clears it. Like every tool page, Books records
+interaction, import, TTS batch, playback, AI research, and storage-error
+events asynchronously through `telemetry.js`, while summary usage statistics
+count Books active time cleanly via `!media.paused` on `<audio id="audioPlayer">`
+(see Telemetry and usage statistics). Provider API keys, cached catalog voices, and TTS settings use
 `api-keys-store.js`, `StorageKeys.EBOOK_VOICES`, and
 `StorageKeys.EBOOK_SETTINGS`. The visible Log panel is DOM state only and is
 lost on refresh/navigation.
@@ -1250,14 +1255,17 @@ gone. The dividing test: if the alternative exists because an outside service
 might fail, it is resilience; if it exists because we were unsure our own code
 would work, it is a fallback and must be collapsed to one correct path.
 
-The one deliberate silent catch is the statistics boundary (Usage statistics,
-next).
+The one deliberate silent catch boundary is statistics and telemetry (Telemetry
+and usage statistics, next).
 
-## Usage statistics
+## Telemetry and usage statistics
 
-What is sent, when, and why is the owner's decision in
-[product-goals.md](product-goals.md), "Usage statistics"; the host side is in
-[hosting-contract.md](hosting-contract.md). This section is how it is built.
+What is collected, when, and why is the owner's decision in
+[product-goals.md](product-goals.md), "Telemetry and usage statistics"; the host
+side is in [hosting-contract.md](hosting-contract.md). This section is how both
+channels are built.
+
+### Summary channel (`fuseki-stats.js` + `usage-stats.js`)
 
 **The client.** `fuseki-stats.js` is fuseki4_ai's
 `setup/apps/fuseki-stats.js`, copied byte for byte; its header is the API
@@ -1312,6 +1320,55 @@ answered locally, every other path on the host refused) and checks the play
 ping, exactly one round with its fields per sing take, ear question, and Pitch
 exercise, the engaged sources (microphone and piano yes, keep-alive no), and
 the player number across pages.
+
+### Flat asynchronous interaction & diagnostic telemetry (`telemetry.js` + `proxy.php`)
+
+- **Client loading & identity.** Every non-redirect HTML page loads
+  `telemetry.js` immediately after `app-version.js`. `telemetry.js` has no hard
+  dependencies: when `SettingsStore` and `StorageKeys.TELEMETRY_CLIENT_ID` are
+  loaded on the page, it reads/creates a persistent 16-hex `cid` through
+  `SettingsStore` (never calling `localStorage` directly, respecting
+  `localstorage-only-in-storage-owners`); on shell pages (`index.html`,
+  `deploys.html`) `cid` falls back to the per-load `sid`.
+- **Automatic capture.** On load, `telemetry.js` drains any early entries in
+  `window.__voiceWeiErrors` as `runtime.error`, and `dev-error-monitor.js`
+  forwards live `error`, `unhandledrejection`, and resource-load failures
+  immediately (`{ immediate: true }`). Capture-phase document listeners record
+  `ui.click` (buttons, links, tabs, checkboxes, radios, summaries, home cards,
+  playlist rows, `[data-action]`), `ui.change` (selects, checkboxes, radios,
+  sliders, numbers, non-secret text inputs, and file extensions/counts),
+  `page.open`, and `page.hide` (with `sendBeacon` / `keepalive` flush).
+- **Explicit domain instrumentation.** Every tool emits compact structured
+  events at workflow boundaries (Scales playback/history, Intervals pattern
+  loops, Ears question/sing/drone, Phrases generation/playback, shared Sing panel
+  open/close/mic error/takes, Staff runs/mic errors, Trace listening/guides,
+  Pitch listen/exercises, Lyrics `PlayerLifecycle` + startup/AI/lyrics/reports/
+  shuffle/favorites/sync/YouTube lists/local imports, Books imports/TTS
+  batches/playback/research/storage errors, Wording score/combine/export,
+  Games board selection and debounced board progress).
+- **Delivery gating & async batching.** Events always enter the in-memory ring
+  buffer (`Telemetry.recent()`, cap 200) and queue (cap 200). Network `POST`
+  uploads to relative `proxy.php?telemetry=1` (10s interval, 20-event batch,
+  immediate on `runtime.error` / `page.hide`, max 50 per request) run only when
+  `location.protocol === 'https:'`, `?telemetry=1` is in the query string, or
+  `window.__voiceWeiTelemetryForceSend === true`, so plain `http://localhost:8000`
+  static test servers never receive 501 `POST` errors. Failed uploads fail
+  silently without console errors.
+- **Secret scrubbing (client + server).** Elements matching `type="password"`,
+  `[data-telemetry-ignore]`, or API-key/passphrase/token/secret identifiers are
+  redacted without reading `.value`; both `telemetry.js` and `proxy.php`
+  sanitize nested objects and scrub API key/token keys and bearer/provider
+  prefixes (`sk-`, `sk-ant-`, `AIza`, `Bearer ...`).
+- **Server storage, error logging & authenticated read.** `proxy.php?telemetry=1`
+  appends validated client batches alongside server-side `proxy.php`
+  4xx/5xx/upstream diagnostics (`src: "server"`, mirrored to PHP `error_log` when
+  `PHP_SAPI !== 'cli'`) into `shared/telemetry.jsonl` (atomic `LOCK_EX`, `0600`,
+  rotated at 20 MiB to `telemetry.1.jsonl`, falling back to
+  `sys_get_temp_dir()/voice-wei-telemetry` outside `releases/`).
+  `GET proxy.php?telemetry=read` requires `X-Voice-Wei-Sync-Token` matching
+  `shared/sync-auth.json` (`503` when unconfigured, `401` when unauthorized).
+  `tests/test-telemetry.js` covers page wiring, PHP ingest/read auth/rotation/
+  scrubbing, server 4xx logging, and browser capture/redaction/delivery.
 
 ## Data representation law
 
@@ -1495,7 +1552,7 @@ monolith: `test-scales-trace`, `test-phrases`, `test-intervals-pitch`,
 the owner display rules), plus the standing `test-books`, `test-controls`,
 `test-playback-engine`, `test-staff-view`, `test-staff-page`, `test-pages-load`,
 `test-player-startup`, `test-player-lifecycle`, `test-proxy`, `test-deploy`,
-`test-coolness`, `test-find-puzzle`, `test-media-player`, `test-usage-stats`, `test-syntax`,
+`test-coolness`, `test-find-puzzle`, `test-media-player`, `test-usage-stats`, `test-telemetry`, `test-syntax`,
 `test-css-ownership`, `test-scales-keyboard` (the Scales keyboard model,
 view, and page round trips), `test-scales-patterns` (Scales note patterns
 in Node, against the documented examples), `test-pitch-detect` (the

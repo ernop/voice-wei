@@ -59,6 +59,10 @@ async function serveAsFuseki(ctx) {
             await route.fulfill({ status: 204 });
             return;
         }
+        if (url.pathname === '/voice-wei/proxy.php' && url.searchParams.has('telemetry')) {
+            await route.fulfill({ status: 204 });
+            return;
+        }
         const local = `${BASE_URL}/${url.pathname.slice('/voice-wei/'.length)}${url.search}`;
         await route.fulfill({ response: await route.fetch({ url: local }) });
     });

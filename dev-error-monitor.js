@@ -17,6 +17,18 @@
         errors.push(entry);
         renderBanner();
         sendToDevServer(entry);
+        try {
+            if (window.Telemetry) {
+                window.Telemetry.record('runtime.error', {
+                    errorType: entry.type,
+                    message: entry.message,
+                    source: entry.source || ''
+                }, { immediate: true });
+                window.__voiceWeiTelemetryDrained = errors.length;
+            }
+        } catch (_err) {
+            // Telemetry must never break error surfacing or the app.
+        }
     }
 
     /** @param {{ type: string, message: string, source?: string }} entry */

@@ -66,9 +66,11 @@ requirement not written here does not exist.
      swaps, in a parent directory the deploy account owns (for
      `releases/` and `shared/` beside it), with PHP set to follow the
      swapped symlink (`deploy/voicewei-fpm.conf`). `shared/` holds
-     host-owned state outside the served webroot: `deploy-telemetry.json`
-     and, when the host opts in, `sync-auth.json` + `sync-library.bin`
-     for the Lyrics page's client-side encrypted library sync slot.
+     host-owned state outside the served webroot: `deploy-telemetry.json`,
+     `telemetry.jsonl` (plus rotated `telemetry.1.jsonl`, written by
+     `proxy.php`), and, when the host opts in, `sync-auth.json` +
+     `sync-library.bin` for the Lyrics page's client-side encrypted library sync
+     slot and authenticated telemetry reading (`GET proxy.php?telemetry=read`).
 
 ## What voice-wei promises the host
 
@@ -112,9 +114,10 @@ refreshed.
 
 ## Usage statistics endpoint (2026-10-11)
 
-The pages' statistics pings ([product-goals.md](product-goals.md), "Usage
-statistics") are `GET /voice-wei/_event?...` to the page's own origin. The
-host answers that one path itself: fuseki.net's nginx returns 204, writes the
+The pages' summary statistics pings ([product-goals.md](product-goals.md),
+"Telemetry and usage statistics") are `GET /voice-wei/_event?...` to the page's
+own origin, while detailed flat interaction and server logs write through
+same-origin `proxy.php?telemetry=1`. The host answers `_event` itself: fuseki.net's nginx returns 204, writes the
 request only to a private per-app event log, and rate-limits it per address
 (fuseki4_ai `setup/nginx/fuseki_net.conf`, `location = /voice-wei/_event`).
 It is the only path under `/voice-wei/` with no voice-wei file behind it, so

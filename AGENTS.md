@@ -139,10 +139,12 @@ parameters (setting behaviors), tools (user-visible behavior).
   compatibility concern.
 - **No fallbacks/hacks for things we control.** Fix the upstream issue,
   fail loudly, never catch and continue silently.
-- **Statistics never break the app** (yui, 2026-10-11): every `FusekiStats`
-  call sits in a try block, the one sanctioned silent catch (lint-enforced),
-  and `fuseki-stats.js` is a vendored copy never edited here. What is sent:
-  docs/product-goals.md, "Usage statistics"; how: docs/architecture.md.
+- **Telemetry and statistics never break the app** (yui, 2026-10-11;
+  2026-12-04): every `FusekiStats` call sits in a try block (lint-enforced),
+  `fuseki-stats.js` is a vendored copy never edited here, and `Telemetry`
+  (`telemetry.js`) fails silently and batches asynchronously. What is sent:
+  docs/product-goals.md, "Telemetry and usage statistics"; how:
+  docs/architecture.md.
 - **The playback law**: old-settings audio never overlaps new-settings
   audio; stopping kills the actual voices (piano-core registry), never a
   master mute or a timing guess.

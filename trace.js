@@ -248,6 +248,10 @@
         const root = rootMidi();
         const pattern = parsedPatternEntries();
         if (root === null || !pattern.length) return;
+        window.Telemetry?.record('trace.guide.play', {
+            count: pattern.length,
+            sound: state.guideSound
+        });
         const token = ++guidePlaybackToken;
         const durationMs = Math.max(120, Math.min(650, state.guideIntervalMs * 0.7));
 
@@ -267,6 +271,11 @@
     }
 
     function stopListening() {
+        if (session.listening) {
+            window.Telemetry?.record('trace.listen.stop', {
+                samples: session.history.length
+            });
+        }
         guidePlaybackToken++;
         session.stop();
         syncControls();
@@ -284,8 +293,14 @@
         if (!ok) {
             syncControls();
             setStatus('Microphone unavailable or access denied');
+            window.Telemetry?.record('trace.listen.error');
             return;
         }
+        window.Telemetry?.record('trace.listen.start', {
+            root: state.root,
+            octave: state.octave,
+            scaleType: state.scaleType
+        });
         resetTrace();
         syncControls();
     }

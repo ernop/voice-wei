@@ -485,11 +485,13 @@
         if (!ok) {
             setStatus('Microphone unavailable or access denied');
             syncControls();
+            window.Telemetry?.record('pitch.listen.error');
             return false;
         }
         setStatus('Listening');
         syncControls();
         drawChart(true);
+        window.Telemetry?.record('pitch.listen.start', { mode: state.mode });
         return true;
     }
 
@@ -502,6 +504,12 @@
     }
 
     function stopListening() {
+        if (session.listening) {
+            window.Telemetry?.record('pitch.listen.stop', {
+                mode: state.mode,
+                samples: session.history.length
+            });
+        }
         if (exercise) endExercise(exercise);
         else setStatus('Stopped');
         stopMic();
@@ -581,6 +589,11 @@
         };
         exercise = run;
         syncControls();
+        window.Telemetry?.record('pitch.exercise.start', {
+            mode: run.mode,
+            keyLabel: run.keyLabel,
+            targets: targets.length
+        });
         await PianoCore.ensureStarted();
         if (exercise !== run) return;
         if (run.mode === 'call-response') await runCallResponse(run);
@@ -817,11 +830,21 @@
         });
         PracticeControls.setValueText('progressSummary', ProgressStore.trendLine('pitch-meter'));
         PracticeControls.setValueText('weakSpotsSummary', ProgressStore.weakSpotLine('pitch-meter'));
+        const durationSec = (performance.now() - run.startedAt) / 1000;
+        window.Telemetry?.record('pitch.exercise.complete', {
+            mode: run.mode,
+            keyLabel: run.keyLabel,
+            hit,
+            total,
+            avgCents: avgCents === null ? null : Math.round(avgCents * 10) / 10,
+            accuracyPercent: Math.round(accuracyPercent),
+            durationSec: Math.round(durationSec * 100) / 100
+        });
         try {
             if (window.FusekiStats) window.FusekiStats.game({
                 m: `pitch-${run.mode}`,
                 r: 'done',
-                d: (performance.now() - run.startedAt) / 1000,
+                d: durationSec,
                 hit,
                 total,
                 cents: avgCents,

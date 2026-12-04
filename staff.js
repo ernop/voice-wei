@@ -708,6 +708,12 @@
         syncTransportButtons();
         MediaSessionCore.setPlaybackState('playing');
         setStatus('Scrolling');
+        window.Telemetry?.record('staff.run.start', {
+            mode: state.mode,
+            bpm: state.bpm,
+            singAbove: state.singAbove,
+            micListening: traceSession.listening
+        });
         if (animationId === null) animationId = requestAnimationFrame(frameLoop);
     }
 
@@ -722,6 +728,7 @@
 
     /** @param {{ save: boolean }} options */
     function stopRun(options) {
+        const wasRunning = running;
         const traversed = clockBeat;
         running = false;
         if (animationId !== null) {
@@ -729,8 +736,17 @@
             animationId = null;
         }
         if (piano) piano.stopAll();
-        if (options.save && traversed >= SESSION_MIN_BEATS) {
+        const saved = Boolean(options.save && traversed >= SESSION_MIN_BEATS);
+        if (saved) {
             saveSession(traversed);
+        }
+        if (wasRunning || traversed > 0) {
+            window.Telemetry?.record('staff.run.stop', {
+                saved,
+                traversedBeats: Math.round(traversed * 10) / 10,
+                traceSamples: traceSamples.length,
+                micListening: traceSession.listening
+            });
         }
         clockBeat = -LEAD_IN_BEATS;
         firedIndex = 0;
@@ -874,10 +890,12 @@
         const ok = await traceSession.start();
         if (!ok) {
             setStatus('Microphone unavailable or denied');
+            window.Telemetry?.record('staff.mic.error');
             return;
         }
         setStatus('Listening');
         syncListenButton();
+        window.Telemetry?.record('staff.mic.start');
     }
 
     function syncListenButton() {

@@ -57,12 +57,29 @@ const PlayerYouTubeLists = (function () {
      * @param {Record<string, string>} params
      */
     async function requestListing(params) {
-        const response = await fetch(`proxy.php?${new URLSearchParams(params)}`);
-        if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.error || `HTTP ${response.status}`);
+        const startedAt = performance.now();
+        try {
+            const response = await fetch(`proxy.php?${new URLSearchParams(params)}`);
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(errorData.error || `HTTP ${response.status}`);
+            }
+            const data = await response.json();
+            window.Telemetry?.record('player.youtube.list', {
+                op: params.youtube || '',
+                ok: true,
+                ms: Math.round(performance.now() - startedAt)
+            });
+            return data;
+        } catch (error) {
+            window.Telemetry?.record('player.youtube.list', {
+                op: params.youtube || '',
+                ok: false,
+                ms: Math.round(performance.now() - startedAt),
+                error: errorText(error)
+            });
+            throw error;
         }
-        return response.json();
     }
 
     /** @param {unknown} error */

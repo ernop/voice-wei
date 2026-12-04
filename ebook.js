@@ -1649,6 +1649,7 @@ class BooksController {
                 onSpanDurationDecoded: (span, actualDurationSec) => { void this.handleSpanDurationDecoded(span, actualDurationSec); },
                 onPositionChanged: snapshot => this.handleSourcePositionChanged(snapshot),
                 onPlaybackError: (message, recoverable) => {
+                    window.Telemetry?.record('books.play.error', { recoverable, message });
                     this.setPlayerNotice(message, recoverable ? 'error' : 'info');
                     this.updateStatus(message);
                     if (recoverable) this.log('error', message);
@@ -1928,31 +1929,50 @@ class BooksController {
         }
         this.updateStatus('Importing book...');
         this.log('info', `Importing ${file.name} (${this.formatFileSize(file.size)})`);
-        const imported = await this.parseBookFile(file, this.createId('book'));
-        await this.storage.saveNewBook({
-            book: imported.book,
-            rawFile: imported.rawFile,
-            units: imported.units
-        });
-        this.storageWiped = false;
-        this.hideStorageRescueBanner();
-        await this.refreshLibrary();
-        await this.updateStorageEstimate();
-        this.showWorkspace(false);
-        this.currentBook = null;
-        this.currentBookFile = null;
-        this.lastSavedListenKey = '';
-        this.units = [];
-        this.audioSpans = [];
-        this.unitTimelines = new Map();
-        this.viewedUnitId = '';
-        this.renderLibrary();
-        this.updateStatus(`Imported ${imported.book.title} and added it to the bookshelf`);
-        const terms = BooksParse.unitDisplayTerms(imported.book.unitKind, imported.units.length);
-        const structureNote = imported.units.length === 1 && imported.book.unitKind === 'book'
-            ? 'single continuous timeline'
-            : `${imported.units.length} ${terms.plural}`;
-        this.log('info', `Imported ${imported.book.title}: ${structureNote} (${this.formatDuration(imported.book.estimatedDurationSec)})`);
+        const startedAt = performance.now();
+        try {
+            const imported = await this.parseBookFile(file, this.createId('book'));
+            await this.storage.saveNewBook({
+                book: imported.book,
+                rawFile: imported.rawFile,
+                units: imported.units
+            });
+            window.Telemetry?.record('books.import.result', {
+                source: 'file',
+                format: imported.book.format,
+                ok: true,
+                unitCount: imported.units.length,
+                estDurationSec: Math.round(imported.book.estimatedDurationSec || 0),
+                ms: Math.round(performance.now() - startedAt)
+            });
+            this.storageWiped = false;
+            this.hideStorageRescueBanner();
+            await this.refreshLibrary();
+            await this.updateStorageEstimate();
+            this.showWorkspace(false);
+            this.currentBook = null;
+            this.currentBookFile = null;
+            this.lastSavedListenKey = '';
+            this.units = [];
+            this.audioSpans = [];
+            this.unitTimelines = new Map();
+            this.viewedUnitId = '';
+            this.renderLibrary();
+            this.updateStatus(`Imported ${imported.book.title} and added it to the bookshelf`);
+            const terms = BooksParse.unitDisplayTerms(imported.book.unitKind, imported.units.length);
+            const structureNote = imported.units.length === 1 && imported.book.unitKind === 'book'
+                ? 'single continuous timeline'
+                : `${imported.units.length} ${terms.plural}`;
+            this.log('info', `Imported ${imported.book.title}: ${structureNote} (${this.formatDuration(imported.book.estimatedDurationSec)})`);
+        } catch (error) {
+            window.Telemetry?.record('books.import.result', {
+                source: 'file',
+                ok: false,
+                ms: Math.round(performance.now() - startedAt),
+                error: error instanceof Error ? error.message : String(error)
+            });
+            throw error;
+        }
     }
 
     // =========================================================================
@@ -2002,6 +2022,11 @@ class BooksController {
         } catch (error) {
             if (!this.urlImport || this.urlImport.cancelled) return;
             const message = error instanceof Error ? error.message : String(error);
+            window.Telemetry?.record('books.import.result', {
+                source: 'url',
+                ok: false,
+                error: message
+            });
             this.log('error', `Could not read ${url}: ${message}`);
             this.setUrlImportMessage(`Could not read ${url}: ${message}`);
             this.showUrlImportMode('error');
@@ -2242,6 +2267,14 @@ class BooksController {
         const unitLabel = book.unitCount === 1 ? '1 article' : `contents + ${succeeded} linked page${succeeded === 1 ? '' : 's'}`;
         this.updateStatus(`Built ${book.title}: ${unitLabel}${failNote}`);
         this.log('info', `Built web book ${book.title}: ${book.unitCount} units (${succeeded} from links, ${failed} failed)`);
+        window.Telemetry?.record('books.import.result', {
+            source: 'url',
+            format: book.format,
+            ok: true,
+            unitCount: book.unitCount,
+            linkedOk: succeeded,
+            linkedFailed: failed
+        });
     }
 
     /**
@@ -2496,6 +2529,11 @@ class BooksController {
         this.renderWorkspace();
         this.renderLibrary();
         this.updateStatus(`Opened ${book.title}`);
+        window.Telemetry?.record('books.open', {
+            format: book.format,
+            unitCount: units.length,
+            spanCount: audioSpans.length
+        });
         await this.narrateIfMarked();
     }
 
@@ -3236,6 +3274,8 @@ class BooksController {
         this.generationCancelled = false;
         this.generationAbort = new AbortController();
         let stoppedEarly = false;
+        let spansOk = 0;
+        const workerStartedAt = performance.now();
 
         try {
             while (this.generationQueue.length > 0) {
@@ -3297,6 +3337,7 @@ class BooksController {
                         blob
                     };
                     await this.storage.saveAudioSpan(span, blob);
+                    spansOk++;
                     this.audioSpans.push(span);
                     await this.recalculateBookTotals(true);
 
@@ -3403,6 +3444,18 @@ class BooksController {
                 } else {
                     this.updateStatus(`Audio generation finished with ${this.generationFailed} error(s): ${this.generationLastError}`);
                 }
+            }
+            if (spansOk > 0 || this.generationFailed > 0 || stoppedEarly || this.generationCancelled) {
+                window.Telemetry?.record('books.tts.batch', {
+                    spansOk,
+                    failed: this.generationFailed,
+                    completedSec: Math.round(this.generationCompletedSec),
+                    cancelled: this.generationCancelled,
+                    stoppedReason: this.generationStoppedReason || '',
+                    provider: this.settings.provider,
+                    model: this.settings.model,
+                    ms: Math.round(performance.now() - workerStartedAt)
+                });
             }
         } finally {
             this.isGenerating = false;
@@ -3652,6 +3705,10 @@ class BooksController {
         this.saveCurrentBookProgress(true);
 
         this.chapterSource.loadUnit(tl, { charOffset, autoplay: true });
+        window.Telemetry?.record('books.play.start', {
+            unitId,
+            charOffset: Math.round(charOffset)
+        });
         this.syncMediaPlayerDecorations(tl);
         this.showListenPlayer(true);
         this.renderWorkspaceMeta();
@@ -4057,6 +4114,12 @@ class BooksController {
                 : `Answered by ${BOOK_QUESTION_MODEL_LABEL}, but local saving failed.`);
             this.recordHistory('ai-question', question);
             this.log('info', `AI question: ${question}`);
+            window.Telemetry?.record('books.research.result', {
+                ok: true,
+                ms: Math.round(elapsed),
+                answerChars: result.answer.length,
+                saved
+            });
             if (this.settings.speakAiAnswers && typeof VoiceOutput !== 'undefined') {
                 this.startAiAnswerSpeech();
             }
@@ -4064,6 +4127,11 @@ class BooksController {
             if (abort.signal.aborted) return;
             const elapsed = this.stopAiQuestionTimer();
             const message = error instanceof Error ? error.message : String(error);
+            window.Telemetry?.record('books.research.result', {
+                ok: false,
+                ms: Math.round(elapsed),
+                error: message
+            });
             this.renderAiQuestionElapsedTotal(elapsed);
             this.updateAiQuestionStatus(`Research failed: ${message}`);
             this.log('error', `AI question failed: ${message}`);
@@ -4846,6 +4914,11 @@ class BooksController {
         const key = `${context}:${message}`;
         const isFirst = key !== this.lastStorageErrorKey;
         this.lastStorageErrorKey = key;
+        window.Telemetry?.record('books.storage.error', {
+            context,
+            quota: BooksStorage.isQuotaError(error),
+            message
+        });
         if (BooksStorage.isQuotaError(error)) {
             this.stopGeneration();
             this.showStorageRescueBanner({

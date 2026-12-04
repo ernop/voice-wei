@@ -123,6 +123,10 @@ const PlayerPlaylist = (function () {
 
                 this.updatePlaylistLabel();
                 const addedCount = addedItems.length;
+                window.Telemetry?.record('player.favorites.load', {
+                    addedCount,
+                    totalFavorites: favoritesList.length
+                });
                 this.updateStatus(addedCount > 0
                     ? `Loaded ${addedCount} favorite${addedCount !== 1 ? 's' : ''}`
                     : `All ${favoritesList.length} favorites are already in the playlist`);
@@ -248,6 +252,10 @@ const PlayerPlaylist = (function () {
                     this.playback.recordShufflePlayed(this.currentPlayingId);
                 }
                 this.updateShuffleButtons();
+                window.Telemetry?.record('player.shuffle.toggle', {
+                    enabled: on,
+                    playlistCount: this.playlist.length
+                });
                 if (on && this.playlist.length > 0) {
                     const shownCount = this.playlist.filter(item => this.itemPassesPlaylistView(item)).length;
                     this.updateStatus(`Shuffle on (${shownCount} shown song${shownCount === 1 ? '' : 's'})`);
@@ -287,6 +295,9 @@ const PlayerPlaylist = (function () {
                     this.playback.recordShufflePlayed(this.currentPlayingId);
                 }
                 this.rerenderPlaylistDom();
+                window.Telemetry?.record('player.playlist.randomize', {
+                    playlistCount: this.playlist.length
+                });
                 this.updateStatus(`Shuffled ${this.playlist.length} song${this.playlist.length === 1 ? '' : 's'}`);
             },
 
@@ -1635,6 +1646,12 @@ const PlayerPlaylist = (function () {
                         retrying = this.tryNextVideoResult(item, failure);
                     }
                 }
+                window.Telemetry?.record('player.play.failure', {
+                    videoId: failedVideoId,
+                    errorCode: errorCode ?? null,
+                    retrying,
+                    detail
+                });
                 if (retrying) {
                     this.updateStatus(`Retrying another video for: ${this.truncateForStatus(description, 80)}`);
                     void this.playVideo(item);
@@ -1718,11 +1735,20 @@ const PlayerPlaylist = (function () {
                         // truth on every track so stale "Player loading"
                         // text can never outlive the load it described.
                         const songTitle = item.name || item.title || 'Unknown';
+                        window.Telemetry?.record('player.play.start', {
+                            videoId: item.videoId,
+                            sourceKind: item.sourceKind || '',
+                            title: songTitle
+                        });
                         this.addMessage('user', 'Now Playing', `${songTitle}`);
                         this.updateStatus(`Playing: ${this.truncateForStatus(this.describePlaylistItem(item), 100)}`);
                         this.persistPlaylist();
                     } catch (e) {
                         console.error('Error playing video:', e);
+                        window.Telemetry?.record('player.play.error', {
+                            videoId: item.videoId,
+                            error: e instanceof Error ? e.message : String(e)
+                        });
                         this.logError('Playback Error', e);
                         this.updateStatus('Error playing video. Try again.');
                     }

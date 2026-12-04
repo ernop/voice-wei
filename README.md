@@ -114,7 +114,7 @@ See [docs/architecture.md](docs/architecture.md), "The shared media player".
 `fuseki-stats.js`, the usage-statistics client, is likewise a byte-for-byte copy
 of fuseki4_ai's `setup/apps/fuseki-stats.js`, checked against
 `fuseki-stats.sha256`; never edit it here
-([docs/architecture.md](docs/architecture.md), "Usage statistics").
+([docs/architecture.md](docs/architecture.md), "Telemetry and usage statistics").
 
 ## Deployment
 

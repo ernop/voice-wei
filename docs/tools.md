@@ -1126,8 +1126,10 @@ and read %) above four parts:
   time read, rough wpm, event counts) and one-line event log (play/pause,
   seeks, unit switches, reader position changes, AI questions).
 - **Session log**: page-local diagnostic log with **Clear** (cleared on reload).
-- Like every page, Books reports only anonymous active-time usage statistics to
-  its own server, never book text or queries (see [product-goals.md](product-goals.md)).
+- Like every page, Books asynchronously records interaction, workflow, and
+  diagnostic telemetry (excluding API keys and secrets) to this site's server
+  to help diagnose issues and improve the tools (see
+  [product-goals.md](product-goals.md)).
 
 ## Pitch test panel (shared)
 

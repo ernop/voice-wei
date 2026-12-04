@@ -1213,6 +1213,11 @@ const PlayerLibrarySync = (function () {
                             if (!options.quiet) {
                                 this.updateStatus(`Library is up to date (${Object.keys(this.favorites).length} favorites)`);
                             }
+                            window.Telemetry?.record('player.sync.result', {
+                                ok: true,
+                                action: '304-unchanged',
+                                favorites: Object.keys(this.favorites).length
+                            });
                             return true;
                         }
 
@@ -1317,11 +1322,21 @@ const PlayerLibrarySync = (function () {
                         if (!options.quiet) {
                             this.updateStatus(note);
                         }
+                        window.Telemetry?.record('player.sync.result', {
+                            ok: true,
+                            action: needPush ? 'pushed' : (remoteSnapshot ? 'pulled' : 'unchanged'),
+                            favorites: Object.keys(this.favorites).length
+                        });
                         return true;
                     }
                     throw new Error('Sync conflicted repeatedly; try again');
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
+                    window.Telemetry?.record('player.sync.result', {
+                        ok: false,
+                        action: 'error',
+                        error: message
+                    });
                     this.syncLastError = message;
                     this.logError('Library Sync Error', error);
                     if (!options.quiet) {

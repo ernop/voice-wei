@@ -43,6 +43,7 @@ const StorageKeys = Object.freeze({
     API_CARTESIA: 'voice-wei:api-key:cartesia',
     COOLNESS_LAB: 'voice-wei:coolness-lab',
     GAMES_FIND: 'voice-wei:games-find',
+    TELEMETRY_CLIENT_ID: 'voice-wei:telemetry-client-id',
     PANEL_SCALES_SING: 'voice-wei:panel:scales-sing',
     PANEL_INTERVALS_SING: 'voice-wei:panel:intervals-sing',
     PANEL_PHRASES_TEST: 'voice-wei:panel:phrases-test',

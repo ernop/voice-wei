@@ -204,6 +204,9 @@
     }
 
     function stopPlayback() {
+        if (MediaSessionCore.getReportedPlaybackState() === 'playing') {
+            window.Telemetry?.record('phrases.play.stop');
+        }
         stopTransport();
     }
 
@@ -577,6 +580,15 @@
         if (!currentPhrase) return null;
         setTakeFromPhrase(currentPhrase);
         if (history) history.add(currentPhrase);
+        window.Telemetry?.record('phrases.generate', {
+            root: state.root,
+            scaleType: state.scaleType,
+            length: currentPhrase.notes.length,
+            breakdown: state.breakdownEnabled,
+            powerset: state.powersetEnabled,
+            reflected: state.reflected,
+            fillMode: state.fillMode
+        });
         return currentPhrase;
     }
 
@@ -688,6 +700,10 @@
 
     async function playPhrase() {
         if (!takeNotes.length) return;
+        window.Telemetry?.record('phrases.play.start', {
+            loop: state.loopCurrent,
+            length: takeNotes.length
+        });
         await PianoCore.ensureStarted();
         cancelCurrentSound();
         const token = ++playToken;

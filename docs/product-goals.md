@@ -89,50 +89,55 @@ editor accepts no calls from fuseki.net
   git.” The header version is one signal, not the goal — see
   [live-change.md](live-change.md).
 
-## Usage statistics (owner decision, 2026-10-11)
+## Telemetry and usage statistics (owner decision, 2026-10-11; updated 2026-12-04)
 
-yui decided that Voice-Wei, like his other apps on fuseki.net, reports usage
-statistics to its own server: how many people use it, how long they spend,
-and completed exercises with results. His own use is included.
+Voice-Wei is built to understand every user story in practice and verify
+whether users actually achieve their goals. There is **no restriction** on
+asynchronously uploading user interaction data, button clicks, control changes,
+queries, feature attempts and outcomes, playback/lifecycle breadcrumbs, or
+frontend/backend diagnostics to this site's own server for the benefit of the
+user and to debug and improve the system (yui, 2026-12-04). Actual credentials
+(API keys, passwords, sync passphrases and derived auth tokens) are never
+collected and are scrubbed on both client and server. Telemetry never blocks
+the UI and never breaks the app.
 
-- **Where**: only to the page's own server, as GET requests to
-  `/voice-wei/_event` on fuseki.net (or www.fuseki.net). The host's nginx
-  answers with an empty response and writes them to a private log; a private
-  analytics worker aggregates them for his staff-only dashboard. Nothing goes
-  to a third party. Anywhere else (localhost, tests, other hosts or paths)
-  nothing is sent.
-- **Who**: a random player number kept in the browser (explicitly allowed)
-  and a random number per page load for the session. No account, name, or
-  cookie.
-- **When**: `play` at a page load's first input (tap, key, or wheel); `time`
-  with the active seconds when the page is hidden or closed, and every ten
-  active minutes; `game` when a scored round completes. Each ping carries the
-  page path.
-- **Active time**: the page is visible and had input in the last five
-  minutes, or, because Voice-Wei is used hands-free (often driving with the
-  screen off), the page is playing sound (piano, synth, speech, music, Books
-  audio) or the microphone is listening.
-- **Rounds** (`game`, at most one per round): mode `m`, result `r`, duration
-  `d` in seconds, and the round's own score numbers.
-  - Sing test take in Scales, Intervals, or Phrases: `m` = `scales`,
-    `intervals-<level>` (e.g. `intervals-a3`), or `phrases`; `r=done`; `hit`,
-    `total`, `cents` (average error of the notes on pitch).
-  - Pitch exercise: `m` = `pitch-call-response` or `pitch-play-along`;
-    `r=done`; `hit`, `total`, `cents`, `acc` (accuracy percent). Listening
-    alone is unscored and sends no round.
-  - Ears question: `m` = `ears-identify`, `ears-sing`, or `ears-both`;
-    `r=pass` or `fail`. In Both mode the identification decides it.
-  - Trace, Staff, Lyrics, Books, Wording, and Games have no scored round; their use
-    shows in play and time only. The Find score stays on the page.
-- **Never sent**: song titles, lyrics, book text, voice prompts or
-  transcripts, API keys, or anything typed or said. Voice-Wei sends only
-  numbers and fixed mode and result tokens, and the client drops every value
-  that is not a finite number, a boolean, or a short token of letters,
-  digits, and `_ . : / -`.
+Two complementary channels run on Voice-Wei:
 
-The home page says so in one line. Construction:
-[architecture.md](architecture.md), "Usage statistics"; the host side:
-[hosting-contract.md](hosting-contract.md), "Usage statistics endpoint".
+1. **Flat interaction & diagnostic telemetry (`telemetry.js` -> `POST proxy.php?telemetry=1`)**:
+   - **Where**: asynchronously batched to same-origin `proxy.php?telemetry=1`
+     when running over HTTPS (or explicitly enabled via `?telemetry=1`), and
+     written alongside server-side `proxy.php` route/error logs into one flat
+     append-only JSONL stream at `/srv/voice-wei/shared/telemetry.jsonl`
+     (outside the webroot, rotated at 20 MiB to `telemetry.1.jsonl`). Locally
+     without a `releases/` layout, `proxy.php` writes under the system temp
+     directory (`voice-wei-telemetry/telemetry.jsonl`). Inspect directly on the
+     server or remotely via `GET proxy.php?telemetry=read` authenticated with
+     `X-Voice-Wei-Sync-Token` (`shared/sync-auth.json`).
+   - **Who**: a persistent random browser id (`SettingsStore` key
+     `TELEMETRY_CLIENT_ID`, or per-session id on pages without persistence) plus
+     a per-page-load random session id and a daily coarse server IP hash.
+   - **What is captured automatically**:
+     - `page.open` (viewport, query key names, touch/online flags) and `page.hide`
+       (dwell duration, unload beacon flush);
+     - `ui.click` on buttons, links, tabs, toggles, checkboxes, radios, home
+       cards, and action controls (skipping password/API-key/token inputs);
+     - `ui.change` on selects, sliders, checkboxes, radios, non-secret text
+       inputs, and file inputs (extensions and count only);
+     - `runtime.error` forwarded immediately from `dev-error-monitor.js`.
+   - **What tools emit explicitly**: goal starts, attempts, completions, counts,
+     accuracies, playback/lyric/research/TTS/sync/import outcomes and failures,
+     plus `PlayerLifecycle` mobile background/layout-shift/YouTube-error events
+     and `proxy.php` 4xx/5xx/upstream diagnostics (`src: "server"`).
+2. **Summary usage statistics (`fuseki-stats.js` -> `GET /voice-wei/_event`)**:
+   - Feeds Fuseki's staff summary dashboard on fuseki.net (kept intact alongside
+     the flat telemetry log): random player and session numbers, `play` on first
+     input, `time` for active/audio-playing/mic-listening seconds, and `game`
+     for completed Sing takes, Pitch exercises, and Ears questions. Nothing goes
+     to any third party.
+
+The home page states the policy in one line. Construction:
+[architecture.md](architecture.md), "Telemetry and usage statistics"; the host
+side: [hosting-contract.md](hosting-contract.md), "Usage statistics endpoint".
 
 ## No spoken input (owner decision, 2026-10-27)
 

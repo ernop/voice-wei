@@ -174,13 +174,27 @@ const PlayerSongLibrary = (function () {
     /** @param {File} file @returns {Promise<SongLibrarySong>} */
     async function importSongFile(file) {
         const extension = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
-        if (!SUPPORTED_EXTENSIONS.includes(extension)) {
-            throw new Error('Supported formats are MIDI and MusicXML');
+        try {
+            if (!SUPPORTED_EXTENSIONS.includes(extension)) {
+                throw new Error('Supported formats are MIDI and MusicXML');
+            }
+            const song = (extension === '.mid' || extension === '.midi')
+                ? await importMidi(file)
+                : await importMusicXml(file);
+            window.Telemetry?.record('player.local.import', {
+                ext: extension,
+                ok: true,
+                noteCount: song.noteCount
+            });
+            return song;
+        } catch (error) {
+            window.Telemetry?.record('player.local.import', {
+                ext: extension,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error)
+            });
+            throw error;
         }
-        if (extension === '.mid' || extension === '.midi') {
-            return importMidi(file);
-        }
-        return importMusicXml(file);
     }
 
     /** @param {File} file @returns {Promise<SongLibrarySong>} */

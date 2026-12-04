@@ -1001,6 +1001,16 @@ class ScalesController {
         const s = this.settings;
         const shown = this.settingsShown();
         const exercisePattern = this.settingsExercisePattern();
+        window.Telemetry?.record('scales.play.start', {
+            root: s.root,
+            octave: s.octave,
+            scaleType: s.scaleType,
+            direction: s.direction,
+            movement: s.movementStyle,
+            ladder: s.ladder,
+            exercise: s.exercise,
+            noteLengthMs: s.noteLengthMs
+        });
         if (exercisePattern) {
             await this.playExercise(shown, exercisePattern);
             return;
@@ -1214,6 +1224,9 @@ class ScalesController {
     }
 
     stopPlayback() {
+        if (this.audio.isPlaying) {
+            window.Telemetry?.record('scales.play.stop');
+        }
         this.audio.stop();
         if (this.singPanel) this.singPanel.cancelGuide();
         this.showIdle();
@@ -1315,6 +1328,7 @@ class ScalesController {
      */
     async playFromHistory(index) {
         const entry = this.history.entries[index];
+        window.Telemetry?.record('scales.history.play', { index });
         await this.ensureAudioStarted();
         this.stopPlayback();
         this.applyConfig(entry.config);

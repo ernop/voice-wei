@@ -216,10 +216,11 @@ fallback chain:
      fail).
 
   Host-owned state lives in `shared/` beside the releases
-  (`shared/deploy-telemetry.json`, plus optional `shared/sync-auth.json` and
-  `shared/sync-library.bin` for the Lyrics page's client-side encrypted sync
-  slot; neither sync file is created by deploys or exposed under the served
-  webroot).
+  (`shared/deploy-telemetry.json`, `shared/telemetry.jsonl` plus rotated
+  `shared/telemetry.1.jsonl`, and optional `shared/sync-auth.json` +
+  `shared/sync-library.bin` for the Lyrics page's client-side encrypted library
+  sync slot and authenticated `GET proxy.php?telemetry=read` access; neither
+  sync file is created by deploys or exposed under the served webroot).
 
 Both layouts publish by checksum without copying mtimes. `git archive`
 stamps every file with the commit time, so a size-and-mtime comparison could
@@ -261,6 +262,23 @@ Recovery paths: a revert commit and push publishes forward as usual (there
 are no earlier releases to swap back to; step 3), and the host can undo the
 conversion by exchanging `site` with a hardlinked directory copy of the live
 release, after which deploys detect in-place again (hosting-contract.md).
+
+### Reading telemetry logs
+
+All client-side interaction/goal/error events and server-side `proxy.php`
+4xx/5xx/upstream diagnostics append asynchronously as flat NDJSON records to
+`shared/telemetry.jsonl` (`/srv/voice-wei/shared/telemetry.jsonl` in production,
+rotated at 20 MiB to `telemetry.1.jsonl`). Two ways to read them:
+
+- **Directly on the VPS:** `tail -n 200 /srv/voice-wei/shared/telemetry.jsonl`
+- **Over HTTPS (fail-closed, gated by `shared/sync-auth.json`):**
+  ```bash
+  curl -sS -H "X-Voice-Wei-Sync-Token: <token>" \
+    "https://fuseki.net/voice-wei/proxy.php?telemetry=read&limit=200"
+  ```
+  Optional query filters: `&event=<prefix>`, `&page=<file.html>`, `&src=client|server`,
+  `&since=<ISO-UTC>`. Without `shared/sync-auth.json` it returns `503`; without a
+  matching token it returns `401`.
 
 ### Post-deploy checks
 

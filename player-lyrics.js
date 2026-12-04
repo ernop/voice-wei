@@ -484,11 +484,23 @@ const PlayerLyrics = (function () {
                         this.applyLyricStateToItem(target, state);
                         this.refreshActivatedLyricsItem(target);
                     }
+                    window.Telemetry?.record('player.lyrics.result', {
+                        videoId: lookupVideoId,
+                        status: state.status,
+                        timed: Boolean(state.lyrics?.syncedLines?.length),
+                        lineCount: state.lyrics?.syncedLines?.length || 0,
+                        forceLookup: Boolean(forceLookup)
+                    });
                 } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    window.Telemetry?.record('player.lyrics.error', {
+                        videoId: lookupVideoId,
+                        error: message
+                    });
                     // Expected, handled external failure (provider or DB):
                     // nothing was saved. Simple lyrics remain visible; every
                     // unresolved live row receives the retryable error state.
-                    this.addMessage('error', 'Lyrics lookup failed', `${this.describePlaylistItem(item)}: ${error instanceof Error ? error.message : String(error)} (retries on next use)`);
+                    this.addMessage('error', 'Lyrics lookup failed', `${this.describePlaylistItem(item)}: ${message} (retries on next use)`);
                     for (const target of this.lyricItemsForVideo(lookupVideoId, item)) {
                         if (!(target.lyricsStatus === 'ready' && !!target.lyricsData)) {
                             target.lyricsData = null;
@@ -680,6 +692,11 @@ const PlayerLyrics = (function () {
                 this.updateListeningTextPosition(this.currentPlaybackTime());
                 this.resyncProgressClock();
                 this.markLibraryDirty?.();
+                window.Telemetry?.record('player.lyrics.nudge', {
+                    videoId: offsetVideoId,
+                    deltaSeconds,
+                    offsetSeconds: next
+                });
             },
 
             /** The displayed lyrics are ahead of the audio: show earlier lines. */

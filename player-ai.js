@@ -26,11 +26,34 @@ const PlayerAi = (function () {
             /** @param {MusicSearchRequest} request */
             async interpretMusicRequest(request) {
                 const provider = this.settings.aiProvider;
-
-                if (provider === 'openai') {
-                    return this.interpretMusicRequestWithOpenAI(request);
-                } else {
-                    return this.interpretMusicRequestWithClaude(request);
+                const model = provider === 'openai' ? this.settings.openaiModel : this.settings.claudeModel;
+                const startedAt = performance.now();
+                try {
+                    const result = provider === 'openai'
+                        ? await this.interpretMusicRequestWithOpenAI(request)
+                        : await this.interpretMusicRequestWithClaude(request);
+                    window.Telemetry?.record('player.ai.result', {
+                        kind: 'search',
+                        provider,
+                        model,
+                        ok: true,
+                        songCount: result?.songList?.length || 0,
+                        ms: Math.round(performance.now() - startedAt)
+                    });
+                    return result;
+                } catch (error) {
+                    const errObj = /** @type {Error & { status?: number }} */ (error);
+                    window.Telemetry?.record('player.ai.error', {
+                        kind: 'search',
+                        provider,
+                        model,
+                        ok: false,
+                        errorName: errObj?.name || 'Error',
+                        status: errObj?.status || 0,
+                        ms: Math.round(performance.now() - startedAt),
+                        message: errObj?.message || String(error)
+                    });
+                    throw error;
                 }
             },
 

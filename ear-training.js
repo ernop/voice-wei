@@ -765,11 +765,19 @@ class EarTrainingController {
      * @param {boolean} correct
      */
     reportQuestion(correct) {
+        const durationSec = (performance.now() - this.questionStartedAt) / 1000;
+        window.Telemetry?.record('ears.question', {
+            mode: this.mode,
+            interval: this.currentInterval || '',
+            direction: this.currentDirection || '',
+            correct,
+            durationSec: Math.round(durationSec * 100) / 100
+        });
         try {
             if (window.FusekiStats) window.FusekiStats.game({
                 m: `ears-${this.mode}`,
                 r: correct ? 'pass' : 'fail',
-                d: (performance.now() - this.questionStartedAt) / 1000
+                d: durationSec
             });
         } catch (error) {
             // Statistics must never break the app (owner, 2026-10-11).
@@ -987,6 +995,12 @@ class EarTrainingController {
             }
         }
         if (this.mode === 'sing') this.reportQuestion(success);
+        window.Telemetry?.record('ears.sing.complete', {
+            mode: this.mode,
+            interval: this.currentInterval || '',
+            success,
+            reason: reason || (success ? 'matched' : 'failed')
+        });
 
         // Auto-advance after sing mode completes
         if (this.autoAdvance) {
@@ -1131,6 +1145,7 @@ class EarTrainingController {
 
         // Start drone
         this.droneActive = true;
+        window.Telemetry?.record('ears.drone.start', { midi: this.droneTargetMidi });
         if (this.droneTargetMidi !== null) this.droneSynth.startMidi(this.droneTargetMidi);
 
         // Start pitch detection with echo cancellation
@@ -1140,6 +1155,7 @@ class EarTrainingController {
     stopDroneTest() {
         if (!this.droneActive) return;
 
+        window.Telemetry?.record('ears.drone.stop', { midi: this.droneTargetMidi });
         this.droneActive = false;
         this.droneSynth.stopAll();
 

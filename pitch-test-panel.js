@@ -302,11 +302,21 @@ const PitchTestPanel = (function () {
             takeRecorded = true;
             log(`take recorded: ${hit.length}/${active.length} on pitch`);
             updateProgressLine();
+            const takeDurationSec = (performance.now() - session.startedAt) / 1000;
+            window.Telemetry?.record('sing.take.complete', {
+                tool: config.progressTool,
+                statsMode: config.statsMode(),
+                hit: hit.length,
+                total: active.length,
+                avgCents: avgCents === null ? null : Math.round(avgCents * 10) / 10,
+                durationSec: Math.round(takeDurationSec * 100) / 100,
+                missedLabels: active.filter(t => t.result === 'missed').map(t => t.label).slice(0, 12)
+            });
             try {
                 if (window.FusekiStats) window.FusekiStats.game({
                     m: config.statsMode(),
                     r: 'done',
-                    d: (performance.now() - session.startedAt) / 1000,
+                    d: takeDurationSec,
                     hit: hit.length,
                     total: active.length,
                     cents: avgCents
@@ -468,6 +478,7 @@ const PitchTestPanel = (function () {
             if (!ok) {
                 syncControls();
                 setStatus('Microphone unavailable or access denied.');
+                window.Telemetry?.record('sing.mic.error', { tool: config.progressTool });
                 return;
             }
             syncControls();
@@ -500,11 +511,20 @@ const PitchTestPanel = (function () {
             updateKeyReadout();
             view.resize();
             resetSession();
+            window.Telemetry?.record('sing.open', {
+                tool: config.progressTool,
+                statsMode: config.statsMode()
+            });
             await startListening();
         }
 
         function close() {
             if (!panelOpen && !session.listening) return;
+            window.Telemetry?.record('sing.close', {
+                tool: config.progressTool,
+                statsMode: config.statsMode(),
+                takeRecorded
+            });
             cancelGuide();
             stopListening();
             panelOpen = false;

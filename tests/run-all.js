@@ -24,6 +24,7 @@ const PARALLEL_SUITES = [
     'test-controls.js',
     'test-playback-engine.js',
     'test-usage-stats.js',
+    'test-telemetry.js',
     'test-staff-page.js',
     'test-staff-view.js',
     'test-player-live.js',

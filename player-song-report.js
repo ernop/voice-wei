@@ -494,12 +494,31 @@ vi. Break any of these rules sooner than say anything outright barbarous.
                     );
                     this.updateSongReportControls();
                     this.updateStatus(`Song report ready: ${entries.length} notes`);
+                    window.Telemetry?.record('player.report.result', {
+                        videoId: requestVideoId,
+                        ok: true,
+                        provider: result.provider,
+                        model: result.model,
+                        ms: elapsedMs,
+                        lines: entries.length,
+                        anchored: anchoredCount
+                    });
                 } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    const elapsedMs = Date.now() - startedAt;
+                    window.Telemetry?.record('player.report.result', {
+                        videoId: requestVideoId,
+                        ok: false,
+                        provider,
+                        model,
+                        ms: elapsedMs,
+                        error: message
+                    });
                     this.songReportRequestState = {
                         ...this.songReportRequestState,
                         phase: 'failed',
-                        elapsedMs: Date.now() - startedAt,
-                        error: error instanceof Error ? error.message : String(error)
+                        elapsedMs,
+                        error: message
                     };
                     this.logError('Song Report Error', error);
                     this.updateStatus(`Song report failed: ${error instanceof Error ? error.message : String(error)}`);

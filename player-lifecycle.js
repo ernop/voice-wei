@@ -197,6 +197,17 @@ const PlayerLifecycle = (function () {
             details
         ].filter(Boolean).join('; ');
         console.info(`[playback diagnostic] ${text}`);
+        if (event !== 'heartbeat') {
+            window.Telemetry?.record(`player.lifecycle.${event}`, {
+                visibility: breadcrumb.visibility,
+                appStatus: playback.appStatus,
+                youtubeState: youtubeStateName(playback.youtubeState),
+                mediaSession: playback.mediaSessionState,
+                keepAlive: playback.keepAlive,
+                videoId: playback.videoId || '',
+                ...detail
+            });
+        }
         if (report && !options.silent) report(text);
     }
 

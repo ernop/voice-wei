@@ -9,6 +9,8 @@ interface Window {
 
     // Early frontend error monitor
     __voiceWeiErrors?: Array<{ type: string; message: string; source?: string }>;
+    __voiceWeiTelemetryDrained?: number;
+    __voiceWeiTelemetryForceSend?: boolean;
     __voiceWeiStartup?: {
         budgetMs: number;
         ready: boolean;
@@ -75,6 +77,7 @@ interface Window {
     PlayerLifecycle?: PlayerLifecycleApi;
     MediaSessionCore?: MediaSessionCoreApi;
     UsageStats?: { engaged: () => boolean };
+    Telemetry?: TelemetryApi;
     PitchTestPanel?: any;
     DiagLog?: any;
     ProgressStore?: any;
@@ -234,6 +237,28 @@ interface Window {
             flush(): Int8Array;
         };
     };
+}
+
+interface TelemetryEventRecord {
+    event: string;
+    ts: string;
+    page: string;
+    data: Record<string, unknown>;
+}
+
+interface TelemetryRecordOptions {
+    immediate?: boolean;
+}
+
+interface TelemetryFlushOptions {
+    useBeacon?: boolean;
+}
+
+interface TelemetryApi {
+    record: (event: string, data?: Record<string, unknown>, options?: TelemetryRecordOptions) => void;
+    flush: (options?: TelemetryFlushOptions) => Promise<boolean>;
+    recent: () => TelemetryEventRecord[];
+    pendingCount: () => number;
 }
 
 interface FindPuzzleBoard {

@@ -299,6 +299,13 @@ class PlayerController {
             endInitialization();
 
             const report = await PlayerStartup.finish();
+            window.Telemetry?.record('player.startup', {
+                readyAtMs: report.readyAtMs,
+                budgetMs: report.budgetMs,
+                withinBudget: report.withinBudget,
+                playlistCount: this.playlist.length,
+                favoritesCount: Object.keys(this.favorites).length
+            });
             const phaseSummary = report.phases
                 .filter(phase => phase.name !== 'application initialization')
                 .map(phase => `${phase.name} ${phase.durationMs.toFixed(1)}ms`)
@@ -1434,9 +1441,16 @@ class PlayerController {
         this.isProcessingRequest = true;
         this.updateRequestUI(true);
         this.updateStatus(`Searching YouTube for ${this.truncateForStatus(query)}...`);
+        const startedAt = performance.now();
 
         try {
             const result = await this.searchDirectAndAddToPlaylist(query);
+            window.Telemetry?.record('player.search.result', {
+                mode: 'direct',
+                query,
+                addedCount: result.addedCount,
+                ms: Math.round(performance.now() - startedAt)
+            });
             if (result.addedCount === 0) {
                 this.updateStatus(`No YouTube matches for: ${this.truncateForStatus(query)}`);
                 return;
@@ -1447,6 +1461,12 @@ class PlayerController {
             this.updateStatus(`Playing ${result.addedCount} keyless result${result.addedCount === 1 ? '' : 's'}`);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            window.Telemetry?.record('player.search.error', {
+                mode: 'direct',
+                query,
+                ms: Math.round(performance.now() - startedAt),
+                error: message
+            });
             this.logError('Direct Music Search Error', error);
             this.updateStatus(`YouTube search failed: ${message}`);
         } finally {
@@ -1504,12 +1524,21 @@ class PlayerController {
         this.isProcessingRequest = true;
         this.updateRequestUI(true);
         this.updateStatus(`Processing with ${this.activeModelLabel()}...`);
+        const startedAt = performance.now();
 
         try {
             const result = await this.interpretMusicRequest(request);
             this.hideApiKeyProblem();
 
             if (!result || !result.songList || result.songList.length === 0) {
+                window.Telemetry?.record('player.search.result', {
+                    mode: 'ai',
+                    provider: this.settings.aiProvider,
+                    outcome: 'no-songs',
+                    requestedCount: 0,
+                    addedCount: 0,
+                    ms: Math.round(performance.now() - startedAt)
+                });
                 this.updateStatus('No songs found. Try again.');
                 if (this.settings.readClaudeResponse) {
                     this.speakText('No songs found. Try again.');
@@ -1541,6 +1570,15 @@ class PlayerController {
             const attemptedTerms = playlistResult?.attemptedTerms || result.songList.map(s => s.searchTerm).filter(Boolean);
 
             if (addedCount === 0) {
+                window.Telemetry?.record('player.search.result', {
+                    mode: 'ai',
+                    provider: this.settings.aiProvider,
+                    outcome: 'no-youtube-matches',
+                    requestedCount: result.songList.length,
+                    addedCount: 0,
+                    skippedCount,
+                    ms: Math.round(performance.now() - startedAt)
+                });
                 const termsText = this.formatSearchTermsForDisplay(attemptedTerms);
                 this.updateStatus(`No YouTube matches for: ${termsText}`);
                 this.addMessage('claude', 'No YouTube matches', `Attempted search terms:\n${attemptedTerms.join('\n')}`);
@@ -1559,6 +1597,15 @@ class PlayerController {
             // refused start would sit silent under a "Playing" status, so the
             // built playlist waits for one tap instead.
             if (!this.isPlaying && !navigator.userActivation.hasBeenActive) {
+                window.Telemetry?.record('player.search.result', {
+                    mode: 'ai',
+                    provider: this.settings.aiProvider,
+                    outcome: 'ready',
+                    requestedCount: result.songList.length,
+                    addedCount,
+                    skippedCount,
+                    ms: Math.round(performance.now() - startedAt)
+                });
                 this.updateStatus(`Playlist ready: ${addedCount} song${addedCount === 1 ? '' : 's'}${skipText} - tap Play to start`);
                 return 'ready';
             }
@@ -1568,12 +1615,29 @@ class PlayerController {
             if (!this.isPlaying) {
                 this.playPlaylist();
             }
+            window.Telemetry?.record('player.search.result', {
+                mode: 'ai',
+                provider: this.settings.aiProvider,
+                outcome: 'playing',
+                requestedCount: result.songList.length,
+                addedCount,
+                skippedCount,
+                ms: Math.round(performance.now() - startedAt)
+            });
             this.updateStatus(skippedCount > 0
                 ? `Playing ${addedCount} song${addedCount > 1 ? 's' : ''}; ${skippedCount} not added`
                 : 'Playing');
             return 'playing';
         } catch (error) {
             const message = error && error.message ? error.message : 'Music lookup failed';
+            window.Telemetry?.record('player.search.error', {
+                mode: 'ai',
+                provider: this.settings.aiProvider,
+                errorName: error?.name || 'Error',
+                missingKey: Boolean(error?.missingKey),
+                ms: Math.round(performance.now() - startedAt),
+                error: message
+            });
             if (error && error.name === 'NoSongsFoundError') {
                 const requestSummary = this.truncateForStatus(requestText);
                 this.updateStatus(`No songs found for: ${requestSummary}`);
@@ -1658,6 +1722,11 @@ class PlayerController {
             }
             this.markLibraryDirty?.();
             this.updateSyncUI?.();
+            window.Telemetry?.record('player.favorite.toggle', {
+                videoId,
+                starred: false,
+                totalFavorites: Object.keys(this.favorites).length
+            });
             return false;
         } else if (songData) {
             // Add to favorites: the Song plus when it was favorited
@@ -1675,6 +1744,11 @@ class PlayerController {
             }
             this.markLibraryDirty?.();
             this.updateSyncUI?.();
+            window.Telemetry?.record('player.favorite.toggle', {
+                videoId,
+                starred: true,
+                totalFavorites: Object.keys(this.favorites).length
+            });
             return true;
         }
         return false;

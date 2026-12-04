@@ -66,6 +66,8 @@
     let puzzle = puzzleApi.PUZZLE;
     let letters = boards[puzzleId];
     let upgrade = false;
+    let lastTelemetryState = '';
+    let telemetryDebounce = 0;
 
     const saved = store.loadJson(keys.GAMES_FIND, null, isSaved);
     if (saved && typeof saved === 'object') {
@@ -135,6 +137,23 @@
         });
         inputs.forEach((input, index) => showLetter(input, letters[index]));
         drawLines();
+        const filled = letters.filter(Boolean).length;
+        if (filled > 0) {
+            const stateKey = `${puzzleId}:${letters.join('')}`;
+            if (stateKey !== lastTelemetryState) {
+                lastTelemetryState = stateKey;
+                const matchedRows = board.rows.filter(r => r.score > 0).length;
+                window.clearTimeout(telemetryDebounce);
+                telemetryDebounce = window.setTimeout(() => {
+                    window.Telemetry?.record('games.progress', {
+                        puzzleId,
+                        filled,
+                        total: board.total,
+                        matchedRows
+                    });
+                }, 800);
+            }
+        }
     }
 
     function drawLines() {
@@ -282,6 +301,7 @@
         markChips();
         persist();
         render();
+        window.Telemetry?.record('games.select', { puzzleId });
     }
 
     const chipRow = document.createElement('div');

@@ -10,11 +10,19 @@ header('X-Content-Type-Options: nosniff');
 
 $requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $isSyncRequest = isset($_GET['sync']);
+$isTelemetryRequest = isset($_GET['telemetry']);
 if ($isSyncRequest) {
     if ($requestMethod !== 'GET' && $requestMethod !== 'POST') {
         http_response_code(405);
         header('Allow: GET, POST');
         echo json_encode(['error' => 'Only GET and POST requests are accepted for sync']);
+        exit;
+    }
+} elseif ($isTelemetryRequest) {
+    if ($requestMethod !== 'GET' && $requestMethod !== 'POST') {
+        http_response_code(405);
+        header('Allow: GET, POST');
+        echo json_encode(['error' => 'Only GET and POST requests are accepted for telemetry']);
         exit;
     }
 } elseif ($requestMethod !== 'GET') {
@@ -1104,11 +1112,456 @@ function youtubeListingAnswer($params) {
     throw new YouTubeListingError(400, 'Unknown YouTube operation (use channel, releases, playlist, or more)');
 }
 
+// ---------------- Flat asynchronous telemetry & server logging ----------------
+// Client interaction/goal/error batches (POST proxy.php?telemetry=1) and
+// server-side route/error diagnostics append to shared/telemetry.jsonl
+// (outside webroot in the releases layout, or system temp dir locally).
+// Reading over HTTP (GET proxy.php?telemetry=read) uses shared/sync-auth.json.
+const TELEMETRY_MAX_BODY_BYTES = 65536;
+const TELEMETRY_MAX_EVENTS_PER_BATCH = 50;
+const TELEMETRY_MAX_FILE_BYTES = 20971520; // 20 MiB
+const TELEMETRY_MAX_STRING_CHARS = 500;
+const TELEMETRY_MAX_DEPTH = 4;
+const TELEMETRY_MAX_KEYS = 40;
+const TELEMETRY_READ_DEFAULT_LIMIT = 200;
+const TELEMETRY_READ_MAX_LIMIT = 1000;
+const TELEMETRY_READ_TAIL_BYTES = 4194304; // 4 MiB per file tail scan
+
+function telemetryStorageDir($scriptDir = __DIR__) {
+    $shared = syncSharedDirectory($scriptDir);
+    if ($shared !== null) {
+        return $shared;
+    }
+    $dir = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'voice-wei-telemetry';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    return is_dir($dir) ? $dir : null;
+}
+
+function telemetryUtcIso() {
+    $now = microtime(true);
+    $secs = (int) floor($now);
+    $ms = (int) round(($now - $secs) * 1000);
+    if ($ms >= 1000) {
+        $secs += 1;
+        $ms = 0;
+    }
+    return gmdate('Y-m-d\TH:i:s', $secs) . sprintf('.%03dZ', $ms);
+}
+
+function telemetryUrlHost($url) {
+    $host = @parse_url((string) $url, PHP_URL_HOST);
+    return is_string($host) ? strtolower($host) : '';
+}
+
+function telemetrySanitizeString($value, $maxLen = TELEMETRY_MAX_STRING_CHARS) {
+    $str = (string) $value;
+    $str = preg_replace(
+        '/\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})|Bearer\s+[A-Za-z0-9._~+\/-]+=*/i',
+        '[redacted]',
+        $str
+    );
+    if ($str === null) {
+        return '';
+    }
+    if (strlen($str) > $maxLen) {
+        return substr($str, 0, max(0, $maxLen - 3)) . '...';
+    }
+    return $str;
+}
+
+function telemetryIsSensitiveKey($key) {
+    return preg_match('/(?:api[_-]?key|token|secret|password|passphrase|authorization|cookie|credential)/i', (string) $key) === 1;
+}
+
+function telemetrySanitizeValue($value, $depth = 0) {
+    if ($value === null || is_bool($value) || is_int($value)) {
+        return $value;
+    }
+    if (is_float($value)) {
+        return is_finite($value) ? $value : null;
+    }
+    if (is_string($value)) {
+        return telemetrySanitizeString($value);
+    }
+    if (!is_array($value)) {
+        return null;
+    }
+    if ($depth >= TELEMETRY_MAX_DEPTH) {
+        return '[truncated]';
+    }
+    $isList = array_is_list($value);
+    $out = [];
+    $count = 0;
+    foreach ($value as $k => $v) {
+        if ($count >= TELEMETRY_MAX_KEYS) {
+            break;
+        }
+        $count++;
+        if ($isList) {
+            $out[] = telemetrySanitizeValue($v, $depth + 1);
+        } else {
+            $safeKey = telemetrySanitizeString((string) $k, 64);
+            if ($safeKey === '') {
+                continue;
+            }
+            $out[$safeKey] = telemetryIsSensitiveKey($safeKey)
+                ? '[redacted]'
+                : telemetrySanitizeValue($v, $depth + 1);
+        }
+    }
+    return $out;
+}
+
+function telemetryAppendLines($lines, $scriptDir = __DIR__, $maxFileBytes = TELEMETRY_MAX_FILE_BYTES) {
+    if (!is_array($lines) || count($lines) === 0) {
+        return false;
+    }
+    $dir = telemetryStorageDir($scriptDir);
+    if ($dir === null) {
+        return false;
+    }
+    $lockPath = $dir . DIRECTORY_SEPARATOR . 'telemetry.lock';
+    $lock = @fopen($lockPath, 'c+');
+    if ($lock === false) {
+        return false;
+    }
+    if (!flock($lock, LOCK_EX)) {
+        fclose($lock);
+        return false;
+    }
+    try {
+        $logPath = $dir . DIRECTORY_SEPARATOR . 'telemetry.jsonl';
+        $rotatedPath = $dir . DIRECTORY_SEPARATOR . 'telemetry.1.jsonl';
+        if (is_file($logPath)) {
+            clearstatcache(true, $logPath);
+            $size = @filesize($logPath);
+            if ($size !== false && $size >= $maxFileBytes) {
+                @rename($logPath, $rotatedPath);
+            }
+        }
+        $payload = implode("\n", $lines) . "\n";
+        $written = @file_put_contents($logPath, $payload, FILE_APPEND);
+        @chmod($logPath, 0600);
+        return $written === strlen($payload);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+function telemetryLogServerEvent($event, $data = [], $scriptDir = __DIR__) {
+    $record = [
+        'ts' => telemetryUtcIso(),
+        'src' => 'server',
+        'event' => telemetrySanitizeString($event, 80),
+        'data' => telemetrySanitizeValue($data)
+    ];
+    $line = json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if (!is_string($line)) {
+        return;
+    }
+    telemetryAppendLines([$line], $scriptDir);
+    $status = (int) ($data['status'] ?? 200);
+    if (PHP_SAPI !== 'cli' && $status >= 400) {
+        @error_log('[voice-wei proxy] ' . $line);
+    }
+}
+
+function telemetryReadFileTailLines($path, $maxBytes = TELEMETRY_READ_TAIL_BYTES) {
+    if (!is_file($path) || !is_readable($path)) {
+        return [];
+    }
+    clearstatcache(true, $path);
+    $size = @filesize($path);
+    if ($size === false || $size === 0) {
+        return [];
+    }
+    $fh = @fopen($path, 'rb');
+    if ($fh === false) {
+        return [];
+    }
+    try {
+        $offset = $size > $maxBytes ? ($size - $maxBytes) : 0;
+        if ($offset > 0) {
+            fseek($fh, $offset);
+        }
+        $chunk = fread($fh, $maxBytes);
+        if (!is_string($chunk) || $chunk === '') {
+            return [];
+        }
+        if ($offset > 0) {
+            $firstNl = strpos($chunk, "\n");
+            if ($firstNl === false) {
+                return [];
+            }
+            $chunk = substr($chunk, $firstNl + 1);
+        }
+        $rawLines = explode("\n", trim($chunk));
+        return array_values(array_filter($rawLines, fn($line) => $line !== ''));
+    } finally {
+        fclose($fh);
+    }
+}
+
+function telemetryMatchesFilter($record, $eventPrefix, $pageFilter, $srcFilter, $sinceFilter) {
+    if (!is_array($record)) {
+        return false;
+    }
+    if ($eventPrefix !== '' && strpos((string) ($record['event'] ?? ''), $eventPrefix) !== 0) {
+        return false;
+    }
+    if ($pageFilter !== '' && ((string) ($record['page'] ?? '')) !== $pageFilter) {
+        return false;
+    }
+    if ($srcFilter !== '' && ((string) ($record['src'] ?? '')) !== $srcFilter) {
+        return false;
+    }
+    if ($sinceFilter !== '' && strcmp((string) ($record['ts'] ?? ''), $sinceFilter) < 0) {
+        return false;
+    }
+    return true;
+}
+
+function telemetryReadEvents($query, $scriptDir = __DIR__) {
+    $limit = isset($query['limit']) ? (int) $query['limit'] : TELEMETRY_READ_DEFAULT_LIMIT;
+    if ($limit < 1) {
+        $limit = 1;
+    } elseif ($limit > TELEMETRY_READ_MAX_LIMIT) {
+        $limit = TELEMETRY_READ_MAX_LIMIT;
+    }
+    $eventPrefix = is_string($query['event'] ?? null) ? trim($query['event']) : '';
+    $pageFilter = is_string($query['page'] ?? null) ? trim($query['page']) : '';
+    $srcFilter = is_string($query['src'] ?? null) ? trim($query['src']) : '';
+    $sinceFilter = is_string($query['since'] ?? null) ? trim($query['since']) : '';
+
+    $dir = telemetryStorageDir($scriptDir);
+    if ($dir === null) {
+        return ['count' => 0, 'totalScanned' => 0, 'fileBytes' => 0, 'events' => []];
+    }
+    $logPath = $dir . DIRECTORY_SEPARATOR . 'telemetry.jsonl';
+    $rotatedPath = $dir . DIRECTORY_SEPARATOR . 'telemetry.1.jsonl';
+    $fileBytes = is_file($logPath) ? (int) @filesize($logPath) : 0;
+
+    $primaryLines = telemetryReadFileTailLines($logPath);
+    $matchedRev = [];
+    $scanned = 0;
+    for ($i = count($primaryLines) - 1; $i >= 0; $i--) {
+        $scanned++;
+        $rec = json_decode($primaryLines[$i], true);
+        if (telemetryMatchesFilter($rec, $eventPrefix, $pageFilter, $srcFilter, $sinceFilter)) {
+            $matchedRev[] = $rec;
+            if (count($matchedRev) >= $limit) {
+                break;
+            }
+        }
+    }
+    if (count($matchedRev) < $limit && is_file($rotatedPath)) {
+        $olderLines = telemetryReadFileTailLines($rotatedPath);
+        for ($i = count($olderLines) - 1; $i >= 0; $i--) {
+            $scanned++;
+            $rec = json_decode($olderLines[$i], true);
+            if (telemetryMatchesFilter($rec, $eventPrefix, $pageFilter, $srcFilter, $sinceFilter)) {
+                $matchedRev[] = $rec;
+                if (count($matchedRev) >= $limit) {
+                    break;
+                }
+            }
+        }
+    }
+
+    $events = array_reverse($matchedRev);
+    return [
+        'count' => count($events),
+        'totalScanned' => $scanned,
+        'fileBytes' => $fileBytes,
+        'events' => $events
+    ];
+}
+
+function telemetryHandleRequest($op, $method, $headers, $query, $rawBody, $scriptDir = __DIR__, $serverMeta = []) {
+    if (!is_string($op)) {
+        return [
+            'status' => 400,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Unknown telemetry operation'])
+        ];
+    }
+
+    if ($op === 'read') {
+        if ($method !== 'GET') {
+            return [
+                'status' => 405,
+                'headers' => ['Content-Type' => 'application/json', 'Allow' => 'GET'],
+                'body' => json_encode(['error' => 'Telemetry read accepts GET only'])
+            ];
+        }
+        $sharedDir = syncSharedDirectory($scriptDir);
+        $expectedHash = syncReadAuthHash($sharedDir);
+        if ($expectedHash === null) {
+            return [
+                'status' => 503,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Telemetry read is not configured on this server'])
+            ];
+        }
+        $token = is_string($headers['token'] ?? null) ? trim($headers['token']) : '';
+        if ($token === '' || !hash_equals($expectedHash, hash('sha256', $token))) {
+            telemetryLogServerEvent('proxy.error', [
+                'route' => 'telemetry-read',
+                'status' => 401,
+                'code' => 'invalid_sync_token'
+            ], $scriptDir);
+            return [
+                'status' => 401,
+                'headers' => ['Content-Type' => 'application/json'],
+                'body' => json_encode(['error' => 'Invalid sync key'])
+            ];
+        }
+        $result = telemetryReadEvents($query, $scriptDir);
+        return [
+            'status' => 200,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+        ];
+    }
+
+    if ($op !== '1' && $op !== 'ingest') {
+        return [
+            'status' => 400,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Unknown telemetry operation'])
+        ];
+    }
+    if ($method !== 'POST') {
+        return [
+            'status' => 405,
+            'headers' => ['Content-Type' => 'application/json', 'Allow' => 'POST'],
+            'body' => json_encode(['error' => 'Telemetry ingest accepts POST only'])
+        ];
+    }
+
+    if (!is_string($rawBody)) {
+        $rawBody = '';
+    }
+    if (strlen($rawBody) > TELEMETRY_MAX_BODY_BYTES) {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'telemetry-ingest',
+            'status' => 413,
+            'code' => 'payload_too_large',
+            'bytes' => strlen($rawBody)
+        ], $scriptDir);
+        return [
+            'status' => 413,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Telemetry payload exceeds 64 KiB limit'])
+        ];
+    }
+
+    $decoded = json_decode($rawBody, true);
+    if (!is_array($decoded)) {
+        return [
+            'status' => 400,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Malformed telemetry JSON'])
+        ];
+    }
+
+    $rawEvents = [];
+    if (isset($decoded['events']) && is_array($decoded['events'])) {
+        $rawEvents = array_slice($decoded['events'], 0, TELEMETRY_MAX_EVENTS_PER_BATCH);
+    } elseif (isset($decoded['event'])) {
+        $rawEvents = [$decoded];
+    }
+
+    $envCid = is_string($decoded['cid'] ?? null) ? telemetrySanitizeString($decoded['cid'], 64) : '';
+    $envSid = is_string($decoded['sid'] ?? null) ? telemetrySanitizeString($decoded['sid'], 64) : '';
+    $envPage = is_string($decoded['page'] ?? null) ? telemetrySanitizeString($decoded['page'], 80) : '';
+    $envVer = is_string($decoded['ver'] ?? null) ? telemetrySanitizeString($decoded['ver'], 32) : '';
+    $envVp = is_string($decoded['vp'] ?? null) ? telemetrySanitizeString($decoded['vp'], 32) : '';
+    $ua = is_string($serverMeta['ua'] ?? null) ? telemetrySanitizeString($serverMeta['ua'], 160) : '';
+    $remoteAddr = is_string($serverMeta['remoteAddr'] ?? null) ? trim($serverMeta['remoteAddr']) : '';
+    $ipHash = $remoteAddr !== '' ? substr(hash('sha256', $remoteAddr . '|' . gmdate('Y-m-d')), 0, 12) : '';
+
+    $lines = [];
+    foreach ($rawEvents as $item) {
+        if (!is_array($item) || !is_string($item['event'] ?? null)) {
+            continue;
+        }
+        $eventName = strtolower(trim($item['event']));
+        if (!preg_match('/^[a-z0-9][a-z0-9._:-]{0,79}$/', $eventName)) {
+            continue;
+        }
+        $page = is_string($item['page'] ?? null) && $item['page'] !== ''
+            ? telemetrySanitizeString($item['page'], 80)
+            : $envPage;
+        $record = [
+            'ts' => telemetryUtcIso(),
+            'src' => 'client',
+            'event' => $eventName,
+            'page' => $page
+        ];
+        if ($envVer !== '') {
+            $record['ver'] = $envVer;
+        }
+        if ($envCid !== '') {
+            $record['cid'] = $envCid;
+        }
+        if ($envSid !== '') {
+            $record['sid'] = $envSid;
+        }
+        if ($envVp !== '') {
+            $record['vp'] = $envVp;
+        }
+        if (is_string($item['ts'] ?? null) && $item['ts'] !== '') {
+            $record['clientTs'] = telemetrySanitizeString($item['ts'], 40);
+        }
+        if ($ua !== '') {
+            $record['ua'] = $ua;
+        }
+        if ($ipHash !== '') {
+            $record['ip'] = $ipHash;
+        }
+        $record['data'] = isset($item['data']) && is_array($item['data'])
+            ? telemetrySanitizeValue($item['data'])
+            : [];
+        $encoded = json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (is_string($encoded)) {
+            $lines[] = $encoded;
+        }
+    }
+
+    if (count($lines) === 0) {
+        return [
+            'status' => 400,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'No valid telemetry events'])
+        ];
+    }
+
+    if (!telemetryAppendLines($lines, $scriptDir)) {
+        return [
+            'status' => 500,
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode(['error' => 'Could not persist telemetry'])
+        ];
+    }
+
+    return [
+        'status' => 204,
+        'headers' => [],
+        'body' => ''
+    ];
+}
+
 // Page-read mode: proxy.php?readUrl=https://example.com/page
 if (isset($_GET['readUrl'])) {
+    $startedAt = microtime(true);
     $requestedUrl = trim($_GET['readUrl']);
     $url = resolveReadablePageUrl($requestedUrl);
     if (!isPublicHttpUrl($url)) {
+        telemetryLogServerEvent('proxy.error', ['route' => 'readUrl', 'status' => 400, 'code' => 'non_public_url', 'host' => telemetryUrlHost($requestedUrl)]);
         http_response_code(400);
         echo json_encode(['error' => 'Only public http(s) page URLs can be read']);
         exit;
@@ -1116,7 +1569,15 @@ if (isset($_GET['readUrl'])) {
 
     $result = makePageRequest($url);
     if ($result['httpCode'] < 200 || $result['httpCode'] >= 300 || !$result['response']) {
-        http_response_code($result['httpCode'] === 413 ? 413 : 502);
+        $respStatus = $result['httpCode'] === 413 ? 413 : 502;
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'readUrl',
+            'status' => $respStatus,
+            'upstreamStatus' => $result['httpCode'],
+            'host' => telemetryUrlHost($url),
+            'error' => $result['error']
+        ]);
+        http_response_code($respStatus);
         echo json_encode(['error' => $result['error'] ?: "Could not read page: HTTP {$result['httpCode']}"]);
         exit;
     }
@@ -1131,6 +1592,11 @@ if (isset($_GET['readUrl'])) {
         || (!$isHtmlResponse && preg_match('/\.pdf($|\?)/i', $url));
     if ($looksPdf) {
         $pathName = basename(parse_url($url, PHP_URL_PATH) ?: '');
+        telemetryLogServerEvent('proxy.readurl.ok', [
+            'host' => telemetryUrlHost($url),
+            'kind' => 'pdf',
+            'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+        ]);
         echo json_encode([
             'url' => $url,
             'requestedUrl' => $requestedUrl,
@@ -1146,6 +1612,12 @@ if (isset($_GET['readUrl'])) {
         || stripos($result['contentType'], 'application/xhtml+xml') !== false
         || stripos($result['contentType'], 'text/plain') !== false;
     if (!$readableContentType) {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'readUrl',
+            'status' => 415,
+            'host' => telemetryUrlHost($url),
+            'contentType' => $result['contentType']
+        ]);
         http_response_code(415);
         echo json_encode(['error' => 'Remote URL is not a readable webpage or PDF']);
         exit;
@@ -1155,9 +1627,30 @@ if (isset($_GET['readUrl'])) {
     [$status, $answer] = readablePageAnswer($url, $requestedUrl, $result['contentType'], $body);
     $json = json_encode($answer);
     if ($json === false) {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'readUrl',
+            'status' => 502,
+            'host' => telemetryUrlHost($url),
+            'error' => json_last_error_msg()
+        ]);
         http_response_code(502);
         echo json_encode(['error' => "Page text from $url could not be encoded as JSON: " . json_last_error_msg()]);
         exit;
+    }
+    if ($status >= 400) {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'readUrl',
+            'status' => $status,
+            'host' => telemetryUrlHost($url),
+            'error' => $answer['error'] ?? ''
+        ]);
+    } else {
+        telemetryLogServerEvent('proxy.readurl.ok', [
+            'host' => telemetryUrlHost($url),
+            'kind' => 'text',
+            'charCount' => $answer['charCount'] ?? 0,
+            'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+        ]);
     }
     http_response_code($status);
     echo $json;
@@ -1168,8 +1661,10 @@ if (isset($_GET['readUrl'])) {
 // Streams raw bytes back with the upstream content type so the browser can
 // parse cross-origin assets (e.g. PDFs via PDF.js) without hitting CORS.
 if (isset($_GET['assetUrl'])) {
+    $startedAt = microtime(true);
     $assetUrl = trim($_GET['assetUrl']);
     if (!isPublicHttpUrl($assetUrl)) {
+        telemetryLogServerEvent('proxy.error', ['route' => 'assetUrl', 'status' => 400, 'code' => 'non_public_url', 'host' => telemetryUrlHost($assetUrl)]);
         http_response_code(400);
         echo json_encode(['error' => 'Only public http(s) asset URLs can be fetched']);
         exit;
@@ -1180,16 +1675,35 @@ if (isset($_GET['assetUrl'])) {
     $httpCode = $result['httpCode'];
     $contentType = $result['contentType'];
     if ($httpCode < 200 || $httpCode >= 300 || $bytes === false || $bytes === '') {
-        http_response_code($httpCode === 413 ? 413 : 502);
+        $respStatus = $httpCode === 413 ? 413 : 502;
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'assetUrl',
+            'status' => $respStatus,
+            'upstreamStatus' => $httpCode,
+            'host' => telemetryUrlHost($assetUrl),
+            'error' => $result['error']
+        ]);
+        http_response_code($respStatus);
         echo json_encode(['error' => $result['error'] ?: "Could not fetch PDF: HTTP {$httpCode}"]);
         exit;
     }
     if (stripos($contentType, 'application/pdf') === false && substr($bytes, 0, 5) !== '%PDF-') {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'assetUrl',
+            'status' => 415,
+            'host' => telemetryUrlHost($assetUrl),
+            'contentType' => $contentType
+        ]);
         http_response_code(415);
         echo json_encode(['error' => 'Remote asset is not a PDF']);
         exit;
     }
 
+    telemetryLogServerEvent('proxy.asseturl.ok', [
+        'host' => telemetryUrlHost($assetUrl),
+        'bytes' => strlen($bytes),
+        'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+    ]);
     header('Content-Type: application/pdf');
     header('Content-Length: ' . strlen($bytes));
     echo $bytes;
@@ -1200,9 +1714,23 @@ if (isset($_GET['assetUrl'])) {
 // &id=UC...), youtube=releases&id=UC..., youtube=playlist&id=<playlist id>,
 // youtube=more&token=<next-page token>.
 if (isset($_GET['youtube'])) {
+    $startedAt = microtime(true);
+    $ytOp = is_string($_GET['youtube']) ? $_GET['youtube'] : '';
     try {
-        echo json_encode(youtubeListingAnswer($_GET));
+        $answer = youtubeListingAnswer($_GET);
+        telemetryLogServerEvent('proxy.youtube.ok', [
+            'op' => $ytOp,
+            'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+        ]);
+        echo json_encode($answer);
     } catch (YouTubeListingError $error) {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'youtube',
+            'op' => $ytOp,
+            'status' => $error->status,
+            'retryAfter' => $error->retryAfterSeconds,
+            'error' => $error->getMessage()
+        ]);
         http_response_code($error->status);
         $body = ['error' => $error->getMessage()];
         if ($error->retryAfterSeconds > 0) {
@@ -1471,6 +1999,32 @@ function syncHandleRequest($op, $method, $headers, $rawBody, $scriptDir = __DIR_
     }
 }
 
+if (isset($_GET['telemetry'])) {
+    $rawBody = $requestMethod === 'POST'
+        ? file_get_contents('php://input', false, null, 0, TELEMETRY_MAX_BODY_BYTES + 1)
+        : '';
+    $telemetryResponse = telemetryHandleRequest(
+        $_GET['telemetry'],
+        $requestMethod,
+        ['token' => $_SERVER['HTTP_X_VOICE_WEI_SYNC_TOKEN'] ?? ''],
+        $_GET,
+        $rawBody === false ? '' : $rawBody,
+        __DIR__,
+        [
+            'ua' => $_SERVER['HTTP_USER_AGENT'] ?? '',
+            'remoteAddr' => $_SERVER['REMOTE_ADDR'] ?? ''
+        ]
+    );
+    http_response_code($telemetryResponse['status']);
+    foreach ($telemetryResponse['headers'] as $name => $value) {
+        header($name . ': ' . $value);
+    }
+    if ($telemetryResponse['body'] !== '') {
+        echo $telemetryResponse['body'];
+    }
+    exit;
+}
+
 if (isset($_GET['sync'])) {
     $rawBody = $requestMethod === 'POST'
         ? file_get_contents('php://input', false, null, 0, SYNC_BLOB_MAX_BYTES + 1)
@@ -1485,6 +2039,14 @@ if (isset($_GET['sync'])) {
         ],
         $rawBody === false ? '' : $rawBody
     );
+    if ($syncResponse['status'] >= 400) {
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'sync',
+            'op' => is_string($_GET['sync']) ? $_GET['sync'] : '',
+            'method' => $requestMethod,
+            'status' => $syncResponse['status']
+        ]);
+    }
     http_response_code($syncResponse['status']);
     foreach ($syncResponse['headers'] as $name => $value) {
         header($name . ': ' . $value);
@@ -1499,7 +2061,9 @@ if (isset($_GET['sync'])) {
 // The browser supplies only identity fields; it cannot choose the outbound
 // host, so this path adds no general-purpose SSRF surface.
 if (isset($_GET['lyrics'])) {
+    $startedAt = microtime(true);
     if ($_GET['lyrics'] !== 'search') {
+        telemetryLogServerEvent('proxy.error', ['route' => 'lyrics', 'status' => 400, 'code' => 'unknown_operation']);
         http_response_code(400);
         echo json_encode(['error' => 'Unknown lyrics operation']);
         exit;
@@ -1508,6 +2072,7 @@ if (isset($_GET['lyrics'])) {
     $trackParam = $_GET['track_name'] ?? '';
     $artistParam = $_GET['artist_name'] ?? '';
     if (!is_string($trackParam) || !is_string($artistParam)) {
+        telemetryLogServerEvent('proxy.error', ['route' => 'lyrics', 'status' => 400, 'code' => 'non_string_identity']);
         http_response_code(400);
         echo json_encode(['error' => 'Lyrics search identity must be text']);
         exit;
@@ -1515,11 +2080,13 @@ if (isset($_GET['lyrics'])) {
     $trackName = trim($trackParam);
     $artistName = trim($artistParam);
     if ($trackName === '') {
+        telemetryLogServerEvent('proxy.error', ['route' => 'lyrics', 'status' => 400, 'code' => 'missing_track']);
         http_response_code(400);
         echo json_encode(['error' => 'Lyrics search requires track_name']);
         exit;
     }
     if (strlen($trackName) > 300 || strlen($artistName) > 300) {
+        telemetryLogServerEvent('proxy.error', ['route' => 'lyrics', 'status' => 400, 'code' => 'identity_too_long']);
         http_response_code(400);
         echo json_encode(['error' => 'Lyrics search identity is too long']);
         exit;
@@ -1540,6 +2107,12 @@ if (isset($_GET['lyrics'])) {
     $body = $result['response'];
     if ($httpCode < 200 || $httpCode >= 300 || $body === false) {
         $timedOut = $httpCode === 504 || stripos($result['error'], 'timed out') !== false;
+        telemetryLogServerEvent('proxy.error', [
+            'route' => 'lyrics',
+            'status' => $timedOut ? 504 : 502,
+            'upstreamStatus' => $httpCode,
+            'error' => $result['error']
+        ]);
         http_response_code($timedOut ? 504 : 502);
         echo json_encode([
             'error' => $timedOut
@@ -1551,11 +2124,16 @@ if (isset($_GET['lyrics'])) {
 
     $data = json_decode($body, true);
     if (!is_array($data)) {
+        telemetryLogServerEvent('proxy.error', ['route' => 'lyrics', 'status' => 502, 'code' => 'invalid_json']);
         http_response_code(502);
         echo json_encode(['error' => 'Lyrics provider returned invalid JSON']);
         exit;
     }
 
+    telemetryLogServerEvent('proxy.lyrics.ok', [
+        'count' => count($data),
+        'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+    ]);
     echo json_encode($data);
     exit;
 }
@@ -1576,7 +2154,9 @@ if (isset($_GET['test'])) {
 
 $query = trim($_GET['q'] ?? '');
 if ($query !== '') {
+    $startedAt = microtime(true);
     if (strlen($query) > 500) {
+        telemetryLogServerEvent('proxy.error', ['route' => 'search', 'status' => 400, 'code' => 'query_too_long']);
         http_response_code(400);
         echo json_encode(['error' => 'Search query is too long']);
         exit;
@@ -1631,6 +2211,12 @@ if ($query !== '') {
                 ];
             }
             if ($results) {
+                telemetryLogServerEvent('proxy.search.ok', [
+                    'source' => 'piped',
+                    'instance' => $instance,
+                    'count' => count($results),
+                    'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+                ]);
                 echo json_encode(['results' => $results, 'source' => 'piped', 'instance' => $instance]);
                 exit;
             }
@@ -1659,6 +2245,12 @@ if ($query !== '') {
                 ];
             }
             if ($results) {
+                telemetryLogServerEvent('proxy.search.ok', [
+                    'source' => 'invidious',
+                    'instance' => $instance,
+                    'count' => count($results),
+                    'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+                ]);
                 echo json_encode(['results' => $results, 'source' => 'invidious', 'instance' => $instance]);
                 exit;
             }
@@ -1666,6 +2258,13 @@ if ($query !== '') {
         $lastError = $result['error'] ?: "HTTP {$result['httpCode']} from $instance";
     }
 
+    telemetryLogServerEvent('proxy.error', [
+        'route' => 'search',
+        'status' => 503,
+        'triedCount' => count($triedInstances),
+        'lastError' => $lastError,
+        'ms' => (int) round((microtime(true) - $startedAt) * 1000)
+    ]);
     http_response_code(503);
     echo json_encode([
         'error' => 'All search instances unavailable',
@@ -1676,5 +2275,12 @@ if ($query !== '') {
     exit;
 }
 
+if (count($_GET) > 0) {
+    telemetryLogServerEvent('proxy.error', [
+        'route' => 'unknown',
+        'status' => 400,
+        'params' => array_keys($_GET)
+    ]);
+}
 http_response_code(400);
 echo json_encode(['error' => 'Use q for music search, youtube for channel and playlist listing, lyrics for lyrics search, readUrl for webpages, or assetUrl for PDFs']);
