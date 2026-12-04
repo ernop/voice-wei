@@ -829,13 +829,6 @@ Other surfaces on the page:
   distinguishable. Background play on Android is off under the flag
   (`reason=keep-alive-disabled`): without the silent loop, the phone taking
   the audio looks the same as Chrome's hidden-page pause.
-- **Three-player prebuffer probe**: append `?prebufferProbe=1` to the Music
-  URL, load at least three songs, and start one. Normal playback remains on
-  its existing player while two muted off-screen players warm the next two
-  physical playlist entries. After about seven seconds, open Log and copy all
-  lines labeled **Prebuffer probe**; they report player readiness, cold start,
-  buffered seconds, warm-resume latency, and any YouTube errors. The probe is
-  diagnostic only and is completely absent without the query parameter.
 - **Stars**: a row star, the now-playing star, and the Big Lyrics star
   all change the same favorite; every
   view of that song, the starred count, the Load favorites count, and

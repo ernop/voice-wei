@@ -64,10 +64,6 @@ const PlayerSongLibrary = (function () {
                 this.renderSongLibrary();
             },
 
-            toggleSongLibraryPanel() {
-                this.setWorkspaceView(this.workspaceView === 'tools' ? 'queue' : 'tools');
-            },
-
             /** @param {FileList | File[]} files */
             async importSongLibraryFiles(files) {
                 const imported = [];

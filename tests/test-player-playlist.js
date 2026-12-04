@@ -47,7 +47,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
             PlayerPlaylist.install(harness);
             const body = document.getElementById('playlistBody');
             body.innerHTML = '';
-            harness.addPlaylistItemToDOM({
+            harness.addPlaylistItemsToDOM([{
                 id: 501,
                 videoId: 'restored-video',
                 name: 'Restored Song',
@@ -61,8 +61,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 searchTerm: 'Restored Artist Restored Song',
                 sourceKind: 'restored',
                 sourceLabel: 'Known at load'
-            });
-            harness.addPlaylistItemToDOM({
+            }, {
                 id: 502,
                 videoId: 'search-video',
                 name: 'Search Song',
@@ -77,7 +76,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 sourceKind: 'search',
                 sourceLabel: 'Search: Search Artist Search Song',
                 sourceSearchTerm: 'Search Artist Search Song'
-            });
+            }]);
             const rows = Array.from(body.querySelectorAll('.playlist-row'));
             const dataRows = rows.map(row => row.dataset.itemId);
             // One flat data line per row: leading gutter (star + lyric
@@ -140,8 +139,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 lyricsStatus: 'ready', lyricsData: { syncedLines: [], plainLyrics: 'hi' }
             };
             harness.playlist.push(timed, simple);
-            harness.addPlaylistItemToDOM(timed);
-            harness.addPlaylistItemToDOM(simple);
+            harness.addPlaylistItemsToDOM([timed, simple]);
             const row1 = document.querySelector('.playlist-row[data-item-id="701"]');
             const leading = row1.querySelector('.playlist-row-leading');
             leading.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -187,7 +185,6 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 PlayerPlaylist.install(harness);
                 PlayerSongReport.install(harness);
                 PlayerLyrics.install(harness);
-                harness.addPlaylistItemToDOM = () => {};
                 harness.addPlaylistItemsToDOM = () => {};
                 harness.lookups = 0;
                 harness.inFlight = 0;
@@ -306,7 +303,6 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 PlayerPlaylist.install(harness);
                 PlayerSongReport.install(harness);
                 PlayerLyrics.install(harness);
-                harness.addPlaylistItemToDOM = () => {};
                 harness.addPlaylistItemsToDOM = () => {};
                 return harness;
             };
@@ -1254,8 +1250,8 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
             ];
             for (const item of items) {
                 harness.playlist.push(item);
-                harness.addPlaylistItemToDOM(item);
             }
+            harness.addPlaylistItemsToDOM(items);
 
             const rowHidden = id => document.querySelector(`.playlist-row[data-item-id="${id}"]`).hidden;
             const status = document.getElementById('playlistFilterStatus');

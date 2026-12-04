@@ -744,7 +744,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
             };
             const prepared = await harness.prepareMusicSearchRequest(harness.musicSearchRequestFromText('all songs in https://example.test/page please'));
             const inferred = await harness.prepareMusicSearchRequest(harness.musicSearchRequestFromText('get the songs bands and search terms from the tvtropes regional riffs page'));
-            const prompt = harness.getMusicSearchPrompt(prepared);
+            const prompt = harness.getMusicSearchPrompts(prepared)[0];
             const longTextPrompts = harness.getMusicSearchPrompts({
                 ...harness.musicSearchRequestFromText(`Please extract every song. ${'Song line. '.repeat(7000)}`),
                 linkedPages: []
@@ -947,14 +947,12 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 messages: [],
                 addMessage(kind, label, text) { this.messages.push({ kind, label, text }); },
                 updateStatus() {},
-                addPlaylistItemToDOM() {},
                 addPlaylistItemsToDOM() {},
                 updatePlaylistLabel() {},
                 persistPlaylist() {},
                 speakText() {}
             };
             PlayerPlaylist.install(harness);
-            harness.addPlaylistItemToDOM = () => {};
             harness.addPlaylistItemsToDOM = () => {};
             harness.updatePlaylistLabel = () => {};
             harness.persistPlaylist = () => {};
@@ -1068,7 +1066,6 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                 Object.assign(harness, {
                     addMessage() {},
                     updateStatus() {},
-                    addPlaylistItemToDOM() {},
                     addPlaylistItemsToDOM() {},
                     updatePlaylistLabel() {},
                     persistPlaylist() {},
@@ -1386,7 +1383,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
             };
             const realYT = window.YT;
             window.YT = undefined;
-            harness.addPlaylistItemToDOM(item);
+            harness.addPlaylistItemsToDOM([item]);
             const beforeEnsure = {
                 hasEntry: harness.playerReadyPromises.has(item.id),
                 hasPlayerDiv: !!document.getElementById('active-youtube-player')

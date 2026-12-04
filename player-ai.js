@@ -472,11 +472,6 @@ const PlayerAi = (function () {
             },
 
             /** @param {PreparedMusicSearchRequest} prepared */
-            getMusicSearchPrompt(prepared) {
-                return this.getMusicSearchPrompts(prepared)[0];
-            },
-
-            /** @param {PreparedMusicSearchRequest} prepared */
             getMusicSearchPrompts(prepared) {
                 if (prepared.pageScope !== 'request') {
                     return this.getLinkedPagePrompts(prepared);

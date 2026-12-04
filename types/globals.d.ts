@@ -3,15 +3,7 @@
  * Only declare things that aren't defined in our JS files.
  */
 
-// -----------------------------------------------------------------------
-// Web Speech API extensions (not fully typed in lib.dom.d.ts)
-// -----------------------------------------------------------------------
-
 interface Window {
-    // SpeechRecognition is prefixed in some browsers
-    webkitSpeechRecognition: typeof SpeechRecognition;
-    SpeechRecognition: typeof SpeechRecognition;
-
     // Legacy AudioContext prefix
     webkitAudioContext: typeof AudioContext;
 
@@ -57,7 +49,6 @@ interface Window {
     ApiKeysStore?: any;
     PlayerApiKeys?: any;
     AppVersion?: { current: string };
-    PracticeAudio?: any;
     ScalesPlayback?: { AudioCoordinator: typeof ScalesAudioCoordinator };
     EarTraining?: {
         create: (options: any) => any;
@@ -71,7 +62,6 @@ interface Window {
     BooksResearch?: typeof BooksResearch;
     PlayerAi?: typeof PlayerAi;
     PlayerPlaylist?: typeof PlayerPlaylist;
-    PlayerPrebufferProbe?: typeof PlayerPrebufferProbe;
     PlayerLyrics?: typeof PlayerLyrics;
     PlayerSongReport?: typeof PlayerSongReport;
     PlayerSongLibrary?: typeof PlayerSongLibrary;
@@ -238,8 +228,6 @@ interface Window {
         recordSample: (midi: number, timeMs: number) => void;
     };
 
-    normalizeNoteName?: (spoken: string | null | undefined) => string | null;
-    normalizeModifier?: (spoken: string | null | undefined) => string | null;
     lamejs?: {
         Mp3Encoder: new (channels: number, samplerate: number, kbps: number) => {
             encodeBuffer(left: Int16Array, right?: Int16Array): Int8Array;
@@ -323,10 +311,6 @@ interface MediaSessionCoreApi {
 declare const Tone: typeof import('tone');
 declare const Vex: { Flow: any };
 
-declare function normalizeNoteName(spoken: string | null | undefined): string | null;
-declare function normalizeModifier(spoken: string | null | undefined): string | null;
-declare function normalizeScaleTypeName(spoken: string): string;
-
 // -----------------------------------------------------------------------
 // Ebook page CDN libraries (pdf.js, JSZip)
 // -----------------------------------------------------------------------
@@ -337,19 +321,5 @@ declare const JSZip: any;
 // -----------------------------------------------------------------------
 // YouTube IFrame API - YT namespace is declared by @types/youtube
 // -----------------------------------------------------------------------
-
-// -----------------------------------------------------------------------
-// SpeechRecognition event types (enhanced from lib.dom.d.ts)
-// -----------------------------------------------------------------------
-
-interface SpeechRecognitionEvent extends Event {
-    readonly resultIndex: number;
-    readonly results: SpeechRecognitionResultList;
-}
-
-interface SpeechRecognitionErrorEvent extends Event {
-    readonly error: string;
-    readonly message: string;
-}
 
 

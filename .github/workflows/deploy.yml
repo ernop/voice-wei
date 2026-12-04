@@ -7,7 +7,6 @@ on:
     paths-ignore:
       - '**.md'
       - '.cursor/**'
-      - 'demos/**'
   workflow_dispatch:
 
 permissions:

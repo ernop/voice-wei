@@ -218,7 +218,6 @@ class PlayerController {
 
         PlayerAi.install(this);
         PlayerPlaylist.install(this);
-        PlayerPrebufferProbe.install(this);
         PlayerLyrics.install(this);
         PlayerSongReport.install(this);
         PlayerSongLibrary.install(this);
@@ -698,18 +697,6 @@ class PlayerController {
         } catch (_ignored) {
             if (statusEl) statusEl.textContent = 'Browser-managed storage (export or enable Sync to back up favorites)';
         }
-    }
-
-    updateApiKeyUI(hasKey) {
-        this.updateApiKeyUIForProvider('claude', hasKey);
-    }
-
-    saveApiKey(apiKey) {
-        return this.saveApiKeyForProvider('claude', apiKey);
-    }
-
-    removeApiKey() {
-        this.removeApiKeyForProvider('claude');
     }
 
     setupApiKeyUI() {

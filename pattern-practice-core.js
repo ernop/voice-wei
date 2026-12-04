@@ -501,7 +501,7 @@ const PatternPracticeCore = (function () {
      * @returns {number[]}
      */
     function generateRandomOffsets(options) {
-        const { minOffset, maxOffset, length, initial, offsets } = phraseSeed(options);
+        const { minOffset, maxOffset, length, offsets } = phraseSeed(options);
 
         for (let i = 1; i < length; i++) {
             offsets.push(randomIntExcluding(minOffset, maxOffset, offsets[offsets.length - 1]));
@@ -686,7 +686,7 @@ const PatternPracticeCore = (function () {
      * @returns {number[]}
      */
     function generateAltoGapOffsets(options) {
-        const { dp, minOffset, maxOffset, length, initial, offsets } = phraseSeed(options);
+        const { dp, minOffset, maxOffset, length, offsets } = phraseSeed(options);
         const pairStarts = [2, 6].filter(offset => offset + 1 <= dp);
         const patterns = [];
         pairStarts.forEach(start => {
@@ -1303,24 +1303,6 @@ const PatternPracticeCore = (function () {
         return generateBalancedOffsets(options);
     }
 
-    /**
-     * Backward-compatible name for the default phrase generator.
-     * @param {{
-     *   scaleType: string,
-     *   startAtOne: boolean,
-     *   rangeLow: number,
-     *   rangeHigh: number,
-     *   minLength: number,
-     *   maxLength: number,
-     *   returnToInitial: boolean,
-     *   returnToRoot: boolean
-     * }} options
-     * @returns {number[]}
-     */
-    function generateClusteredOffsets(options) {
-        return generateBalancedOffsets(options);
-    }
-
     /** @param {number[]} offsets @param {string} scaleType */
     function reflectOffsets(offsets, scaleType) {
         const dp = degreesPerOctave(scaleType);
@@ -1530,8 +1512,7 @@ const PatternPracticeCore = (function () {
                     pushPhraseRest(events);
                 }
                 return events;
-            },
-            get beatCursor() { return beat; }
+            }
         };
     }
 
@@ -1594,7 +1575,6 @@ const PatternPracticeCore = (function () {
         generateSightSingingOffsets,
         generateBarbershopOffsets,
         generateGenreOffsets,
-        generateClusteredOffsets,
         generateRearrangeOffsets,
         insertChromaticPassingTones,
         melodicWildness,

@@ -141,10 +141,6 @@ class PlaybackState {
         this.status = 'idle';
     }
 
-    markError() {
-        this.status = 'error';
-    }
-
     /** @param {number} ms */
     suppressAutoAdvanceFor(ms) {
         this.suppressAutoAdvanceUntil = Date.now() + ms;

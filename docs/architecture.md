@@ -251,7 +251,6 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `api-keys-store.js` | Multi-provider API key read/write/remove (`openai`, `claude`, `gemini`) + OpenAI CORS-stripped POST error diagnosis via `/v1/models` | - |
 | `html-escape.js` | `escapeHtml`, the one escape for text placed into markup; quotes included, so it is safe in quoted attributes (Books, Lyrics, Deploys) | - |
 | `app-version.js` | Runtime release version label | - |
-| `practice-audio.js` | Thin shared piano playback wrapper | - |
 | `scales-playback.js` | Scales sequence playback coordinator (token-cancelled loops; its playing flag is the page's transport state) | - |
 | `scales-patterns.js` | The note patterns Scales plays, as pure functions: a section walked by direction, ladder rungs, movement figures, exercises, rising repeats | - |
 | `piano-keyboard.js` + `piano-keyboard.css` | The Scales keyboard: which keys a pass needs, degrees, key-aware spelling, microtone markers, exact highlight | - |
@@ -548,15 +547,6 @@ seeks / lyric arrival / resume call `resyncProgressClock()`. Polling is
 acceptable only where the data source is genuinely eventless and
 continuous: mic frames (requestAnimationFrame in pitch-detect-core) and
 the deploys dashboard's remote refresh.
-
-**YouTube prebuffer experiment.** Normal playback owns one reused iframe.
-The opt-in `?prebufferProbe=1` diagnostic adds exactly two independent,
-muted, off-screen players for the next two physical playlist entries. Each
-plays briefly, pauses at the start, then measures warm-resume latency and
-buffered seconds through the IFrame API before being destroyed. It never
-becomes the audible player and is not constructed on the normal URL. Results
-are persisted through the existing Log path so real phone/network behavior
-can be analyzed before changing playback architecture.
 
 ## Pitch correctness (one owner)
 

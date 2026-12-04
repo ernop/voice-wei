@@ -19,8 +19,6 @@ php -S 127.0.0.1:8000
   for Music search or Books URL import.
 - `npm run dev` — Node static server on **8765** plus frontend error sink
   (used by `dev-error-monitor.js`). No PHP proxy.
-- `python3 dev-server.py` — alternate static server on 8000 with livereload.
-  Optional; not the documented default.
 
 Fresh cloud VM: `./setup-cloud-agent.sh` once (php, npm deps, Playwright).
 

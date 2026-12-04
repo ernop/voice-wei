@@ -240,7 +240,6 @@ const ScaleFinder = (function () {
     }
 
     return {
-        CANDIDATE_SCALE_TYPES: Object.freeze(CANDIDATE_SCALES.map(candidate => candidate.scaleType)),
         MIN_DISTINCT_PITCH_CLASSES,
         MIN_HELD_NOTES,
         PRESENT_SHARE,

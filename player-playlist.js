@@ -1095,10 +1095,6 @@ const PlayerPlaylist = (function () {
                 // leave hidden players stuck before onReady fires.
             },
 
-            addPlaylistItemToDOM(item) {
-                this.addPlaylistItemsToDOM([item]);
-            },
-
             removePlaylistItem(itemId) {
                 const index = this.playlist.findIndex(entry => entry.id === itemId);
                 if (index < 0) return;
@@ -1437,16 +1433,6 @@ const PlayerPlaylist = (function () {
                 return starred;
             },
 
-            /** @param {Song} song @param {boolean} starred */
-            setSongFavorite(song, starred) {
-                if (this.isFavorite(song.videoId) === starred) {
-                    const name = this.truncateForStatus(song.name || song.title || 'song', 80);
-                    this.updateStatus(`${starred ? 'Already starred' : 'Not starred'}: ${name}`);
-                    return;
-                }
-                this.toggleSongFavorite(song);
-            },
-
             /** The song the now-playing controls act on: the sounding one, else the selected one. */
             nowPlayingItem() {
                 return this.playlist.find(entry => entry.id === this.currentPlayingId)
@@ -1727,7 +1713,6 @@ const PlayerPlaylist = (function () {
 
                         // Start progress bar updates
                         this.startProgressUpdates();
-                        void this.startPrebufferProbeFor(item);
 
                         // Log the play action; the status line gets fresh
                         // truth on every track so stale "Player loading"
@@ -2254,7 +2239,6 @@ const PlayerPlaylist = (function () {
              * player surfaces - the piece a replace-on-new-search reuses.
              */
             clearPlaylistItems() {
-                this.cleanupPrebufferProbe();
                 // The player is destroyed below without reporting a last state.
                 this.endListeningSpan();
                 // Stop any playing video

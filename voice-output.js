@@ -30,8 +30,6 @@ const VoiceOutput = (function () {
     let synthesis = null;
     /** @type {SpeechSynthesisVoice | null} */
     let preferredVoice = null;
-    /** @type {SpeechSynthesisVoice | null} An explicit user selection wins over auto-pick */
-    let userVoice = null;
 
     // Ranked preference: first match wins.
     // "Natural" / "Online" voices are cloud-synthesized and dramatically better.
@@ -81,12 +79,6 @@ const VoiceOutput = (function () {
 
     //-------PUBLIC API-------
 
-    /** @param {string} name */
-    function findVoiceByName(name) {
-        if (!synthesis) return null;
-        return synthesis.getVoices().find(v => v.name === name) || null;
-    }
-
     /**
      * Speak text aloud using browser's speechSynthesis.
      *
@@ -94,7 +86,7 @@ const VoiceOutput = (function () {
      * never crash a playback loop awaiting it. Real errors are logged.
      *
      * @param {string} text - The text to speak
-     * @param {{ rate?: number, pitch?: number, voiceName?: string | null, onBoundary?: (event: SpeechSynthesisEvent) => void }} [options] - Per-call overrides
+     * @param {{ rate?: number, pitch?: number, onBoundary?: (event: SpeechSynthesisEvent) => void }} [options] - Per-call overrides
      * @returns {Promise<void>} Resolves when speech completes (or fails)
      */
     function speak(text, options = {}) {
@@ -114,9 +106,7 @@ const VoiceOutput = (function () {
             synthesis.cancel();
 
             const utterance = new SpeechSynthesisUtterance(text);
-            const voice = (options.voiceName ? findVoiceByName(options.voiceName) : null)
-                || userVoice
-                || preferredVoice;
+            const voice = preferredVoice;
             if (voice) utterance.voice = voice;
             utterance.rate = options.rate ?? CONFIG.rate;
             utterance.pitch = options.pitch ?? CONFIG.pitch;
@@ -163,14 +153,6 @@ const VoiceOutput = (function () {
     }
 
     /**
-     * Select a specific voice by name; pass null to return to auto-pick.
-     * @param {string | null} name
-     */
-    function setVoiceByName(name) {
-        userVoice = name ? findVoiceByName(name) : null;
-    }
-
-    /**
      * Stop any currently playing speech.
      */
     function stop() {
@@ -187,30 +169,6 @@ const VoiceOutput = (function () {
         return synthesis ? synthesis.speaking : false;
     }
 
-    /**
-     * Configure voice output settings.
-     * @param {Partial<{ rate: number, pitch: number, volume: number }>} settings
-     */
-    function configure(settings) {
-        Object.assign(CONFIG, settings);
-    }
-
-    /**
-     * Get current configuration.
-     * @returns {{ rate: number, pitch: number, volume: number }}
-     */
-    function getConfig() {
-        return { ...CONFIG };
-    }
-
-    /**
-     * Check if TTS is available.
-     * @returns {boolean}
-     */
-    function isAvailable() {
-        return !!synthesis;
-    }
-
     // Initialize on load
     init();
 
@@ -218,12 +176,8 @@ const VoiceOutput = (function () {
     return {
         speak,
         speakAtPitch,
-        setVoiceByName,
         stop,
-        isSpeaking,
-        configure,
-        getConfig,
-        isAvailable
+        isSpeaking
     };
 })();
 

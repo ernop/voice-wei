@@ -949,39 +949,6 @@
     margin-top: 8px;
 }
 
-.tts-provider-key-row {
-    padding: 8px 10px;
-    border-radius: var(--radius-group);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(0, 0, 0, 0.22);
-    display: grid;
-    gap: 6px;
-}
-
-.tts-provider-key-head {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 6px 10px;
-    color: #fff;
-    font-size: 0.84rem;
-}
-
-.tts-provider-key-head strong {
-    color: #a7f3d0;
-}
-
-.tts-provider-key-link {
-    color: #86efac;
-    font-size: 0.78rem;
-}
-
-.tts-provider-key-row .api-key-input-row,
-.tts-provider-key-row .api-key-actions {
-    margin-top: 0;
-}
-
 /* Voice mismatch regeneration notice */
 .voice-mismatch-banner {
     margin-top: 10px;
@@ -1188,10 +1155,6 @@
     border-left: none;
     cursor: pointer;
     white-space: pre-wrap;
-}
-
-.reader-paragraph.generating {
-    color: #fde68a;
 }
 
 .reader-paragraph.current {
@@ -1667,20 +1630,6 @@
     color: #fff;
 }
 
-.url-import-pagehead {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 10px;
-    margin-bottom: 4px;
-}
-
-.url-import-pagehead strong {
-    color: #a7f3d0;
-    font-size: 1rem;
-}
-
-.url-import-pagehead a,
 .url-import-link-url {
     color: #86efac;
     font-size: 0.8rem;

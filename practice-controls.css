@@ -334,10 +334,6 @@
     background: rgba(134, 239, 172, 0.65);
 }
 
-.legend-scored {
-    background: linear-gradient(90deg, #4ade80 33%, #facc15 33%, #facc15 66%, #fb7185 66%);
-}
-
 .pitch-test-key {
     color: #86efac;
     font-weight: 700;

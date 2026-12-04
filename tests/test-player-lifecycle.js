@@ -495,7 +495,7 @@ const FAKE_YOUTUBE_API = `(function () {
         while ((await PlayerHistoryDB.listSongs()).length < 3) {
             await new Promise(resolve => setTimeout(resolve, 10));
         }
-        c.setMusicHistoryPanelVisible(true);
+        c.setWorkspaceView('tools');
         await c.refreshMusicHistoryPanel();
         document.getElementById('knownSongsOrderListenedBtn')?.click();
         const knownRows = Array.from(document.querySelectorAll('#musicKnownSongsList .music-history-item'))

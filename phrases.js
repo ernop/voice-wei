@@ -192,11 +192,8 @@
     // Honest car/lock-screen transport state: most head units render one
     // play/pause toggle and route the press by this state, so claiming
     // 'playing' while idle turns every play press into a pause command.
-    let transportPlaying = false;
-
     /** @param {boolean} playing */
     function setTransportPlaying(playing) {
-        transportPlaying = playing;
         MediaSessionCore.setPlaybackState(playing ? 'playing' : 'paused');
     }
 

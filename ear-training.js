@@ -1,7 +1,7 @@
 // @ts-check
 //-----------------------------------------------------------------------
 // EAR TRAINING - Interval recognition and singing (Intervals page, ear mode)
-// Uses practice-audio, settings-store, and pitch-detect-core.
+// Uses piano-core, settings-store, and pitch-detect-core.
 //-----------------------------------------------------------------------
 
 (function () {
@@ -37,7 +37,8 @@ class EarTrainingController {
         this.saveStatsToStore = options.saveStats;
 
         // Audio
-        this.audio = new PracticeAudio.Coordinator();
+        /** @type {Awaited<ReturnType<typeof PianoCore.createPiano>> | null} */
+        this.piano = null;
 
         // Pitch detection (shared core). Echo cancellation helps filter
         // out the piano/drone coming from the speakers.
@@ -189,7 +190,7 @@ class EarTrainingController {
         // Initialize audio
         this.setStatus('Loading piano samples...');
         try {
-            await this.audio.init();
+            this.piano = await PianoCore.createPiano();
             this.setStatus('Ready! Press Next to start.');
         } catch (err) {
             console.error('Error loading piano samples:', err);
@@ -208,6 +209,33 @@ class EarTrainingController {
         this.syncSettingsToUI();
 
         // Hardware media keys registered by intervals.js when ear mode is active.
+    }
+
+    /** @param {number} midi */
+    playReferenceNote(midi) {
+        if (!this.piano) return;
+        this.piano.playMidi(midi, '8n');
+    }
+
+    /**
+     * @param {number} rootMidi
+     * @param {number} semitones
+     * @param {'ascending' | 'descending'} direction
+     */
+    async playMelodicInterval(rootMidi, semitones, direction) {
+        await PianoCore.ensureStarted();
+        if (!this.piano) return;
+        const targetMidi = direction === 'ascending' ? rootMidi + semitones : rootMidi - semitones;
+        this.piano.playMidi(rootMidi, 0.8);
+        await PianoCore.sleep(1000);
+        this.piano.playMidi(targetMidi, 0.8);
+    }
+
+    /** @param {number} rootMidi @param {number} semitones */
+    async playHarmonicInterval(rootMidi, semitones) {
+        await PianoCore.ensureStarted();
+        if (!this.piano) return;
+        this.piano.playMidiChord([rootMidi, rootMidi + semitones], '2n');
     }
 
     setStatus(message) {
@@ -546,9 +574,9 @@ class EarTrainingController {
 
         // Play interval
         if (this.currentDirection === 'harmonic') {
-            await this.audio.playHarmonicInterval(this.currentRootMidi, semitones);
+            await this.playHarmonicInterval(this.currentRootMidi, semitones);
         } else {
-            await this.audio.playMelodicInterval(
+            await this.playMelodicInterval(
                 this.currentRootMidi,
                 semitones,
                 this.currentDirection
@@ -597,15 +625,15 @@ class EarTrainingController {
 
         // In sing phase, just replay the reference note
         if (this.phase === 'singing') {
-            await this.audio.playNote(this.currentRootMidi);
+            this.playReferenceNote(this.currentRootMidi);
             return;
         }
 
         // In identify phase, replay the full interval
         if (this.currentDirection === 'harmonic') {
-            await this.audio.playHarmonicInterval(this.currentRootMidi, semitones);
+            await this.playHarmonicInterval(this.currentRootMidi, semitones);
         } else {
-            await this.audio.playMelodicInterval(
+            await this.playMelodicInterval(
                 this.currentRootMidi,
                 semitones,
                 this.currentDirection
@@ -893,7 +921,7 @@ class EarTrainingController {
         this.setStatus('Sing the interval...');
 
         // Play reference note
-        await this.audio.playNote(this.currentRootMidi);
+        this.playReferenceNote(this.currentRootMidi);
 
         // Start pitch detection
         this.startPitchDetection();

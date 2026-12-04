@@ -28,14 +28,6 @@ const PlayerHistoryUI = (function () {
                 orderListenedBtn?.addEventListener('click', () => this.setKnownSongsOrder('listened'));
             },
 
-            setMusicHistoryPanelVisible(visible) {
-                this.setWorkspaceView(visible ? 'tools' : 'queue');
-            },
-
-            toggleMusicHistoryPanel() {
-                this.setWorkspaceView(this.workspaceView === 'tools' ? 'queue' : 'tools');
-            },
-
             async refreshMusicHistoryPanel() {
                 if (!window.PlayerHistoryDB) return;
                 const [lookups, songs, searches, listening] = await Promise.all([

@@ -36,15 +36,6 @@ class RateGate {
         return true;
     }
 
-    /**
-     * Record a tick without gating (for forced runs that should still reset
-     * the interval so the next throttled run waits the full interval).
-     * @param {number} [now]
-     */
-    stamp(now) {
-        this.last = now === undefined ? performance.now() : now;
-    }
-
     reset() {
         this.last = -Infinity;
     }

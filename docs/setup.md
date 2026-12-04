@@ -25,9 +25,8 @@ php -S 127.0.0.1:8000
 ```
 
 `python3 -m http.server 8000` is static-only — fine for practice tools, not
-Music search or Books URL import. Optional: `npm run dev` (port 8765 + error sink),
-`python3 dev-server.py` (8000 + livereload). Details:
-`.cursor/rules/04-local-tooling.mdc`.
+Music search or Books URL import. Optional: `npm run dev` (port 8765 + error sink).
+Details: `.cursor/rules/04-local-tooling.mdc`.
 
 ## Browser API keys
 
@@ -134,9 +133,9 @@ One file lists what never ships, read by `deploy/publish-site.sh` for every
 layout (with `--delete --delete-excluded` when publishing in place).
 Excluded: `.git`, `.gitignore`, `.cursorignore`, `.cursor`, `.github`,
 `.ast-grep`, `.vscode`, `.dev`, `config.json`, `config.example.json`,
-`tests`, `types`, `demos`, `deploy`, `node_modules`, `__pycache__`, `*.pyc`,
+`tests`, `types`, `deploy`, `node_modules`, `__pycache__`, `*.pyc`,
 `*.md`, `*.txt`, `*.sha256`, `*.sh`, `*.py`, `tsconfig.json`, `sgconfig.yml`,
-`package.json`, `package-lock.json`, `dev-server.js`, `pipeline-*.svg`,
+`package.json`, `package-lock.json`, `dev-server.js`,
 `screenshot-*.png`, `coolness-log.jsonl`.
 
 `coolness-log.jsonl` (1.2 MB, the Wording CLI's append-only batch log) stopped

@@ -24,21 +24,6 @@ const PlayerSongs = (function () {
 
     let nextPlaylistItemId = 1;
 
-    /** The complete Song field list - one definition, everywhere. */
-    const SONG_FIELDS = Object.freeze([
-        'videoId',
-        'name',
-        'artist',
-        'year',
-        'album',
-        'comment',
-        'searchTerm',
-        'title',
-        'channelTitle',
-        'duration',
-        'durationSeconds'
-    ]);
-
     /**
      * Canonical "m:ss" / "h:mm:ss" -> seconds conversion.
      * @param {string} value
@@ -267,7 +252,6 @@ const PlayerSongs = (function () {
     }
 
     return {
-        SONG_FIELDS,
         parseDurationToSeconds,
         songFrom,
         songFromYouTubeCandidate,

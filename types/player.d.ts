@@ -441,20 +441,6 @@ interface AppConfig {
     openaiApiKey?: string;
 }
 
-interface PrebufferProbeSlot {
-    item: PlaylistItem;
-    slotIndex: number;
-    stage: string;
-    readyMs: number;
-    coldStartMs: number;
-    warmStartMs: number;
-    bufferedAfterPrewarmSeconds: number;
-    bufferedAfterWarmSeconds: number;
-    warmRequestedAt: number;
-    finished: boolean;
-    errorCode: number;
-}
-
 interface PlayerStartupPhase {
     name: string;
     startMs: number;
@@ -554,7 +540,6 @@ interface PlayerController {
     clearLinkedPageEntryFromLocation(): void;
     prepareMusicSearchRequest(request: MusicSearchRequest): Promise<PreparedMusicSearchRequest>;
     fetchLinkedPageText(url: string): Promise<LinkedPageText>;
-    getMusicSearchPrompt(prepared: PreparedMusicSearchRequest): string;
     getMusicSearchPrompts(prepared: PreparedMusicSearchRequest): string[];
     getLinkedPagePrompts(prepared: PreparedMusicSearchRequest): string[];
     buildMusicSourceChunks(prepared: PreparedMusicSearchRequest): MusicSourceChunk[];
@@ -622,17 +607,6 @@ interface PlayerController {
     ensurePlaylistPlayer(item: PlaylistItem): void;
     recreatePlaylistPlayer(item: PlaylistItem): void;
     ensureYouTubeApi(): Promise<void>;
-    prebufferProbeEnabled: boolean;
-    prebufferProbeRunId: number;
-    prebufferProbePlayers: YT.Player[];
-    prebufferProbeTimers: ReturnType<typeof setTimeout>[];
-    prebufferProbeSlots: PrebufferProbeSlot[];
-    prebufferProbeCandidates(currentItem: PlaylistItem): PlaylistItem[];
-    cleanupPrebufferProbe(): void;
-    schedulePrebufferProbe(runId: number, callback: () => void, delayMs: number): void;
-    startPrebufferProbeFor(currentItem: PlaylistItem): Promise<void>;
-    handlePrebufferProbeState(runId: number, slot: PrebufferProbeSlot, player: YT.Player, state: number, runStartedAt: number): void;
-    finishPrebufferProbeSlot(runId: number, slot: PrebufferProbeSlot, player: YT.Player): void;
     transitionVideoIdentity(
         oldVideoId: string,
         videoData: YouTubeVideoCandidate,
@@ -642,7 +616,6 @@ interface PlayerController {
     ): PlaylistItem[];
     refreshPlaylistRowFavorite(item: PlaylistItem): void;
     toggleSongFavorite(song: Song): boolean;
-    setSongFavorite(song: Song, starred: boolean): void;
     nowPlayingItem(): PlaylistItem | null;
     toggleNowPlayingFavorite(): void;
     refreshFavoriteViews(videoId: string): void;
@@ -664,7 +637,6 @@ interface PlayerController {
     playlistItemRowHtml(item: PlaylistItem): string;
     bindPlaylistRowEvents(playlistBody: HTMLElement): void;
     addPlaylistItemsToDOM(items: PlaylistItem[]): void;
-    addPlaylistItemToDOM(item: PlaylistItem): void;
     updateNowPlaying(item: PlaylistItem | null): void;
     nowPlayingRowId: number | null;
     scrollToCurrentSong(): void;
@@ -720,9 +692,6 @@ interface PlayerController {
     musicHistorySongs: any[];
     musicHistorySearches: any[];
     musicHistoryListening: Map<string, SongListeningRecord>;
-    setMusicHistoryPanelVisible(visible: boolean): void;
-    toggleMusicHistoryPanel(): void;
-    toggleSongLibraryPanel(): void;
     setupMusicHistoryUI(): void;
     refreshMusicHistoryPanel(): Promise<void>;
     renderLookupHistory(lookups: any[]): void;

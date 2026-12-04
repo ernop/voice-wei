@@ -595,25 +595,6 @@ class BooksStorage {
     }
 
     /**
-     * Atomically delete all generated audio spans + blobs for a single unit.
-     * @param {string} bookId
-     * @param {string} unitId
-     */
-    async clearUnitAudio(bookId, unitId) {
-        await this.runTransaction([AUDIO_SPAN_STORE, SPAN_AUDIO_STORE], 'readwrite', tx => {
-            const spanStore = tx.objectStore(AUDIO_SPAN_STORE);
-            const audioStore = tx.objectStore(SPAN_AUDIO_STORE);
-            const req = spanStore.index('bookUnit').getAllKeys([bookId, unitId]);
-            req.onsuccess = () => {
-                for (const key of req.result || []) {
-                    spanStore.delete(key);
-                    audioStore.delete(key);
-                }
-            };
-        });
-    }
-
-    /**
      * Atomically delete specific generated audio spans + blobs by key.
      * @param {string[]} spanKeys
      */

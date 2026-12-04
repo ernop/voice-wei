@@ -1123,7 +1123,6 @@
      * generator uses, so this line can never disagree with the music.
      */
     function paletteLineText() {
-        const dp = PatternPracticeCore.degreesPerOctave(state.scaleType);
         if (state.phraseStyle === 'free') {
             return `every degree ${rangeEndpointLabel(state.rangeLow)}..${rangeEndpointLabel(state.rangeHigh)} (your range) - ${state.phraseAlgo.replace(/_/g, ' ')} contour`;
         }

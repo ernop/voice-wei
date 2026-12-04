@@ -12,8 +12,6 @@
  * @property {string} label
  * @property {string} price
  * @property {number} costPerMinute
- * @property {number} costPerChar
- * @property {boolean} supportsInstructions
  *
  * @typedef {'female' | 'male' | 'neutral'} TtsVoiceGender
  *
@@ -32,7 +30,6 @@
  * @property {string} languageCode
  * @property {string} apiAccent
  * @property {string} instruction
- * @property {string} promptTag
  *
  * @typedef {Object} TtsSpanBudget
  * @property {number} firstChars
@@ -50,11 +47,8 @@
  * @property {string} keyUrl
  * @property {string} keyHint
  * @property {string} keyPlaceholder
- * @property {'wav'} outputSource
  * @property {number} maxCharsPerRequest
  * @property {TtsSpanBudget} spanBudget
- * @property {boolean} supportsVoiceDesign
- * @property {boolean} supportsCatalogFetch
  * @property {string} defaultModel
  * @property {string} defaultVoice
  * @property {TtsModelSpec[]} models
@@ -82,11 +76,8 @@ const TTS_PROVIDERS = [
         keyUrl: 'https://aistudio.google.com/apikey',
         keyHint: 'Google AI Studio key (free tier available, no annual sub)',
         keyPlaceholder: 'AIza...',
-        outputSource: 'wav',
         maxCharsPerRequest: 4800,
         spanBudget: { firstChars: 1400, steadyChars: 4200, maxChars: 4800, maxTokens: 2000 },
-        supportsVoiceDesign: true,
-        supportsCatalogFetch: true,
         defaultModel: 'gemini-3.8-flash-tts',
         defaultVoice: 'Kore',
         models: [
@@ -94,17 +85,13 @@ const TTS_PROVIDERS = [
                 id: 'gemini-3.8-flash-tts',
                 label: 'Gemini 3.8 Flash TTS',
                 price: '~$0.81/hr ($0.50/1M in + $9/1M audio tokens, free tier in AI Studio)',
-                costPerMinute: 0.0135,
-                costPerChar: 0,
-                supportsInstructions: true
+                costPerMinute: 0.0135
             },
             {
                 id: 'gemini-3.8-flash-lite-tts',
                 label: 'Gemini 3.8 Flash-Lite TTS',
                 price: '~$0.54/hr ($0.50/1M in + $6/1M audio tokens)',
-                costPerMinute: 0.009,
-                costPerChar: 0,
-                supportsInstructions: true
+                costPerMinute: 0.009
             }
         ],
         voices: [
@@ -144,32 +131,32 @@ const TTS_PROVIDERS = [
 
 /** @type {TtsAccentSpec[]} */
 const TTS_ACCENTS = [
-    { id: 'default', label: 'Default', shortLabel: 'Default', languageCode: '', apiAccent: '', instruction: '', promptTag: '' },
-    { id: 'american', label: 'American English', shortLabel: 'American', languageCode: 'en-US', apiAccent: '', instruction: 'Use a natural American English accent.', promptTag: 'American accent' },
-    { id: 'british', label: 'British English', shortLabel: 'British', languageCode: 'en-GB', apiAccent: '', instruction: 'Use a natural British RP English accent.', promptTag: 'British accent' },
-    { id: 'scottish', label: 'Scottish English', shortLabel: 'Scottish', languageCode: 'en-GB', apiAccent: 'Scottish', instruction: 'Use a natural Scottish English accent.', promptTag: 'Scottish accent' },
-    { id: 'irish', label: 'Irish English', shortLabel: 'Irish', languageCode: 'en-IE', apiAccent: '', instruction: 'Use a natural Irish English accent.', promptTag: 'Irish accent' },
-    { id: 'welsh', label: 'Welsh English', shortLabel: 'Welsh', languageCode: 'en-GB', apiAccent: 'Welsh', instruction: 'Use a natural Welsh English accent.', promptTag: 'Welsh accent' },
-    { id: 'australian', label: 'Australian English', shortLabel: 'Australian', languageCode: 'en-AU', apiAccent: '', instruction: 'Use a natural Australian English accent.', promptTag: 'Australian accent' },
-    { id: 'new-zealand', label: 'New Zealand English', shortLabel: 'New Zealand', languageCode: 'en-NZ', apiAccent: '', instruction: 'Use a natural New Zealand English accent.', promptTag: 'New Zealand accent' },
-    { id: 'canadian', label: 'Canadian English', shortLabel: 'Canadian', languageCode: 'en-CA', apiAccent: '', instruction: 'Use a natural Canadian English accent.', promptTag: 'Canadian accent' },
-    { id: 'indian', label: 'Indian English', shortLabel: 'Indian', languageCode: 'en-IN', apiAccent: '', instruction: 'Use a natural Indian English accent.', promptTag: 'Indian English accent' },
-    { id: 'singaporean', label: 'Singaporean English', shortLabel: 'Singaporean', languageCode: 'en-SG', apiAccent: '', instruction: 'Use a natural Singaporean English accent.', promptTag: 'Singaporean accent' },
-    { id: 'new-york', label: 'New York English', shortLabel: 'New York', languageCode: 'en-US', apiAccent: 'New York', instruction: 'Use a light New York English accent.', promptTag: 'New York accent' },
-    { id: 'southern-us', label: 'Southern US English', shortLabel: 'Southern US', languageCode: 'en-US', apiAccent: 'Southern US', instruction: 'Use a light Southern US English accent.', promptTag: 'Southern US accent' },
-    { id: 'french-english', label: 'French-accented English', shortLabel: 'French', languageCode: 'en-US', apiAccent: 'French', instruction: 'Speak English with a gentle French accent.', promptTag: 'French accent' },
-    { id: 'german-english', label: 'German-accented English', shortLabel: 'German', languageCode: 'en-US', apiAccent: 'German', instruction: 'Speak English with a gentle German accent.', promptTag: 'German accent' },
-    { id: 'south-african', label: 'South African English', shortLabel: 'South African', languageCode: 'en-ZA', apiAccent: '', instruction: 'Use a natural South African English accent.', promptTag: 'South African accent' }
+    { id: 'default', label: 'Default', shortLabel: 'Default', languageCode: '', apiAccent: '', instruction: '' },
+    { id: 'american', label: 'American English', shortLabel: 'American', languageCode: 'en-US', apiAccent: '', instruction: 'Use a natural American English accent.' },
+    { id: 'british', label: 'British English', shortLabel: 'British', languageCode: 'en-GB', apiAccent: '', instruction: 'Use a natural British RP English accent.' },
+    { id: 'scottish', label: 'Scottish English', shortLabel: 'Scottish', languageCode: 'en-GB', apiAccent: 'Scottish', instruction: 'Use a natural Scottish English accent.' },
+    { id: 'irish', label: 'Irish English', shortLabel: 'Irish', languageCode: 'en-IE', apiAccent: '', instruction: 'Use a natural Irish English accent.' },
+    { id: 'welsh', label: 'Welsh English', shortLabel: 'Welsh', languageCode: 'en-GB', apiAccent: 'Welsh', instruction: 'Use a natural Welsh English accent.' },
+    { id: 'australian', label: 'Australian English', shortLabel: 'Australian', languageCode: 'en-AU', apiAccent: '', instruction: 'Use a natural Australian English accent.' },
+    { id: 'new-zealand', label: 'New Zealand English', shortLabel: 'New Zealand', languageCode: 'en-NZ', apiAccent: '', instruction: 'Use a natural New Zealand English accent.' },
+    { id: 'canadian', label: 'Canadian English', shortLabel: 'Canadian', languageCode: 'en-CA', apiAccent: '', instruction: 'Use a natural Canadian English accent.' },
+    { id: 'indian', label: 'Indian English', shortLabel: 'Indian', languageCode: 'en-IN', apiAccent: '', instruction: 'Use a natural Indian English accent.' },
+    { id: 'singaporean', label: 'Singaporean English', shortLabel: 'Singaporean', languageCode: 'en-SG', apiAccent: '', instruction: 'Use a natural Singaporean English accent.' },
+    { id: 'new-york', label: 'New York English', shortLabel: 'New York', languageCode: 'en-US', apiAccent: 'New York', instruction: 'Use a light New York English accent.' },
+    { id: 'southern-us', label: 'Southern US English', shortLabel: 'Southern US', languageCode: 'en-US', apiAccent: 'Southern US', instruction: 'Use a light Southern US English accent.' },
+    { id: 'french-english', label: 'French-accented English', shortLabel: 'French', languageCode: 'en-US', apiAccent: 'French', instruction: 'Speak English with a gentle French accent.' },
+    { id: 'german-english', label: 'German-accented English', shortLabel: 'German', languageCode: 'en-US', apiAccent: 'German', instruction: 'Speak English with a gentle German accent.' },
+    { id: 'south-african', label: 'South African English', shortLabel: 'South African', languageCode: 'en-ZA', apiAccent: '', instruction: 'Use a natural South African English accent.' }
 ];
 
 const TTS_STYLES = [
-    { id: 'audiobook', label: 'Audiobook narrator', instruction: 'Read like an attentive audiobook narrator with clear pacing.', promptTag: 'attentive audiobook narrator' },
-    { id: 'neutral', label: 'Neutral', instruction: 'Read in a neutral, natural style.', promptTag: 'neutral, natural' },
-    { id: 'dramatic', label: 'Dramatic suspense', instruction: 'Read with dramatic suspense, careful pauses, and rising tension.', promptTag: 'dramatic, suspenseful' },
-    { id: 'warm', label: 'Warm storyteller', instruction: 'Read warmly, like a close storyteller.', promptTag: 'warm storyteller' },
-    { id: 'documentary', label: 'Documentary', instruction: 'Read with a calm documentary narration style.', promptTag: 'calm documentary tone' },
-    { id: 'bedtime', label: 'Calm bedtime', instruction: 'Read softly and calmly, suitable for relaxed listening.', promptTag: 'soft, calm' },
-    { id: 'whisper', label: 'Whisper', instruction: 'Read in a quiet whisper while remaining intelligible.', promptTag: 'whispers' }
+    { id: 'audiobook', label: 'Audiobook narrator', instruction: 'Read like an attentive audiobook narrator with clear pacing.' },
+    { id: 'neutral', label: 'Neutral', instruction: 'Read in a neutral, natural style.' },
+    { id: 'dramatic', label: 'Dramatic suspense', instruction: 'Read with dramatic suspense, careful pauses, and rising tension.' },
+    { id: 'warm', label: 'Warm storyteller', instruction: 'Read warmly, like a close storyteller.' },
+    { id: 'documentary', label: 'Documentary', instruction: 'Read with a calm documentary narration style.' },
+    { id: 'bedtime', label: 'Calm bedtime', instruction: 'Read softly and calmly, suitable for relaxed listening.' },
+    { id: 'whisper', label: 'Whisper', instruction: 'Read in a quiet whisper while remaining intelligible.' }
 ];
 
 const VOICE_SAMPLE_TEXT = 'It was a dark and stormy night. The datacenter sat quietly on the wet plains of Torrenthia, its glass towers humming through the rain while someone with a brass lantern climbed the narrow iron stairwell beneath the turbine hall.';
@@ -247,11 +234,6 @@ const BooksTts = (function () {
         return voicesForProvider(providerId, extraVoicesByProvider).find(item => item.id === voiceId) || null;
     }
 
-    /** @param {string} providerId @param {string} modelId */
-    function supportsInstructions(providerId, modelId) {
-        return Boolean(modelFor(providerId, modelId)?.supportsInstructions);
-    }
-
     /** @param {string} providerId */
     function apiKeyProviderFor(providerId) {
         return requireProvider(providerId).apiKeyProvider;
@@ -318,7 +300,6 @@ const BooksTts = (function () {
 
     /** @param {BooksSettings} settings */
     function narrationInstructions(settings) {
-        if (!supportsInstructions(settings.provider, settings.model)) return '';
         const accent = accentFor(settings.accent).instruction || '';
         const style = styleFor(settings.style).instruction || '';
         const custom = (settings.instructions || '').trim();
@@ -374,7 +355,6 @@ const BooksTts = (function () {
         const provider = findProvider(settings?.provider);
         if (!provider) return 0;
         const model = modelFor(provider.id, settings.model || provider.defaultModel);
-        if (model.costPerChar > 0) return Math.max(0, charCount) * model.costPerChar;
         if (model.costPerMinute > 0) return Math.max(0, durationSec) / 60 * model.costPerMinute;
         return 0;
     }
@@ -933,7 +913,6 @@ const BooksTts = (function () {
         voiceFor,
         accentFor,
         styleFor,
-        supportsInstructions,
         apiKeyProviderFor,
         spanBudgetFor,
         normalizeSettings,

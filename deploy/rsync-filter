@@ -18,7 +18,6 @@
 - config.example.json
 - tests
 - types
-- demos
 - deploy
 - node_modules
 - __pycache__
@@ -35,7 +34,6 @@
 - package.json
 - package-lock.json
 - dev-server.js
-- pipeline-*.svg
 - screenshot-*.png
 - coolness-log.jsonl
 
