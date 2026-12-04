@@ -698,6 +698,7 @@ const PlayerLyrics = (function () {
                 const forceLookup = item.lyricsStatus === 'not_found';
                 this.currentLyricsItemId = item.id;
                 this.currentLyricsLineIndex = -1;
+                this.setWorkspaceView?.('lyrics');
                 this.setLyricsPanelVisible(true);
                 this.renderLyricsStateForItem(item);
                 await this.ensureLyricsForItem(item, { forceLookup });

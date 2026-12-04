@@ -18,6 +18,7 @@ const PLAYER_SETTINGS_DEFAULTS = Object.freeze({
     showSongNotes: false,
     playlistTimedOnly: false,
     playlistFavoritesOnly: false,
+    shufflePlayback: false,
     songDisplayMode: 'identity',
     songReportIntervalSeconds: 8
 });

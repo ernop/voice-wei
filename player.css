@@ -303,7 +303,7 @@ body[data-page="music"] .header-lyric-line {
 
 .now-playing-transport {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
+    grid-template-columns: minmax(68px, 0.72fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
     gap: 8px;
 }
 
@@ -398,6 +398,38 @@ body[data-page="music"] .header-lyric-line {
     display: block;
 }
 
+.media-btn-shuffle {
+    flex-direction: column;
+    gap: 3px;
+    padding: 0 4px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.media-btn-shuffle:hover {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.media-btn-shuffle.selected {
+    background: #15803d;
+    border-color: #86efac;
+}
+
+.media-btn-shuffle.selected:hover {
+    background: #16a34a;
+}
+
+.media-btn-shuffle svg {
+    width: 1.45em;
+    height: 1.45em;
+}
+
+.media-btn-shuffle .media-btn-label {
+    font-size: 0.72rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
 .media-btn-seek {
     background: #134e4a;
     border-color: rgba(94, 234, 212, 0.45);
@@ -474,13 +506,15 @@ body[data-page="music"] .header-lyric-line {
    edge sits exactly under the second line, and `safe` keeps a longer
    status on its first two lines instead of centering its overflow. */
 .lyrics-page .status {
-    height: calc(2 * 1.3em + 20px);
+    height: calc(2 * 1.25em + 12px);
     min-height: 0;
     margin-bottom: 0;
     padding-top: 0;
     padding-bottom: 0;
-    border-top: 10px solid transparent;
-    border-bottom: 10px solid transparent;
+    border-top: 6px solid transparent;
+    border-bottom: 6px solid transparent;
+    font-size: 0.95rem;
+    line-height: 1.25;
     align-items: safe center;
     overflow: hidden;
 }
@@ -527,40 +561,108 @@ body[data-page="music"] .header-lyric-line {
     text-align: left;
 }
 
-/* ---------------- Layout grid ---------------- */
+/* ---------------- Workspace switcher & layout ---------------- */
 
-.lyrics-page-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-}
-
-.lyrics-page-column {
+.lyrics-workspace {
     display: flex;
     flex-direction: column;
     gap: 10px;
     min-width: 0;
 }
 
+.lyrics-workspace-nav {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.lyrics-workspace-tabs {
+    width: 100%;
+}
+
+.lyrics-workspace-tabs .vf-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 0.88rem;
+    font-weight: 700;
+}
+
+.tab-label-wide {
+    display: none;
+}
+
+.lyrics-workspace-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    min-width: 0;
+}
+
+.lyrics-pane-queue,
+.lyrics-pane-lyrics,
+.lyrics-pane-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.lyrics-workspace[data-view="tools"] .lyrics-workspace-split {
+    display: none;
+}
+
+.lyrics-workspace:not([data-view="tools"]) .lyrics-pane-tools {
+    display: none;
+}
+
+@media (max-width: 999px) {
+    .lyrics-workspace[data-view="queue"] .lyrics-pane-lyrics {
+        display: none;
+    }
+
+    .lyrics-workspace[data-view="lyrics"] .lyrics-pane-queue {
+        display: none;
+    }
+}
+
 @media (min-width: 1000px) {
-    .lyrics-page-grid {
+    .lyrics-workspace-tabs {
+        width: fit-content;
+    }
+
+    .lyrics-workspace-tabs .vf-btn {
+        flex: 0 0 auto;
+        padding: 6px 16px;
+    }
+
+    .tab-label-narrow {
+        display: none;
+    }
+
+    .tab-label-wide {
+        display: inline;
+    }
+
+    .lyrics-tab-narrow-only {
+        display: none;
+    }
+
+    .lyrics-workspace-split {
         grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
         align-items: start;
     }
 }
 
-/* ---------------- Find music ---------------- */
+/* ---------------- Find music & Ask AI ---------------- */
 
 .find-card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-}
-
-.find-label {
-    font-size: 0.9rem;
-    font-weight: 700;
-    color: #fff;
+    gap: 6px;
+    padding: 10px 12px;
 }
 
 .typed-command-row {
@@ -572,7 +674,7 @@ body[data-page="music"] .header-lyric-line {
 .typed-command-input {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 48px;
+    min-height: 46px;
     resize: vertical;
     line-height: 1.4;
 }
@@ -580,7 +682,11 @@ body[data-page="music"] .header-lyric-line {
 .typed-command-btn {
     flex: none;
     min-width: 96px;
-    min-height: 48px;
+    min-height: 46px;
+}
+
+.find-card .find-ai-btn {
+    border-color: rgba(134, 239, 172, 0.55);
 }
 
 .query-model-details summary {
@@ -588,7 +694,7 @@ body[data-page="music"] .header-lyric-line {
     font-size: 0.85rem;
     font-weight: 600;
     color: #fff;
-    padding: 4px 0;
+    padding: 2px 0;
 }
 
 .query-model-value {
@@ -597,12 +703,6 @@ body[data-page="music"] .header-lyric-line {
 
 .query-model-row {
     margin-top: 6px;
-}
-
-.find-sources {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
 }
 
 /* ---------------- YouTube list (a pasted channel or playlist link) ---------------- */
@@ -815,9 +915,30 @@ body[data-page="music"] .header-lyric-line {
 
 .playlist-header {
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
+    gap: 8px 12px;
+}
+
+.playlist-title-group {
+    display: flex;
+    align-items: baseline;
     gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.playlist-cleanup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.playlist-cleanup-actions .panel-action-btn {
+    min-height: 36px;
+    font-size: 0.8rem;
 }
 
 .playlist-counts {
@@ -837,22 +958,28 @@ body[data-page="music"] .header-lyric-line {
     color: #facc15;
 }
 
-/* Curation: the four owner-requested list actions, big enough to hit
-   blind. Two per row on phones, one row when there is room. */
-.playlist-curation {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* Primary curation & view switches: Load favorites + Favorites only + Timed only + Notes. */
+.playlist-favorites-row {
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
+    align-items: stretch;
 }
 
-.playlist-curation > * {
-    display: flex;
+.playlist-favorites-row .primary-btn {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 48px;
+    min-height: 44px;
     font-size: 0.95rem;
     font-weight: 700;
+}
+
+.playlist-favorites-row .display-toggle {
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 0.85rem;
 }
 
 .load-favorites-count {
@@ -860,43 +987,66 @@ body[data-page="music"] .header-lyric-line {
     font-variant-numeric: tabular-nums;
 }
 
-@media (min-width: 700px) {
-    .playlist-curation {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+@media (max-width: 520px) {
+    .playlist-favorites-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .playlist-favorites-row > * {
+        justify-content: center;
+        min-width: 0;
     }
 }
 
-.playlist-filter-row {
+.playlist-search-order-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
-    align-items: stretch;
+    align-items: center;
 }
 
 .playlist-filter-input {
-    flex: 1 1 auto;
+    flex: 1 1 220px;
     min-width: 0;
     font-size: 0.95rem;
     padding: 8px 12px;
 }
 
-.playlist-filter-row .display-toggle,
-.playlist-order .display-toggle {
-    min-height: 40px;
-}
-
-.playlist-order,
-.playlist-transfer {
+.playlist-order {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
 }
 
-.playlist-order .panel-action-btn,
-.playlist-transfer .panel-action-btn {
+.playlist-order .panel-action-btn {
     min-height: 40px;
     min-width: 64px;
     font-size: 0.85rem;
+}
+
+/* ---------------- Backup & Sync card ---------------- */
+
+.library-transfer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.library-transfer-card .player-card-note {
+    margin: 0 0 4px;
+}
+
+.library-transfer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.library-transfer-actions .secondary-btn {
+    min-height: 42px;
+    font-weight: 700;
 }
 
 .sync-auto-toggle {
@@ -1338,11 +1488,22 @@ body[data-page="music"] .header-lyric-line {
     gap: 10px;
 }
 
+@media (min-width: 900px) {
+    .music-history-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .music-history-card-wide {
+        grid-column: 1 / -1;
+    }
+}
+
 .music-history-card {
     padding: 10px;
     border: 1px solid rgba(74, 222, 128, 0.16);
     border-radius: var(--radius-card);
     background: rgba(0, 0, 0, 0.18);
+    min-width: 0;
 }
 
 .music-history-toolbar {
@@ -1624,6 +1785,11 @@ body[data-page="music"] .header-lyric-line {
     flex-grow: 1.5;
 }
 
+.lyrics-overlay-transport .media-btn-shuffle svg {
+    width: 1.45em;
+    height: 1.45em;
+}
+
 .lyrics-overlay .lyrics-line {
     width: var(--lyrics-overlay-width);
     padding: 2px 10px;
@@ -1686,8 +1852,17 @@ body[data-page="music"] .header-lyric-line {
         font-size: 1.1rem;
     }
 
+    .now-playing-transport {
+        grid-template-columns: 60px minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
+        gap: 6px;
+    }
+
     .now-playing-transport .media-btn {
         height: 64px;
+    }
+
+    .media-btn-shuffle .media-btn-label {
+        font-size: 0.68rem;
     }
 
     .media-btn-lyrics {

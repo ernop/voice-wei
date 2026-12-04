@@ -380,6 +380,7 @@ async function playTransition(browser, viewport, errors) {
     const layout = await tab.evaluate(() => {
         const rect = id => /** @type {HTMLElement} */ (document.getElementById(id)).getBoundingClientRect();
         const card = rect('playlistTransportBar');
+        const shuffle = rect('transportShuffleBtn');
         const prev = rect('transportPrevBtn');
         const play = rect('transportPlayPauseBtn');
         const next = rect('transportNextBtn');
@@ -387,7 +388,7 @@ async function playTransition(browser, viewport, errors) {
             .map(label => label.textContent);
         return {
             cardShare: card.height / window.innerHeight,
-            transportHeights: [prev.height, play.height, next.height],
+            transportHeights: [shuffle.height, prev.height, play.height, next.height],
             playWidthRatio: play.width / prev.width,
             transportIsLargest: Array.from(document.querySelectorAll('main button'))
                 .filter(button => button.getBoundingClientRect().height > 0)
@@ -434,22 +435,28 @@ async function playTransition(browser, viewport, errors) {
         window.musicController.settings.showSongNotes = false;
         window.musicController.applySongNotesVisibility();
 
-        // Every secondary surface opened at once, then Big Lyrics with its options.
+        // Every workspace view + secondary surface, then Big Lyrics with its options.
+        window.musicController.setWorkspaceView('lyrics');
+        const lyricsOffenders = window.__scanGrayText();
+        window.musicController.setWorkspaceView('tools');
+        const toolsOffenders = window.__scanGrayText();
+        window.musicController.setWorkspaceView('queue');
         document.getElementById('settingsPanel').style.display = 'block';
-        window.musicController.setMusicHistoryPanelVisible(true);
-        document.getElementById('songLibraryPanel').style.display = 'block';
         window.musicController.toggleLogPanel();
         window.musicController.showRequest('a typed request');
         const panelOffenders = window.__scanGrayText();
         document.getElementById('settingsPanel').style.display = 'none';
-        window.musicController.setMusicHistoryPanelVisible(false);
-        document.getElementById('songLibraryPanel').style.display = 'none';
         window.musicController.toggleLogPanel();
         window.musicController.openLyricsOverlay();
         window.musicController.toggleLyricsConfig();
         const overlayOffenders = window.__scanGrayText();
         window.musicController.closeLyricsOverlay();
-        return { offenders: [...offenders, ...panelOffenders, ...overlayOffenders], plainHeights, notesHeights, noteShown };
+        return {
+            offenders: [...offenders, ...lyricsOffenders, ...toolsOffenders, ...panelOffenders, ...overlayOffenders],
+            plainHeights,
+            notesHeights,
+            noteShown
+        };
     });
     report.check(`no gray text on the page (${displayRules.offenders.length} offenders${displayRules.offenders.length ? ': ' + displayRules.offenders.slice(0, 6).join('; ') : ''})`,
         displayRules.offenders.length === 0);
@@ -598,6 +605,138 @@ async function playTransition(browser, viewport, errors) {
         && curation.unloadStatus === 'Unloaded 2 unstarred songs; the playing song stays until you skip it'
         && curation.persisted?.join('|') === curation.afterUnload.join('|'));
 
+    // ---- Shuffle playback mode (with filter + history) and Randomize order.
+    const shuffleRun = await tab.evaluate(() => {
+        const c = window.musicController;
+        const shuffleBtn = /** @type {HTMLButtonElement} */ (document.getElementById('transportShuffleBtn'));
+        const overlayShuffleBtn = /** @type {HTMLButtonElement} */ (document.getElementById('lyricsTransportShuffle'));
+        const initiallyOff = !shuffleBtn.classList.contains('selected')
+            && shuffleBtn.getAttribute('aria-pressed') === 'false';
+
+        shuffleBtn.click();
+        const turnedOn = shuffleBtn.classList.contains('selected')
+            && shuffleBtn.getAttribute('aria-pressed') === 'true'
+            && SettingsStore.peekData(StorageKeys.PLAYER_SETTINGS)?.shufflePlayback === true;
+
+        c.openLyricsOverlay();
+        const overlaySyncedOn = overlayShuffleBtn.classList.contains('selected')
+            && overlayShuffleBtn.getAttribute('aria-pressed') === 'true';
+        overlayShuffleBtn.click();
+        const overlayToggledOff = !shuffleBtn.classList.contains('selected')
+            && !overlayShuffleBtn.classList.contains('selected');
+        overlayShuffleBtn.click();
+        c.closeLyricsOverlay();
+
+        // Filter to Favorites only (5 starred favorites + 1 unstarred Danny Boy currently playing).
+        const favToggle = /** @type {HTMLInputElement} */ (document.getElementById('playlistFavoritesOnlyToggle'));
+        favToggle.checked = true;
+        favToggle.dispatchEvent(new Event('change'));
+        const favNames = new Set(c.playlist.filter(item => c.isFavorite(item.videoId)).map(item => item.name));
+
+        // Start on a starred song so all 5 favorites cycle without repeats.
+        const startItem = c.playlist.find(item => c.isFavorite(item.videoId));
+        void c.playVideo(startItem);
+        const forward = [c.playingPlaylistItem()?.name];
+        for (let i = 0; i < 6; i++) {
+            c.playNext();
+            forward.push(c.playingPlaylistItem()?.name);
+        }
+        const cycle = forward.slice(0, favNames.size);
+        const allStarred = forward.every(name => favNames.has(name));
+        const fullUniqueCycle = new Set(cycle).size === favNames.size;
+        const noImmediateRepeat = forward.every((name, idx) => idx === 0 || name !== forward[idx - 1]);
+
+        c.playPrevious();
+        const back1 = c.playingPlaylistItem()?.name;
+        c.playPrevious();
+        const back2 = c.playingPlaylistItem()?.name;
+        c.playNext();
+        const fwdBack = c.playingPlaylistItem()?.name;
+
+        // Randomize while playing pins the active song at index 0.
+        const beforeRandomizeCount = c.playlist.length;
+        const playingBeforeRandomize = c.playingPlaylistItem()?.name;
+        document.getElementById('shufflePlaylistBtn')?.click();
+        const pinnedFirst = c.playlist[0]?.name === playingBeforeRandomize
+            && c.playlist.length === beforeRandomizeCount
+            && c.isPlaying;
+
+        // Clear filter and verify Shuffle stays persisted across reload, then turn off.
+        document.getElementById('playlistFilterCancelBtn')?.click();
+        return {
+            initiallyOff,
+            turnedOn,
+            overlaySyncedOn,
+            overlayToggledOff,
+            favCount: favNames.size,
+            forward,
+            allStarred,
+            fullUniqueCycle,
+            noImmediateRepeat,
+            backHistoryOk: back1 === forward[forward.length - 2]
+                && back2 === forward[forward.length - 3]
+                && fwdBack === forward[forward.length - 2],
+            pinnedFirst
+        };
+    });
+    report.check(`Shuffle playback cycles all ${shuffleRun.favCount} shown songs without repeats or hidden songs, and walks history on Previous (${shuffleRun.forward.join(' -> ')})`,
+        shuffleRun.initiallyOff
+        && shuffleRun.turnedOn
+        && shuffleRun.overlaySyncedOn
+        && shuffleRun.overlayToggledOff
+        && shuffleRun.allStarred
+        && shuffleRun.fullUniqueCycle
+        && shuffleRun.noImmediateRepeat
+        && shuffleRun.backHistoryOk);
+    report.check('Randomize keeps the playing song pinned at index 0',
+        shuffleRun.pinnedFirst);
+
+    // Reload preserves Shuffle ON, then test idle Randomize and turning Shuffle OFF.
+    await tab.reload({ waitUntil: 'domcontentloaded' });
+    await tab.waitForFunction(() => window.__voiceWeiStartup?.ready === true);
+    const idleAndPersist = await tab.evaluate(() => {
+        const c = window.musicController;
+        const shuffleBtn = /** @type {HTMLButtonElement} */ (document.getElementById('transportShuffleBtn'));
+        const persistedOn = shuffleBtn.classList.contains('selected')
+            && shuffleBtn.getAttribute('aria-pressed') === 'true';
+        document.getElementById('shufflePlaylistBtn')?.click();
+        const firstSong = c.playlist[c.currentPlaylistIndex]?.name || '';
+        const cardSong = document.querySelector('#transportBarInfo .now-playing-name')?.textContent || '';
+        shuffleBtn.click();
+        const turnedOff = !shuffleBtn.classList.contains('selected')
+            && SettingsStore.peekData(StorageKeys.PLAYER_SETTINGS)?.shufflePlayback === false;
+        return { persistedOn, idleSynced: !!firstSong && firstSong === cardSong, turnedOff };
+    });
+    report.check('Shuffle setting persists across reload and idle Randomize updates Now Playing',
+        idleAndPersist.persistedOn && idleAndPersist.idleSynced && idleAndPersist.turnedOff);
+
+    // ---- Rearranged phone workspace tabs: Playlist, Lyrics & Song, Library & Tools.
+    const phoneTabs = await tab.evaluate(() => {
+        const c = window.musicController;
+        const visible = id => (document.getElementById(id)?.getBoundingClientRect().height || 0) > 0;
+        const ws = () => document.getElementById('lyricsWorkspace')?.getAttribute('data-view');
+        const initialQueue = ws() === 'queue' && visible('playlistContainer') && !visible('lyricsPanel') && !visible('libraryTransferCard');
+        document.getElementById('tabLyricsBtn')?.click();
+        const lyricsTab = ws() === 'lyrics' && !visible('playlistContainer') && visible('lyricsPanel') && visible('songCard');
+        document.getElementById('tabToolsBtn')?.click();
+        const toolsTab = ws() === 'tools' && !visible('playlistContainer') && visible('libraryTransferCard') && visible('musicHistoryPanel') && visible('songLibraryPanel');
+        document.getElementById('tabQueueBtn')?.click();
+        const backToQueue = ws() === 'queue' && visible('playlistContainer') && !visible('libraryTransferCard');
+        /** @type {HTMLElement | null} */ (document.querySelector('#playlistBody .lyrics-row-btn'))?.click();
+        const rowChipOpenedLyrics = ws() === 'lyrics' && visible('lyricsPanel');
+        document.getElementById('transportBarInfo')?.click();
+        const barReturnedToQueue = ws() === 'queue' && visible('playlistContainer');
+        c.setWorkspaceView('queue');
+        return { initialQueue, lyricsTab, toolsTab, backToQueue, rowChipOpenedLyrics, barReturnedToQueue };
+    });
+    report.check('phone workspace switches cleanly between Playlist, Lyrics & Song, and Library & Tools',
+        phoneTabs.initialQueue
+        && phoneTabs.lyricsTab
+        && phoneTabs.toolsTab
+        && phoneTabs.backToQueue
+        && phoneTabs.rowChipOpenedLyrics
+        && phoneTabs.barReturnedToQueue);
+
     // ---- A linked-page build ends visibly at "tap Play": status, request card, and Play all on screen.
     const linkedPage = await tab.evaluate(() => {
         const c = window.musicController;
@@ -666,6 +805,8 @@ async function playTransition(browser, viewport, errors) {
     // "paused" over Bluetooth. Each switch also resumes a silent keep-alive
     // that Android paused, in the same step as the load, so the phone keeps
     // sounding while YouTube rebuilds its stream.
+    await tab.evaluate(() => { void window.musicController.playVideo(window.musicController.playlist[0]); });
+    await tab.waitForFunction(() => window.musicController.isPlaying === true && window.musicController.playback.player !== null);
     const switches = await tab.evaluate(() => {
         const c = window.musicController;
         const keepAlive = /** @type {HTMLAudioElement} */ (document.querySelector('audio[data-media-session-keep-alive]'));
@@ -727,19 +868,55 @@ async function playTransition(browser, viewport, errors) {
         const cluster = run.cluster;
         const positionLefts = cluster.positionButtons.map(button => button.left);
         const smallest = /** @param {{ height: number }[]} list */ list => Math.round(Math.min(...list.map(button => button.height)));
-        report.check(`${width}: Previous / Play / Next sit directly on the seek bar and -30 / -5 / 1st lyric / +5 / +30 directly under it (row gaps ${cluster.gaps.join('/')}px, to the bar ${cluster.trackGaps.join('/')}px; buttons ${smallest(cluster.transportButtons)}px / ${smallest(cluster.positionButtons)}px tall)`,
+        report.check(`${width}: Shuffle / Previous / Play / Next sit directly on the seek bar and -30 / -5 / 1st lyric / +5 / +30 directly under it (row gaps ${cluster.gaps.join('/')}px, to the bar ${cluster.trackGaps.join('/')}px; buttons ${smallest(cluster.transportButtons)}px / ${smallest(cluster.positionButtons)}px tall)`,
             cluster.siblings
             && cluster.gaps.every(gap => gap >= 0 && gap <= 6)
             && cluster.edges.every(([left, right]) => Math.abs(left - cluster.edges[1][0]) <= 1 && Math.abs(right - cluster.edges[1][1]) <= 1)
-            && cluster.transportButtons.length === 3
+            && cluster.transportButtons.length === 4
             && cluster.transportButtons.every(button => button.height >= 56 && button.width >= 56 && !button.disabled)
             && cluster.positionButtons.map(button => button.label).join('|') === '\u221230|\u22125|1st lyric|+5|+30'
             && positionLefts.every((left, index) => index === 0 || left > positionLefts[index - 1])
             && cluster.positionButtons.every(button => button.height >= 48 && button.width >= 44 && !button.disabled));
     }
 
-    // ---- Phone-width (390px) overflow guard across every panel with rows
-    // (Playlist, YouTube list, History & Cache, Song Library, Settings).
+    // ---- Wide desktop split view (1280px): Playlist beside Lyrics & Song, and Library & Tools tab.
+    const wideSplit = await (async () => {
+        const ctxWide = await browser.newContext({ viewport: WIDE });
+        await ctxWide.route('https://www.youtube.com/iframe_api', route => route.fulfill({
+            contentType: 'text/javascript', body: FAKE_YOUTUBE_API
+        }));
+        await ctxWide.route('https://i.ytimg.com/**', route => route.fulfill({ status: 204, body: '' }));
+        await ctxWide.route(/\/proxy\.php\?.*lyrics=search/, route => route.fulfill({
+            contentType: 'application/json', body: '[]'
+        }));
+        const pageWide = await ctxWide.newPage();
+        collectErrors(pageWide, 'player-ui-wide-split', report.errors);
+        await pageWide.goto(`${BASE_URL}/player.html`, { waitUntil: 'domcontentloaded' });
+        await pageWide.waitForFunction(() => window.__voiceWeiStartup?.ready === true);
+        const result = await pageWide.evaluate(() => {
+            const box = id => /** @type {HTMLElement} */ (document.getElementById(id)).getBoundingClientRect();
+            const lyricsTabBtn = box('tabLyricsBtn');
+            const playlist = box('playlistContainer');
+            const lyrics = box('lyricsPanel');
+            const song = box('songCard');
+            document.getElementById('tabToolsBtn')?.click();
+            const transferInTools = box('libraryTransferCard').height > 0 && box('playlistContainer').height === 0;
+            document.getElementById('tabQueueBtn')?.click();
+            const restoredSplit = box('playlistContainer').height > 0 && box('lyricsPanel').height > 0;
+            return {
+                lyricsTabHidden: lyricsTabBtn.height === 0,
+                sideBySide: playlist.height > 0 && lyrics.height > 0 && song.height > 0 && lyrics.left >= playlist.right - 1,
+                transferInTools,
+                restoredSplit
+            };
+        });
+        await ctxWide.close();
+        return result;
+    })();
+    report.check('wide workspace shows Playlist beside Lyrics & Song and switches to Library & Tools',
+        wideSplit.lyricsTabHidden && wideSplit.sideBySide && wideSplit.transferInTools && wideSplit.restoredSplit);
+
+    // ---- Phone-width (390px) overflow guard across every workspace view and panel.
     const overflow390 = await (async () => {
         const ctx390 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
         await ctx390.route('https://www.youtube.com/iframe_api', route => route.fulfill({
@@ -773,9 +950,36 @@ async function playTransition(browser, viewport, errors) {
             c.appendPlaylistItems([item]);
             c.toggleFavorite(item.videoId, item);
             c.updatePlaylistLabel();
-            // Open Settings, History, and Song Library panels with long rows.
+            c.songLibrary.songs = [{
+                id: 'midi-long-1',
+                title: longTitle,
+                sourceType: 'midi',
+                sourceName: 'very_long_filename_without_breaks_for_phone_width_check.mid',
+                importedAt: Date.now(),
+                favorite: true,
+                tempoBpm: 120,
+                durationMs: 185000,
+                noteCount: 420,
+                lyricsText: 'Some lyrics text',
+                lyricLines: [],
+                notes: []
+            }];
+            c.renderSongLibrary();
+
+            const checkPanel = id => {
+                const el = document.getElementById(id);
+                return { id, overflow: el ? el.scrollWidth - el.clientWidth : -1 };
+            };
+            const docOvf = () => document.documentElement.scrollWidth - document.documentElement.clientWidth;
+
             document.getElementById('settingsPanel').style.display = 'block';
-            c.setMusicHistoryPanelVisible(true);
+            c.setWorkspaceView('queue');
+            const queueOvf = { doc: docOvf(), panels: [checkPanel('settingsPanel'), checkPanel('playlistContainer')] };
+
+            c.setWorkspaceView('lyrics');
+            const lyricsOvf = { doc: docOvf(), panels: [checkPanel('lyricsPanel'), checkPanel('songCard')] };
+
+            c.setWorkspaceView('tools');
             c.renderLookupHistory([{
                 id: 1,
                 createdAt: new Date().toISOString(),
@@ -796,29 +1000,13 @@ async function playTransition(browser, viewport, errors) {
                 updatedAt: new Date().toISOString(),
                 results: [{ videoId: 'ovf390vid01', title: longTitle, channelTitle: longArtist, duration: 252 }]
             }]);
-            document.getElementById('songLibraryPanel').style.display = 'block';
-            c.songLibrary.songs = [{
-                id: 'midi-long-1',
-                title: longTitle,
-                sourceType: 'midi',
-                sourceName: 'very_long_filename_without_breaks_for_phone_width_check.mid',
-                importedAt: Date.now(),
-                favorite: true,
-                tempoBpm: 120,
-                durationMs: 185000,
-                noteCount: 420,
-                lyricsText: 'Some lyrics text',
-                lyricLines: [],
-                notes: []
-            }];
-            c.renderSongLibrary();
-            const panels = ['settingsPanel', 'playlistContainer', 'musicHistoryPanel', 'songLibraryPanel'];
+            const toolsOvf = {
+                doc: docOvf(),
+                panels: [checkPanel('libraryTransferCard'), checkPanel('musicHistoryPanel'), checkPanel('songLibraryPanel')]
+            };
             return {
-                docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-                panels: panels.map(id => {
-                    const el = document.getElementById(id);
-                    return { id, overflow: el ? el.scrollWidth - el.clientWidth : -1 };
-                })
+                docOverflow: Math.max(queueOvf.doc, lyricsOvf.doc, toolsOvf.doc),
+                panels: [...queueOvf.panels, ...lyricsOvf.panels, ...toolsOvf.panels]
             };
         });
         await ctx390.close();

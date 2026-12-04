@@ -1507,10 +1507,13 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
                     && rect.top >= 0 && rect.bottom <= window.innerHeight)
                     && rects.every(rect => Math.abs(rect.top - rects[0].top) < rects[0].height);
             };
+            const previousWorkspaceView = window.musicController?.workspaceView || 'queue';
+            window.musicController?.setWorkspaceView('lyrics');
             harness.setLyricsPanelVisible(true);
             harness.updateLyricOffsetControls();
             const normalMobileFits = fitsOneRow(['lyricsTooFastBtn', 'lyricsOffset', 'lyricsTooSlowBtn']);
             harness.setLyricsPanelVisible(false);
+            window.musicController?.setWorkspaceView(previousWorkspaceView);
             harness.openLyricsOverlay();
             const overlayMobileFits = fitsOneRow(['lyricsOverlayTooFastBtn', 'lyricsOverlayOffset', 'lyricsOverlayTooSlowBtn']);
             harness.closeLyricsOverlay();

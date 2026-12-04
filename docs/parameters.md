@@ -345,9 +345,10 @@ playback update, or lyric render without replaying anything.
 | openaiModel | gpt-5.5 | gpt-5.5, gpt-5.4, gpt-4.1 | immediate (next request); retired ids alias forward on load (gpt-5.2 to gpt-5.4) |
 | readClaudeResponse | false | toggle | immediate (TTS reads AI responses) |
 | lyricsOnNowPlaying | true | toggle | immediate (relay timed lyrics on the first line and the selected identity/report value on the second) |
-| showSongNotes | false | Notes toggle in the playlist card's Order row | immediate (CSS class flip shows/hides every song's note on its own row line, no re-render) |
-| playlistTimedOnly | false | Timed only toggle beside the playlist filter | immediate (hides rows without timed lyrics; Previous/Next step through the shown rows) |
+| showSongNotes | false | Notes toggle in the playlist card's favorites &amp; view row | immediate (CSS class flip shows/hides every song's note on its own row line, no re-render) |
+| playlistTimedOnly | false | Timed only toggle in the playlist card's favorites &amp; view row | immediate (hides rows without timed lyrics; Previous/Next step through the shown rows) |
 | playlistFavoritesOnly | false | Favorites only toggle in the playlist card | immediate (hides unstarred rows and re-applies on every star change; Previous/Next step through the shown rows) |
+| shufflePlayback | false | Shuffle button in the sticky playback bar and Big Lyrics | immediate (resets the non-repeating shuffle deck; Previous/Next and track end pick randomly across shown songs without altering list order) |
 | songDisplayMode | identity | identity / report | immediate (switches the second display line; Song Report is available whenever a song is selected and requests one when none is saved) |
 | songReportIntervalSeconds | 8 | 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30 seconds | immediate (spaces untimed notes and wrapped note segments; lyric-anchored notes keep their absolute sung moments; audio never restarts) |
 

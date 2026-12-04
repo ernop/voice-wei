@@ -558,6 +558,7 @@ const PlayerYouTubeLists = (function () {
                 `Replaced the working playlist (${droppedCount} song${droppedCount === 1 ? '' : 's'} stay in Known Songs history${keptCurrent ? '; current song keeps playing' : ''})`);
         }
         commitItems(controller, list, items);
+        controller.setWorkspaceView?.('queue');
         const summary = `${formatCount(items.length)} video${items.length === 1 ? '' : 's'} from ${listName(state, list)}`;
         controller.addMessage('claude', 'YouTube list', `Playing ${summary}`);
         if (!controller.isPlaying) controller.playPlaylist();

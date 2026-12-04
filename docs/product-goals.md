@@ -333,11 +333,11 @@ checked against this list, and new standing intent gets added here.
    A true HTTP POST entry would add nothing: the AI key and the player live
    in the browser, so any entry has to open this page; a GET link is that
    entry.
-14. **Controls first, nothing in the way (the 2026-09-27 redo).** The page
+14. **Controls first, nothing in the way (the 2026-09-27 redo and 2026-12-04 workspace rearrangement).** The page
    is built from what is needed with busy hands and eyes:
    - The sticky now-playing card holds only the star for the sounding song,
      the song line, Big Lyrics, the sung line (two reserved lines), and one
-     control cluster: big Previous / Play-Pause / Next directly on the seek
+     control cluster: big Shuffle / Previous / Play-Pause / Next directly on the seek
      scale and the -30 / -5 / 1st lyric / +5 / +30 row directly under it,
      with nothing in between, at every width. On a phone it stays under
      half the screen; on wide screens the song and sung line sit on the
@@ -350,15 +350,20 @@ checked against this list, and new standing intent gets added here.
      lines for the same reason. `tests/test-player-ui.js` samples the card
      every frame across Play and Next at phone and wide widths and fails on
      any height change or layout shift.
-   - Everything else lives in cards below: Find music (search, Ask AI,
-     its model fold-out, History / Cache, Song Library), Playlist
-     (always present, curation buttons first), Lyrics (collapsible, with
-     the timing controls), and This song (Share, Song Report).
+   - Directly below status sits the full-width **Find & Ask AI** bar (search,
+     Ask AI, and its model fold-out), followed by the active Request card and
+     YouTube list card so search results land at the top of the workspace.
+   - Below search, a workspace switcher separates **Playlist** (and **Lyrics & Song**
+     on phones; side-by-side **Playlist & Lyrics** split on wide screens) from
+     **Library & Tools** (Backup & Sync, History & Cache, Local Song Library).
+     Playlist highlights Load favorites, Favorites only, Timed only, Notes, the
+     filter box, and the Order row (Randomize, Artist, Year, Most played), with
+     Unload unstarred and Clear in the header.
    - Stars are one favorite everywhere (row, now playing, Big Lyrics).
      Favorites only follows star changes live; the status line says
      when an unstarred song was hidden.
-   - What the list shows is what plays: Previous/Next, media keys, and
-     the advance at a song's end step through the shown songs, so a
+   - What the list shows is what plays: Shuffle playback, Previous/Next, media
+     keys, and the advance at a song's end step through the shown songs, so a
      filtered list never plays a hidden song. Show all clears every view.
    - Unload unstarred keeps the song that is playing or paused: list upkeep
      never cuts off the music.
@@ -433,6 +438,14 @@ checked against this list, and new standing intent gets added here.
    > that if we do. if we do have it, let's make a sorting function which
    > sorts by that, with most played/replayed at the top please. do this
    > now, then comimt, ship and release fully.
+17. **Shuffle playback and randomized lists stay distinct (owner decision, 2026-12-04).**
+   A persistent **Shuffle** toggle in the playback bar and Big Lyrics chooses
+   tracks across the currently shown/filtered songs using a non-repeating
+   Fisher-Yates deck without reordering the playlist, keeps play history so
+   **Previous** steps back through the songs actually heard, and persists across
+   reloads. Separately, **Randomize** in the Playlist Order strip reorders the
+   queue once (keeping any sounding song pinned at the top so the shuffled
+   tracks play through before wrapping).
 
 ## Books: intended behavior and user needs
 

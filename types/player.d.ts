@@ -13,9 +13,12 @@ interface PlayerAppSettings {
     showSongNotes: boolean;
     playlistTimedOnly: boolean;
     playlistFavoritesOnly: boolean;
+    shufflePlayback: boolean;
     songDisplayMode: 'identity' | 'report';
     songReportIntervalSeconds: number;
 }
+
+type LyricsWorkspaceView = 'queue' | 'lyrics' | 'tools';
 
 interface LyricsViewSettings {
     fontScale: number;
@@ -570,9 +573,14 @@ interface PlayerController {
     classifyProviderError(provider: 'claude' | 'openai', status: number, errorBody: any): Error & { provider?: string; status?: number };
     requestSongReportResearch(prompt: string): Promise<{ text: string; provider: 'claude' | 'openai'; model: string }>;
 
+    workspaceView: LyricsWorkspaceView;
+    setWorkspaceView(view: LyricsWorkspaceView): void;
     loadFavoritesToPlaylist(): number;
     unloadUnstarredSongs(): number;
     shufflePlaylist(): void;
+    toggleShufflePlayback(): void;
+    setShufflePlayback(enabled: boolean): void;
+    updateShuffleButtons(): void;
     sortPlaylist(key: PlaylistSortKey): Promise<void>;
     playlistFilterQuery: string;
     setPlaylistFilter(value: string): void;
@@ -651,7 +659,7 @@ interface PlayerController {
     favoriteNeedsVideoIdentityRepair(favorite: FavoriteData): boolean;
     healSavedFavoriteVideoIdentities(): number;
     alternateVideoSearchAttempts: Set<number>;
-    playVideo(item: PlaylistItem): Promise<void>;
+    playVideo(item: PlaylistItem, options?: { fromShuffleHistory?: boolean }): Promise<void>;
     updateMediaSessionForItem(item: PlaylistItem): void;
     playlistItemRowHtml(item: PlaylistItem): string;
     bindPlaylistRowEvents(playlistBody: HTMLElement): void;

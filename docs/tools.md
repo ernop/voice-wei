@@ -486,11 +486,14 @@ settings, the local song library, and the restored playlist are usable. The
 browser console carries the full named phase, navigation, resource, and
 long-task tables when a slow load needs diagnosis.
 
-The **Find music** card holds the search box with **Search** and **Ask
-AI**, the **Ask AI model** fold-out, and the **History / Cache** and **Song
-Library** buttons. The typed box defaults to **Search**. **Ask AI** beside it
-uses the model named in the **Ask AI model** fold-out under the box; opening
-it shows the model pills.
+The full-width **Find &amp; Ask AI** bar right below the status line holds the
+search box with **Search** and **Ask AI**, plus the **Ask AI model** fold-out.
+The typed box defaults to **Search**. **Ask AI** beside it uses the model
+named in the **Ask AI model** fold-out under the box; opening it shows the model
+pills. The active Request summary and YouTube list card open directly below it,
+and below those a workspace tab bar switches between **Playlist** (**Playlist &amp;
+Lyrics** side-by-side on wide screens), **Lyrics &amp; Song** (on phones), and
+**Library &amp; Tools**.
 
 The playlist is the **working list for the current search**: a new direct or AI
 request replaces it (the previous songs stay reloadable from History),
@@ -600,13 +603,15 @@ line after the album (italic, cut off with an ellipsis; the full note is the
 row's tooltip) - rows never grow a second line. Tap the row body (not the
 leading gutter) to play it. The playing row carries a green edge and fill.
 
-The **Playlist** card is always on the page, even empty (then it says so and
-points at search and Load favorites). Its heading line counts the songs and
-the starred songs. Under it, four large buttons (two per row on a phone):
-**Load favorites** (its **+N** is how many favorites are not in the list
-yet), **Favorites only**, **Unload unstarred**, and **Clear**; then the live
-filter box with **Timed only**, and an **Order** row: **Shuffle**,
-**Artist**, **Year**, **Most played**, and **Notes**. **Most played** puts the
+The **Playlist** card is always on the page (in the **Playlist** / **Playlist
+&amp; Lyrics** workspace view), even empty (then it says so and points at search
+and Load favorites). Its heading line counts the songs and the starred songs
+alongside **Unload unstarred** and **Clear**. Below it sits the favorites &amp;
+view bar: **Load favorites** (its **+N** is how many favorites are not in the
+list yet), **Favorites only**, **Timed only**, and **Notes**; then the live
+filter box paired with the **Order** row: **Randomize**, **Artist**, **Year**,
+and **Most played**. **Randomize** keeps any playing or paused song pinned at
+the top and updates the at-rest selection when idle; **Most played** puts the
 songs heard longest first, then those with more plays; songs never played
 follow in artist order, and the status line says how many have been played.
 Behind the working list, every song ever seen is recorded durably in the
@@ -743,11 +748,13 @@ hands and eyes, top to bottom:
   moment with nothing to show is a blank line, never a missing row. In Song
   Report mode the report line sits under it; that row follows the mode
   alone, so it comes and goes only when Song Report is switched on or off;
-- one control cluster with nothing between its parts: big **Previous /
-  Play-Pause / Next** (Play is the widest; 64px tall on a phone) directly on
-  the **seek scale**, and the within-song row **-30 / -5 / 1st lyric / +5 /
-  +30** (50px tall) directly under it. The seek scale shows elapsed time
-  (the current value) and time left as the large numbers at either end, and
+- one control cluster with nothing between its parts: **Shuffle** (a persistent
+  non-repeating playback mode that cycles all shown/filtered songs and keeps
+  play history so **Previous** steps back through heard tracks) plus big
+  **Previous / Play-Pause / Next** (Play is the widest; 64px tall on a phone)
+  directly on the **seek scale**, and the within-song row **-30 / -5 / 1st
+  lyric / +5 / +30** (50px tall) directly under it. The seek scale shows elapsed
+  time (the current value) and time left as the large numbers at either end, and
   under the track a notch at every round interval (10s up to 30 minutes, at
   most six steps per song) labeled with its time, both endpoints always
   labeled (`0:00` and the song length). Click or drag anywhere on the track
@@ -762,9 +769,12 @@ The status line under the card always holds two lines of space (a longer
 message is cut after its second line), so Play's loading and playing
 messages never move the cards below it.
 
-The **Lyrics** card shows the whole lyric for the song with the current line
-highlighted, in a fixed-height scrolling view; its header names the song and
-folds or opens the card (**Hide** / **Show**). It starts open and shows the
+The **Lyrics** card (in the **Lyrics &amp; Song** tab on phones, or beside the
+playlist on wide screens; tapping a row's lyric chip switches straight to it,
+and tapping the now-playing song line returns to the playlist) shows the whole
+lyric for the song with the current line highlighted, in a fixed-height
+scrolling view; its header names the song and folds or opens the card
+(**Hide** / **Show**). It starts open and shows the
 selected song at rest, so Play only moves the highlight; once folded it
 stays folded for the session. Timed tracks show **Lyrics too fast** /
 **Lyrics too slow** in the card (on other tracks the row keeps its space,
@@ -778,7 +788,8 @@ the **Second line** choice (Identity / Song Report), the **Every** stepper,
 **Request Song Report**, **Report Text**, and the report status.
 
 **Big Lyrics** is the full-screen lyric view. Its bottom row carries the
-star plus Previous, Restart, -5, Play/Pause, +5, and Next; the gear opens
+star and **Shuffle** toggle plus Previous, Restart, -5, Play/Pause, +5, and
+Next; the gear opens
 display options as segment rows (**Width** Wide/Focus, **Align**,
 **Spacing**, **Backdrop** Dim/Black - both opaque, so the page never shows
 through) and a **Size** stepper that shows the current size
@@ -798,13 +809,16 @@ Other surfaces on the page:
   ("Filtering for favorites only + timed lyrics only + \"sunset\" - 3 of 12
   shown") with a **Show all** button that clears all three. While Timed only
   is active, the status also counts text matches still waiting for lyric
-  resolution. What the list shows is what plays: Previous/Next (buttons
-  and media keys) and the advance at a song's end step through the shown
-  songs only, wrapping at either end; Play starts the selected song when it
-  is shown, otherwise the next shown one. The playlist order itself never
-  changes.
-- **Notes toggle** (Order row): shows or hides every song's note instantly,
-  on the same line as the song. Off by default.
+  resolution. What the list shows is what plays: with **Shuffle** off,
+  Previous/Next (buttons and media keys) and the advance at a song's end step
+  linearly through the shown songs only, wrapping at either end; with
+  **Shuffle** on, tracks draw from a non-repeating deck of the shown songs
+  (excluding hidden rows) and **Previous** steps back through the heard
+  history. Play starts the selected song when it is shown, otherwise the next
+  shown one (or a random shown song when Shuffle is on). The playlist order
+  itself changes only when **Randomize** or a sort button is pressed.
+- **Notes toggle** (favorites &amp; view row): shows or hides every song's note
+  instantly, on the same line as the song. Off by default.
 - **Keep-alive necessity experiment**: append `?keepAlive=0` to the Music URL
   to run the complete Media Session surface (lyric titles, artwork, position,
   media keys) without the silent ownership audio. Play a song, background the
@@ -834,18 +848,18 @@ Other surfaces on the page:
   playlist in one step (they stay in Known Songs history). The song that is
   playing or paused stays even when unstarred - list upkeep never cuts off
   the music - and the status says so. **Clear** empties the whole list.
-- **Export, import, and sync**: the Library row inside the playlist card
-  exports all starred favorites (**Export favorites**) or the currently shown
-  playlist rows (**Export shown**) as a `voice-wei-library` JSON file, copies
-  plain YouTube watch URLs for those songs (**Copy links**), imports a
-  `voice-wei-library` JSON file or plain YouTube URLs/IDs additively into
-  favorites (**Import**), and triggers **Sync** when encrypted sync is
+- **Export, import, and sync**: the **Backup &amp; Sync** card inside the
+  **Library &amp; Tools** view exports all starred favorites (**Export favorites**) or
+  the currently shown playlist rows (**Export shown**) as a `voice-wei-library`
+  JSON file, copies plain YouTube watch URLs for those songs (**Copy links**),
+  imports a `voice-wei-library` JSON file or plain YouTube URLs/IDs additively
+  into favorites (**Import**), and triggers **Sync** when encrypted sync is
   configured in Settings.
 - **YouTube list Star**: when viewing a YouTube playlist or channel in the
   YouTube list card, **Star** stars all picked videos (or all shown videos
   when none are picked) in one tap.
 - **Encrypted Library Sync** (in Settings): optional sync key stored only in
-  this browser (`PLAYER_SYNC`). Clicking **Save key & sync** or **Sync now**
+  this browser (`PLAYER_SYNC`). Clicking **Save key &amp; sync** or **Sync now**
   merges favorites (with unstar tombstones), listening totals, lyric timing
   offsets, and song reports against `proxy.php?sync=library` using client-side
   AES-256-GCM encryption. With **Auto-sync library** enabled, edits sync after
@@ -853,10 +867,10 @@ Other surfaces on the page:
   reports whether the browser granted persistent storage (`navigator.storage.persist()`).
   Removing an AI API key uses an inline two-click confirmation and keeps the
   page in keyless mode without reopening the API-key dialog.
-- **History / Cache** (in the Find music card) toggles a panel with past lookups, the known-songs
-  catalog, and the YouTube search cache (all from the `voice-wei-music`
-  IndexedDB); selected lookups or songs can be loaded back into the
-  playlist. Hidden by default; every record is one line (title, counts or
+- **History / Cache** (in the **Library &amp; Tools** view) shows Known Songs (full width
+  at the top on wide screens), past lookups, and the YouTube search cache (all
+  from the `voice-wei-music` IndexedDB); selected lookups or songs can be loaded
+  back into the playlist. Every record is one line (title, counts or
   artist, source, time, then its buttons). The Known Songs card has the same
   punctuation/diacritic-insensitive live identity search as the playlist
   filter (name, artist, year, album), with per-row Load buttons and a "Load
@@ -888,7 +902,7 @@ Other surfaces on the page:
   input are logged with the elements that moved (`event=layout-shift;
   moved=...`), so "the page moved on its own" reports name their culprit; a
   felt jump with no shift line points at a scripted scroll instead.
-- **Song Library** (in the Find music card) toggles the local song library: imports
+- **Local Song Library** (in the **Library &amp; Tools** view) imports
   `.mid`/`.midi`/`.musicxml`/`.xml` melody files, keeps them in this
   browser, and plays their melodies on the shared piano. Each song is one
   line: star, title, format, note count, length, tempo, file, and the first
@@ -897,7 +911,6 @@ Other surfaces on the page:
   imported lyric text, so words may occur in different fields. Public-domain
   corpora to import are listed in
   [public-domain-song-sources.md](public-domain-song-sources.md).
-  Hidden by default.
 
 ## Books
 

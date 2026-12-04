@@ -8,7 +8,6 @@ const PlayerHistoryUI = (function () {
     function install(controller) {
         Object.assign(controller, /** @type {ThisType<PlayerController>} */ ({
             setupMusicHistoryUI() {
-                const toggleBtn = document.getElementById('musicHistoryToggleBtn');
                 const reloadBtn = document.getElementById('musicHistoryReloadBtn');
                 const loadLookupsBtn = document.getElementById('historyLoadSelectedLookupsBtn');
                 const loadSongsBtn = document.getElementById('historyLoadSelectedSongsBtn');
@@ -17,7 +16,6 @@ const PlayerHistoryUI = (function () {
                 const orderRecentBtn = document.getElementById('knownSongsOrderRecentBtn');
                 const orderListenedBtn = document.getElementById('knownSongsOrderListenedBtn');
 
-                toggleBtn?.addEventListener('click', () => this.toggleMusicHistoryPanel());
                 reloadBtn?.addEventListener('click', () => this.refreshMusicHistoryPanel());
                 loadLookupsBtn?.addEventListener('click', () => this.loadSelectedHistoryLookups());
                 loadSongsBtn?.addEventListener('click', () => this.loadSelectedKnownSongs());
@@ -31,18 +29,11 @@ const PlayerHistoryUI = (function () {
             },
 
             setMusicHistoryPanelVisible(visible) {
-                const panel = document.getElementById('musicHistoryPanel');
-                if (!panel) return;
-                panel.style.display = visible ? 'block' : 'none';
-                if (visible) {
-                    void this.refreshMusicHistoryPanel();
-                }
+                this.setWorkspaceView(visible ? 'tools' : 'queue');
             },
 
             toggleMusicHistoryPanel() {
-                const panel = document.getElementById('musicHistoryPanel');
-                if (!panel) return;
-                this.setMusicHistoryPanelVisible(panel.style.display === 'none');
+                this.setWorkspaceView(this.workspaceView === 'tools' ? 'queue' : 'tools');
             },
 
             async refreshMusicHistoryPanel() {

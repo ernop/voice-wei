@@ -62,22 +62,13 @@ declared page surfaces:
 
 | Class | Job | Where |
 |-------|-----|-------|
-| `media-btn` (+ `media-btn-track`, `media-btn-play` with `.is-playing`, `media-btn-seek`, `media-btn-star` with `.favorited`, `media-btn-lyrics` with `lyrics-available` / `lyrics-loading` / `lyrics-unavailable`, `media-btn-overlay-action`) | The one media-transport family: white text, hover changes background only | Now-playing card, Big Lyrics transport and top actions |
+| `media-btn` (+ `media-btn-shuffle` with `.selected`, `media-btn-track`, `media-btn-play` with `.is-playing`, `media-btn-seek`, `media-btn-star` with `.favorited`, `media-btn-lyrics` with `lyrics-available` / `lyrics-loading` / `lyrics-unavailable`, `media-btn-overlay-action`) | The one media-transport family: white text, hover changes background only | Now-playing card, Big Lyrics transport and top actions |
 | `favorite-btn` (+ `.favorited`), `lyrics-row-btn`, `playlist-remove-btn` | Row-level star, lyric-state chip, remove (40px targets) | Playlist rows; the star also on Song Library rows |
 | `lyrics-sync-btn`, `lyrics-offset-value` | Lyric timing correction and its live offset | Lyrics card and Big Lyrics |
 
-Placement of the canonical controls: the Playlist card's curation row is
-`primary-btn` (Load favorites, with a `+N` count), a `display-toggle`
-(Favorites only), and `secondary-btn danger` (Unload unstarred, Clear); the
-filter row pairs the `text-input` with the Timed only toggle; the Order row
-is `panel-action-btn` (Shuffle, Artist, Year, Most played) plus the Notes
-toggle. The History panel's Known Songs card adds a labeled `segment-row`
-(Order: Recent / Most played) under its search. The
-This song card uses a labeled `segment-row` (Second line: Identity / Song
+Placement of the canonical controls: directly beneath the Find &amp; Ask AI bar (full-width `text-input` + `primary-btn` Search + `secondary-btn` Ask AI + model `segment-row` fold-out), `.lyrics-workspace-tabs` is a `segment-row` of `vf-btn` workspace tabs (`Playlist` / `Playlist & Lyrics`, `Lyrics & Song` on phones, `Library & Tools`). Inside the Playlist card, the header carries `panel-action-btn danger` cleanup chips (Unload unstarred, Clear); the favorites &amp; view row pairs `primary-btn` (Load favorites, with a `+N` count) with three `display-toggle`s (Favorites only, Timed only, Notes); and the search &amp; order row pairs the `text-input` filter with `panel-action-btn` order chips (Randomize, Artist, Year, Most played). The Backup &amp; Sync card inside Library &amp; Tools uses `secondary-btn` for Export favorites, Export shown, Copy links, Import, and Sync. The History panel's Known Songs card spans full width on wide screens and adds a labeled `segment-row` (Order: Recent / Most played) under its search. The This song card uses a labeled `segment-row` (Second line: Identity / Song
 Report), a `step-field` (Every), `primary-btn` (Request Song Report), and a
-`vf-btn` toggle (Report Text); Share song is a `secondary-btn`. Search is a
-`primary-btn`, Ask AI a `secondary-btn`, and the Ask AI model pills a
-`segment-row` inside a fold-out whose closed line names the current model.
+`vf-btn` toggle (Report Text); Share song is a `secondary-btn`.
 The YouTube list card (a pasted channel or playlist link opens it) uses a
 `segment-row` of `vf-btn` sections; `panel-action-btn` for Close, Back, Pick
 shown, Pick none, and each playlist row's Open; a `text-input` filter; native

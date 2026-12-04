@@ -213,6 +213,8 @@ class PlayerController {
         this.mediaActionHandlersSet = false;
         /** @type {boolean} */
         this.isProcessingRequest = false;
+        /** @type {LyricsWorkspaceView} */
+        this.workspaceView = 'queue';
 
         PlayerAi.install(this);
         PlayerPlaylist.install(this);
@@ -1011,7 +1013,6 @@ class PlayerController {
         if (shufflePlaylistBtn) {
             shufflePlaylistBtn.addEventListener('click', () => {
                 this.shufflePlaylist();
-                this.updateStatus('Playlist shuffled');
             });
         }
 
@@ -1064,8 +1065,33 @@ class PlayerController {
         this.setupMusicHistoryUI();
         this.setupYouTubeListUI();
 
-        // The now-playing card: star, song nav (prev/play/next), within-song
+        document.querySelectorAll('#lyricsWorkspaceTabs [data-lyrics-view]').forEach(el => {
+            const btn = /** @type {HTMLElement} */ (el);
+            btn.addEventListener('click', () => {
+                const view = /** @type {LyricsWorkspaceView} */ (btn.dataset.lyricsView || 'queue');
+                this.setWorkspaceView(view);
+            });
+        });
+        if (typeof window.matchMedia === 'function') {
+            const wideQuery = window.matchMedia('(min-width: 1000px)');
+            const syncWideView = () => {
+                if (wideQuery.matches && this.workspaceView === 'lyrics') {
+                    this.setWorkspaceView('queue');
+                }
+            };
+            if (typeof wideQuery.addEventListener === 'function') {
+                wideQuery.addEventListener('change', syncWideView);
+            }
+        }
+        this.setWorkspaceView(this.workspaceView);
+
+        // The now-playing card: star, shuffle, song nav (prev/play/next), within-song
         // seek (±5/±30 + jump-to-first-lyric), and the current-song button.
+        for (const id of ['transportShuffleBtn', 'lyricsTransportShuffle']) {
+            const btn = document.getElementById(id);
+            if (btn) btn.addEventListener('click', () => this.toggleShufflePlayback());
+        }
+        this.updateShuffleButtons();
         for (const id of ['nowPlayingStarBtn', 'lyricsOverlayStarBtn']) {
             const btn = document.getElementById(id);
             if (btn) btn.addEventListener('click', () => this.toggleNowPlayingFavorite());
@@ -1247,6 +1273,36 @@ class PlayerController {
         PlayerStorage.saveSettings(this.settings);
     }
 
+    /**
+     * Switch the active workspace view (Playlist, Lyrics & Song on phones, or
+     * Library & Tools). On wide screens Playlist and Lyrics stay side-by-side,
+     * so requesting Lyrics keeps the split view selected and ensures Lyrics is open.
+     * @param {LyricsWorkspaceView} view
+     */
+    setWorkspaceView(view) {
+        const normalized = (view === 'lyrics' || view === 'tools') ? view : 'queue';
+        const wide = typeof window.matchMedia === 'function'
+            && window.matchMedia('(min-width: 1000px)').matches;
+        if (wide && normalized === 'lyrics') {
+            this.setLyricsPanelVisible(true);
+        }
+        const effective = wide && normalized === 'lyrics' ? 'queue' : normalized;
+        this.workspaceView = effective;
+        const workspace = document.getElementById('lyricsWorkspace');
+        if (workspace) {
+            workspace.dataset.view = effective;
+        }
+        document.querySelectorAll('#lyricsWorkspaceTabs [data-lyrics-view]').forEach(el => {
+            const btn = /** @type {HTMLElement} */ (el);
+            const active = btn.dataset.lyricsView === effective;
+            btn.classList.toggle('selected', active);
+            btn.setAttribute('aria-selected', String(active));
+        });
+        if (effective === 'tools') {
+            void this.refreshMusicHistoryPanel();
+        }
+    }
+
     /** The provider|model pair the next request will use (query pills). */
     activeQueryModelValue() {
         return this.settings.aiProvider === 'openai'
@@ -1386,6 +1442,7 @@ class PlayerController {
 
         this.logUserMessage(query);
         this.showRequest(query);
+        this.setWorkspaceView('queue');
 
         this.isProcessingRequest = true;
         this.updateRequestUI(true);
@@ -1455,6 +1512,7 @@ class PlayerController {
         const requestText = request.requestText;
         this.logUserMessage(requestText);
         this.showRequest(requestText);
+        this.setWorkspaceView('queue');
 
         this.isProcessingRequest = true;
         this.updateRequestUI(true);

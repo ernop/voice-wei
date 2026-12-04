@@ -20,6 +20,15 @@ const DIRECT_SEARCH_RESULT_LIMIT = 10;
 const PlayerPlaylist = (function () {
     'use strict';
 
+    /** @template T @param {T[]} list @returns {T[]} */
+    function shuffleArrayInPlace(list) {
+        for (let i = list.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [list[i], list[j]] = [list[j], list[i]];
+        }
+        return list;
+    }
+
     /** @type {HTMLElement | null} */
     let playlistRowEventBody = null;
     /** @type {EventListener | null} */
@@ -162,6 +171,7 @@ const PlayerPlaylist = (function () {
                     row?.remove();
                 }
                 this.playlist = this.playlist.filter(item => !removedIds.has(item.id));
+                this.playback.pruneShuffleState(new Set(this.playlist.map(item => item.id)));
                 if (selected && !removedIds.has(selected.id)) {
                     this.currentPlaylistIndex = this.playlist.indexOf(selected);
                 } else if (selected) {
@@ -200,26 +210,91 @@ const PlayerPlaylist = (function () {
                         const row = document.querySelector(`[data-item-id="${currentItem.id}"]`);
                         if (row) row.classList.add('playing');
                     }
+                } else if (this.playlist.length > 0) {
+                    if (this.currentPlaylistIndex < 0 || this.currentPlaylistIndex >= this.playlist.length) {
+                        this.currentPlaylistIndex = 0;
+                    }
+                    const currentItem = this.playlist[this.currentPlaylistIndex] || null;
+                    if (currentItem) {
+                        this.updateNowPlaying(currentItem);
+                        const row = document.querySelector(`[data-item-id="${currentItem.id}"]`);
+                        if (row) row.classList.add('playing');
+                        this.currentLyricsItemId = currentItem.id;
+                        this.renderLyricsStateForItem?.(currentItem);
+                    }
                 }
                 this.persistPlaylist();
             },
 
-            shufflePlaylist() {
-                if (this.playlist.length === 0) return;
+            updateShuffleButtons() {
+                const on = !!this.settings?.shufflePlayback;
+                const label = on ? 'Shuffle on - turn off' : 'Shuffle off - turn on';
+                for (const id of ['transportShuffleBtn', 'lyricsTransportShuffle']) {
+                    const btn = document.getElementById(id);
+                    if (!btn) continue;
+                    PracticeControls.syncPressed(btn, on);
+                    btn.setAttribute('aria-label', label);
+                    btn.setAttribute('title', label);
+                }
+            },
 
-                // Fisher-Yates shuffle
-                for (let i = this.playlist.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [this.playlist[i], this.playlist[j]] = [this.playlist[j], this.playlist[i]];
+            /** @param {boolean} enabled */
+            setShufflePlayback(enabled) {
+                const on = !!enabled;
+                this.settings.shufflePlayback = on;
+                this.saveSettings();
+                this.playback.resetShuffleSession();
+                if (on && this.currentPlayingId != null) {
+                    this.playback.recordShufflePlayed(this.currentPlayingId);
+                }
+                this.updateShuffleButtons();
+                if (on && this.playlist.length > 0) {
+                    const shownCount = this.playlist.filter(item => this.itemPassesPlaylistView(item)).length;
+                    this.updateStatus(`Shuffle on (${shownCount} shown song${shownCount === 1 ? '' : 's'})`);
+                } else {
+                    this.updateStatus(on ? 'Shuffle on' : 'Shuffle off');
+                }
+            },
+
+            toggleShufflePlayback() {
+                this.setShufflePlayback(!this.settings.shufflePlayback);
+            },
+
+            shufflePlaylist() {
+                if (this.playlist.length === 0) {
+                    this.updateStatus('Playlist is empty');
+                    return;
                 }
 
+                const playingIndex = this.currentPlayingId != null
+                    ? this.playlist.findIndex(item => item.id === this.currentPlayingId)
+                    : -1;
+                if (playingIndex >= 0) {
+                    // Keep the sounding song pinned at index 0 so the remaining
+                    // randomized queue plays through before wrapping back.
+                    const current = this.playlist[playingIndex];
+                    const rest = this.playlist.filter((_, idx) => idx !== playingIndex);
+                    shuffleArrayInPlace(rest);
+                    this.playlist = [current, ...rest];
+                } else {
+                    shuffleArrayInPlace(this.playlist);
+                    const firstShown = this.playlistIndexInView(-1, 1);
+                    this.currentPlaylistIndex = firstShown >= 0 ? firstShown : 0;
+                }
+
+                this.playback.resetShuffleSession();
+                if (this.currentPlayingId != null) {
+                    this.playback.recordShufflePlayed(this.currentPlayingId);
+                }
                 this.rerenderPlaylistDom();
+                this.updateStatus(`Shuffled ${this.playlist.length} song${this.playlist.length === 1 ? '' : 's'}`);
             },
 
             /** @param {PlaylistSortKey} key */
             async sortPlaylist(key) {
                 if (this.playlist.length < 2) return;
 
+                const selectedId = this.currentPlayingId ?? this.currentPlaylistItem()?.id ?? null;
                 const text = (/** @type {string} */ value) => String(value || '').toLowerCase();
                 /** @param {PlaylistItem} a @param {PlaylistItem} b */
                 const byArtistThenName = (a, b) => text(a.artist).localeCompare(text(b.artist))
@@ -231,6 +306,10 @@ const PlayerPlaylist = (function () {
                     const listening = await this.loadListening();
                     const mostListened = PlayerListening.compareMostListened(listening);
                     this.playlist.sort((a, b) => mostListened(a, b) || byArtistThenName(a, b));
+                    if (this.currentPlayingId == null && selectedId != null) {
+                        const nextIndex = this.playlist.findIndex(item => item.id === selectedId);
+                        if (nextIndex >= 0) this.currentPlaylistIndex = nextIndex;
+                    }
                     this.rerenderPlaylistDom();
                     const played = this.playlist.filter(item => listening.has(item.videoId)).length;
                     this.updateStatus(`Most played first: ${played} of ${this.playlist.length} songs have been played`);
@@ -247,6 +326,10 @@ const PlayerPlaylist = (function () {
                     return byArtistThenName(a, b);
                 });
 
+                if (this.currentPlayingId == null && selectedId != null) {
+                    const nextIndex = this.playlist.findIndex(item => item.id === selectedId);
+                    if (nextIndex >= 0) this.currentPlaylistIndex = nextIndex;
+                }
                 this.rerenderPlaylistDom();
                 this.updateStatus(key === 'year' ? 'Sorted by year' : 'Sorted by artist');
             },
@@ -440,6 +523,8 @@ const PlayerPlaylist = (function () {
                     if (item !== keep) this.youtubeAlternateResults.delete(item.id);
                 }
                 this.playlist = [keep];
+                this.playback.resetShuffleSession();
+                this.playback.recordShufflePlayed(keep.id);
                 document.querySelectorAll('#playlistBody .playlist-row').forEach(row => {
                     if (/** @type {HTMLElement} */ (row).dataset.itemId !== String(keep.id)) row.remove();
                 });
@@ -1026,6 +1111,7 @@ const PlayerPlaylist = (function () {
                 }
 
                 this.playlist.splice(index, 1);
+                this.playback.pruneShuffleState(new Set(this.playlist.map(entry => entry.id)));
                 const row = document.querySelector(`.playlist-row[data-item-id="${itemId}"]`);
                 if (row) row.remove();
                 this.youtubeAlternateResults.delete(itemId);
@@ -1576,7 +1662,7 @@ const PlayerPlaylist = (function () {
                 }
             },
 
-            async playVideo(item) {
+            async playVideo(item, options = {}) {
                 this.ensurePlaylistPlayer(item);
                 PlayerLifecycle.recordIntent('play-track');
 
@@ -1610,6 +1696,9 @@ const PlayerPlaylist = (function () {
                             player.playVideo();
                         }
                         this.playback.markPlaying(item.id);
+                        if (!options.fromShuffleHistory) {
+                            this.playback.recordShufflePlayed(item.id);
+                        }
 
                         // Update playlist index
                         this.playback.currentPlaylistIndex = this.playlist.findIndex(song => song.id === item.id);
@@ -1667,7 +1756,7 @@ const PlayerPlaylist = (function () {
                         if (readyPlayer) {
                             this.playback.markPlayerReady(readyPlayer);
                         }
-                        return this.playVideo(item);
+                        return this.playVideo(item, options);
                     }
                     void this.reportPlayerLoadFailure(item, ready.error);
                 }
@@ -1779,6 +1868,7 @@ const PlayerPlaylist = (function () {
                 const item = this.playlist.find(entry => entry.id === this.currentPlayingId)
                     || this.currentPlaylistItem();
                 if (!item) return;
+                this.setWorkspaceView?.('queue');
                 const row = document.querySelector(`.playlist-row[data-item-id="${item.id}"]`);
                 if (!row) return;
                 row.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1875,9 +1965,15 @@ const PlayerPlaylist = (function () {
                     }
                 } else {
                     // Continue from the selected song when the list shows
-                    // it; otherwise start at the next shown song.
+                    // it; otherwise start at a random shown song when Shuffle
+                    // is on, or the next shown song linearly.
                     const selected = this.currentPlaylistItem();
-                    const startIndex = selected && this.itemPassesPlaylistView(selected)
+                    const selectedShown = !!selected && this.itemPassesPlaylistView(selected);
+                    if (!selectedShown && this.settings?.shufflePlayback) {
+                        this.stepPlaylist(1);
+                        return;
+                    }
+                    const startIndex = selectedShown
                         ? this.currentPlaylistIndex
                         : this.playlistIndexInView(this.currentPlaylistIndex, 1);
                     if (startIndex < 0) {
@@ -1969,13 +2065,92 @@ const PlayerPlaylist = (function () {
              */
             stepPlaylist(direction) {
                 if (this.playlist.length === 0) return false;
-                const index = this.playlistIndexInView(this.currentPlaylistIndex, direction);
-                if (index < 0) {
+                if (!this.settings?.shufflePlayback) {
+                    const index = this.playlistIndexInView(this.currentPlaylistIndex, direction);
+                    if (index < 0) {
+                        this.updateStatus('No songs shown - press Show all to play the rest');
+                        return false;
+                    }
+                    this.currentPlaylistIndex = index;
+                    this.playVideo(this.playlist[index]);
+                    return true;
+                }
+
+                const shownItems = this.playlist.filter(item => this.itemPassesPlaylistView(item));
+                if (shownItems.length === 0) {
                     this.updateStatus('No songs shown - press Show all to play the rest');
                     return false;
                 }
-                this.currentPlaylistIndex = index;
-                this.playVideo(this.playlist[index]);
+                if (shownItems.length === 1) {
+                    const target = shownItems[0];
+                    this.currentPlaylistIndex = this.playlist.indexOf(target);
+                    this.playVideo(target);
+                    return true;
+                }
+
+                this.playback.pruneShuffleState(new Set(this.playlist.map(item => item.id)));
+                const shownById = new Map(shownItems.map(item => [item.id, item]));
+                const currentId = this.currentPlayingId ?? this.currentPlaylistItem()?.id ?? null;
+                if (this.playback.shuffleHistoryIds.length === 0 && currentId !== null && shownById.has(currentId)) {
+                    this.playback.recordShufflePlayed(currentId);
+                }
+
+                /** @param {boolean} fromBack */
+                const drawFromDeck = (fromBack) => {
+                    this.playback.shuffleQueueIds = this.playback.shuffleQueueIds.filter(
+                        id => shownById.has(id) && id !== currentId
+                    );
+                    if (this.playback.shuffleQueueIds.length === 0) {
+                        this.playback.shuffleQueueIds = shuffleArrayInPlace(
+                            shownItems.map(item => item.id).filter(id => id !== currentId)
+                        );
+                    }
+                    return fromBack
+                        ? this.playback.shuffleQueueIds.pop()
+                        : this.playback.shuffleQueueIds.shift();
+                };
+
+                if (direction === 1) {
+                    const history = this.playback.shuffleHistoryIds;
+                    for (let i = this.playback.shuffleHistoryCursor + 1; i < history.length; i++) {
+                        const candidateId = history[i];
+                        const target = candidateId !== currentId ? shownById.get(candidateId) : undefined;
+                        if (target) {
+                            this.playback.shuffleHistoryCursor = i;
+                            this.currentPlaylistIndex = this.playlist.indexOf(target);
+                            this.playVideo(target, { fromShuffleHistory: true });
+                            return true;
+                        }
+                    }
+                    const nextId = drawFromDeck(false);
+                    const target = nextId !== undefined ? shownById.get(nextId) : undefined;
+                    if (!target) return false;
+                    this.currentPlaylistIndex = this.playlist.indexOf(target);
+                    this.playVideo(target);
+                    return true;
+                }
+
+                const history = this.playback.shuffleHistoryIds;
+                for (let i = this.playback.shuffleHistoryCursor - 1; i >= 0; i--) {
+                    const candidateId = history[i];
+                    const target = candidateId !== currentId ? shownById.get(candidateId) : undefined;
+                    if (target) {
+                        this.playback.shuffleHistoryCursor = i;
+                        this.currentPlaylistIndex = this.playlist.indexOf(target);
+                        this.playVideo(target, { fromShuffleHistory: true });
+                        return true;
+                    }
+                }
+                const prevId = drawFromDeck(true);
+                const target = prevId !== undefined ? shownById.get(prevId) : undefined;
+                if (!target) return false;
+                this.playback.shuffleHistoryIds.unshift(target.id);
+                if (this.playback.shuffleHistoryIds.length > 500) {
+                    this.playback.shuffleHistoryIds.pop();
+                }
+                this.playback.shuffleHistoryCursor = 0;
+                this.currentPlaylistIndex = this.playlist.indexOf(target);
+                this.playVideo(target, { fromShuffleHistory: true });
                 return true;
             },
 

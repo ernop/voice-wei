@@ -9,9 +9,9 @@
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Lyrics - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=395">
-    <link rel="stylesheet" href="practice-controls.css?v=395">
-    <link rel="stylesheet" href="player.css?v=395">
+    <link rel="stylesheet" href="style.css?v=396">
+    <link rel="stylesheet" href="practice-controls.css?v=396">
+    <link rel="stylesheet" href="player.css?v=396">
 </head>
 
 <body data-page="music" data-settings-button="true" data-lyric-heading="true">
@@ -165,6 +165,8 @@
                 </div>
                 <div class="now-playing-controls">
                     <div class="now-playing-transport">
+                        <button id="transportShuffleBtn" class="media-btn media-btn-shuffle" type="button"
+                            aria-pressed="false" aria-label="Shuffle off - turn on" title="Shuffle off - turn on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg><span class="media-btn-label">Shuffle</span></button>
                         <button id="transportPrevBtn" class="media-btn media-btn-track" type="button"
                             aria-label="Previous song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
                         <button id="transportPlayPauseBtn" class="media-btn media-btn-play" type="button"
@@ -203,238 +205,252 @@
 
             <div class="status" id="status">Initializing...</div>
 
-            <div class="request-card" id="requestCard" hidden>
-                <span class="request-label">Request:</span>
-                <span class="request-text" id="requestText"></span>
-            </div>
-
             <div class="api-key-problem" id="apiKeyProblemBanner" style="display: none;" role="alert">
                 <span id="apiKeyProblemText"></span>
                 <button id="apiKeyProblemDismissBtn" class="panel-action-btn" type="button">Dismiss</button>
             </div>
 
-            <div class="lyrics-page-grid">
-                <div class="lyrics-page-column">
-                    <section class="player-card find-card" aria-labelledby="findMusicTitle">
-                        <h2 class="player-card-title" id="findMusicTitle">Find music</h2>
-                        <label class="find-label" for="typedCommandInput">Search music (no API key needed)</label>
-                        <div class="typed-command-row">
-                            <textarea id="typedCommandInput" class="text-input typed-command-input" rows="1"
-                                placeholder="Artist, song, or YouTube search terms" aria-label="Search music"></textarea>
-                            <button id="typedCommandSubmitBtn" class="primary-btn typed-command-btn" type="button"
-                                aria-label="Search YouTube">Search</button>
-                            <button id="typedCommandAiSubmitBtn" class="secondary-btn typed-command-btn" type="button"
-                                aria-label="Ask AI to interpret this request">Ask AI</button>
-                        </div>
-                        <details class="query-model-details">
-                            <summary>Ask AI model: <span class="query-model-value" id="queryModelSummary">Fable 5</span></summary>
-                            <div class="segment-row query-model-row">
-                                <button class="vf-btn" type="button" data-query-model="claude|claude-fable-5">Fable 5</button>
-                                <button class="vf-btn" type="button" data-query-model="claude|claude-opus-4-8">Opus 4.8</button>
-                                <button class="vf-btn" type="button" data-query-model="claude|claude-sonnet-5">Sonnet 5</button>
-                                <button class="vf-btn" type="button" data-query-model="claude|claude-haiku-4-5">Haiku 4.5</button>
-                                <button class="vf-btn" type="button" data-query-model="openai|gpt-5.5">GPT-5.5</button>
-                                <button class="vf-btn" type="button" data-query-model="openai|gpt-5.4">GPT-5.4</button>
-                                <button class="vf-btn" type="button" data-query-model="openai|gpt-4.1">GPT-4.1</button>
-                            </div>
-                        </details>
-                        <div class="find-sources">
-                            <button id="musicHistoryToggleBtn" class="secondary-btn" type="button">History / Cache</button>
-                            <button id="songLibraryToggleBtn" class="secondary-btn" type="button">Song Library</button>
-                        </div>
-                    </section>
-
-                    <section class="player-card youtube-list-card" id="youtubeListCard" aria-labelledby="youtubeListTitle"
-                        hidden>
-                        <div class="youtube-list-header">
-                            <h2 class="player-card-title youtube-list-title" id="youtubeListTitle">YouTube</h2>
-                            <span class="youtube-list-owner" id="youtubeListOwner"></span>
-                            <button id="youtubeListCloseBtn" class="panel-action-btn" type="button">Close</button>
-                        </div>
-                        <div class="segment-row youtube-list-sections" id="youtubeListSections" hidden></div>
-                        <div class="youtube-list-subheader" id="youtubeListSubheader" hidden>
-                            <button id="youtubeListBackBtn" class="panel-action-btn" type="button">Back</button>
-                            <h3 class="youtube-list-subtitle" id="youtubeListSubtitle"></h3>
-                        </div>
-                        <div class="youtube-list-toolbar" id="youtubeListToolbar" hidden>
-                            <input type="search" id="youtubeListFilterInput" class="text-input youtube-list-filter"
-                                placeholder="Filter titles" aria-label="Filter this YouTube list">
-                            <button id="youtubeListPickShownBtn" class="panel-action-btn" type="button">Pick shown</button>
-                            <button id="youtubeListPickNoneBtn" class="panel-action-btn" type="button">Pick none</button>
-                        </div>
-                        <div class="youtube-list-status" id="youtubeListStatus" role="status"></div>
-                        <div class="youtube-list-rows" id="youtubeListRows"></div>
-                        <div class="youtube-list-actions">
-                            <button id="youtubeListPlayBtn" class="primary-btn" type="button" hidden>Play</button>
-                            <button id="youtubeListAddBtn" class="secondary-btn" type="button" hidden>Add</button>
-                            <button id="youtubeListStarBtn" class="secondary-btn" type="button" hidden>Star</button>
-                            <button id="youtubeListMoreBtn" class="secondary-btn" type="button" hidden>Load 100 more</button>
-                            <button id="youtubeListAllBtn" class="secondary-btn" type="button" hidden>Load all</button>
-                        </div>
-                    </section>
-
-                    <section class="player-card playlist-container" id="playlistContainer" aria-labelledby="playlistLabel">
-                        <div class="playlist-header">
-                            <h2 class="player-card-title" id="playlistLabel">Playlist</h2>
-                            <span class="playlist-counts" id="playlistCounts"><span class="playlist-count-value"
-                                    id="playlistSongCount">0</span> <span id="playlistSongUnit">songs</span> &middot;
-                                <span class="playlist-count-value" id="playlistStarCount">0</span>
-                                <span class="playlist-star-glyph">&#9733;</span> starred</span>
-                        </div>
-                        <div class="playlist-curation">
-                            <button id="loadFavoritesBtn" class="primary-btn" type="button">Load favorites
-                                <span class="load-favorites-count" id="loadFavoritesCount"></span></button>
-                            <label class="display-toggle favorites-only-toggle">
-                                <input type="checkbox" id="playlistFavoritesOnlyToggle">
-                                <span>Favorites only</span>
-                            </label>
-                            <button id="unloadUnstarredBtn" class="secondary-btn danger" type="button">Unload unstarred</button>
-                            <button id="clearPlaylistBtn" class="secondary-btn danger" type="button">Clear</button>
-                        </div>
-                        <div class="playlist-filter-row">
-                            <input type="search" id="playlistFilterInput" class="text-input playlist-filter-input"
-                                placeholder="Filter songs (name, artist, year...)" aria-label="Filter playlist">
-                            <label class="display-toggle">
-                                <input type="checkbox" id="playlistTimedOnlyToggle">
-                                <span>Timed only</span>
-                            </label>
-                        </div>
-                        <div class="playlist-order">
-                            <span class="playlist-order-label">Order</span>
-                            <button id="shufflePlaylistBtn" class="panel-action-btn" type="button">Shuffle</button>
-                            <button id="sortPlaylistArtistBtn" class="panel-action-btn" type="button">Artist</button>
-                            <button id="sortPlaylistYearBtn" class="panel-action-btn" type="button">Year</button>
-                            <button id="sortPlaylistListenedBtn" class="panel-action-btn" type="button">Most played</button>
-                            <label class="display-toggle">
-                                <input type="checkbox" id="playlistNotesToggle">
-                                <span>Notes</span>
-                            </label>
-                        </div>
-                        <div class="playlist-transfer">
-                            <span class="playlist-order-label">Library</span>
-                            <button id="exportFavoritesBtn" class="panel-action-btn" type="button">Export favorites</button>
-                            <button id="exportPlaylistBtn" class="panel-action-btn" type="button">Export shown</button>
-                            <button id="copyPlaylistUrlsBtn" class="panel-action-btn" type="button">Copy links</button>
-                            <button id="importLibraryBtn" class="panel-action-btn" type="button">Import</button>
-                            <input id="importLibraryInput" type="file" accept=".json,.txt,application/json,text/plain" hidden>
-                            <button id="syncLibraryBtn" class="panel-action-btn" type="button" hidden>Sync</button>
-                        </div>
-                        <div class="playlist-filter-status" id="playlistFilterStatus" style="display: none;">
-                            <span id="playlistFilterStatusText"></span>
-                            <button id="playlistFilterCancelBtn" class="panel-action-btn" type="button">Show all</button>
-                        </div>
-                        <div class="playlist-empty" id="playlistEmpty">No songs yet. Search above, or press
-                            Load favorites.</div>
-                        <div class="playlist-list" id="playlistBody"></div>
-                    </section>
+            <section class="player-card find-card" aria-label="Find music and Ask AI">
+                <div class="typed-command-row">
+                    <textarea id="typedCommandInput" class="text-input typed-command-input" rows="1"
+                        placeholder="Search artist, song, YouTube URL, or Ask AI..." aria-label="Search music"></textarea>
+                    <button id="typedCommandSubmitBtn" class="primary-btn typed-command-btn" type="button"
+                        aria-label="Search YouTube">Search</button>
+                    <button id="typedCommandAiSubmitBtn" class="secondary-btn typed-command-btn find-ai-btn" type="button"
+                        aria-label="Ask AI to interpret this request">Ask AI</button>
                 </div>
+                <details class="query-model-details">
+                    <summary>Ask AI model: <span class="query-model-value" id="queryModelSummary">Fable 5</span></summary>
+                    <div class="segment-row query-model-row">
+                        <button class="vf-btn" type="button" data-query-model="claude|claude-fable-5">Fable 5</button>
+                        <button class="vf-btn" type="button" data-query-model="claude|claude-opus-4-8">Opus 4.8</button>
+                        <button class="vf-btn" type="button" data-query-model="claude|claude-sonnet-5">Sonnet 5</button>
+                        <button class="vf-btn" type="button" data-query-model="claude|claude-haiku-4-5">Haiku 4.5</button>
+                        <button class="vf-btn" type="button" data-query-model="openai|gpt-5.5">GPT-5.5</button>
+                        <button class="vf-btn" type="button" data-query-model="openai|gpt-5.4">GPT-5.4</button>
+                        <button class="vf-btn" type="button" data-query-model="openai|gpt-4.1">GPT-4.1</button>
+                    </div>
+                </details>
+            </section>
 
-                <div class="lyrics-page-column">
-                    <section class="player-card lyrics-panel" id="lyricsPanel" aria-labelledby="lyricsPanelTitle">
-                        <div class="lyrics-panel-header">
-                            <h2 class="player-card-title" id="lyricsPanelTitle">Lyrics</h2>
-                            <span class="lyrics-panel-song" id="lyricsSongTitle">No song selected</span>
-                            <button id="lyricsPanelToggleBtn" class="panel-action-btn" type="button"
-                                aria-expanded="true" aria-controls="lyricsPanelBody">Hide</button>
-                        </div>
-                        <div class="lyrics-panel-body" id="lyricsPanelBody">
-                            <div class="lyrics-status" id="lyricsStatus">Play a song to load lyrics.</div>
-                            <div class="lyrics-sync-controls" id="lyricsSyncControls" style="visibility: hidden;">
-                                <button id="lyricsTooFastBtn" class="lyrics-sync-btn" type="button"
-                                    aria-label="Lyrics are too fast; show earlier lyrics">Lyrics too fast</button>
-                                <output id="lyricsOffset" class="lyrics-offset-value"
-                                    aria-label="Current lyric timing offset">Offset 0.0s</output>
-                                <button id="lyricsTooSlowBtn" class="lyrics-sync-btn" type="button"
-                                    aria-label="Lyrics are too slow; show later lyrics">Lyrics too slow</button>
-                            </div>
-                            <div class="lyrics-content" id="lyricsContent"></div>
-                        </div>
-                    </section>
-
-                    <section class="player-card song-card" aria-labelledby="songCardTitle">
-                        <div class="song-card-header">
-                            <h2 class="player-card-title" id="songCardTitle">This song</h2>
-                            <button id="shareSongBtn" class="secondary-btn" type="button" disabled>Share song</button>
-                        </div>
-                        <div class="song-report-controls">
-                            <div class="segment-row" aria-label="Second line">
-                                <span class="step-label">Second line</span>
-                                <button id="songDisplayIdentityBtn" class="vf-btn" type="button" aria-pressed="true">Identity</button>
-                                <button id="songDisplayReportBtn" class="vf-btn" type="button" aria-pressed="false">Song Report</button>
-                            </div>
-                            <div class="step-field">
-                                <span class="step-label">Every</span>
-                                <button id="songReportIntervalDownBtn" class="step-btn" type="button"
-                                    aria-label="Show each report line for less time">-</button>
-                                <output id="songReportIntervalValue" class="step-value"
-                                    aria-label="Seconds per report line">8s</output>
-                                <button id="songReportIntervalUpBtn" class="step-btn" type="button"
-                                    aria-label="Show each report line for more time">+</button>
-                            </div>
-                            <button id="requestSongReportBtn" class="primary-btn" type="button">Request Song Report</button>
-                            <button id="songReportTextBtn" class="vf-btn" type="button" aria-expanded="false"
-                                aria-controls="songReportTextPanel">Report Text</button>
-                        </div>
-                        <div id="songReportStatus" class="song-report-status">No saved report for this song</div>
-                        <div id="songReportTextPanel" class="song-report-text" style="display: none;"></div>
-                    </section>
-                </div>
+            <div class="request-card" id="requestCard" hidden>
+                <span class="request-label">Request:</span>
+                <span class="request-text" id="requestText"></span>
             </div>
 
-            <section class="player-card music-history-panel" id="musicHistoryPanel" aria-labelledby="musicHistoryTitle"
-                style="display: none;">
-                <div class="music-history-header">
-                    <h2 class="player-card-title" id="musicHistoryTitle">History &amp; Cache</h2>
-                    <button id="musicHistoryReloadBtn" class="secondary-btn" type="button">Refresh</button>
+            <section class="player-card youtube-list-card" id="youtubeListCard" aria-labelledby="youtubeListTitle"
+                hidden>
+                <div class="youtube-list-header">
+                    <h2 class="player-card-title youtube-list-title" id="youtubeListTitle">YouTube</h2>
+                    <span class="youtube-list-owner" id="youtubeListOwner"></span>
+                    <button id="youtubeListCloseBtn" class="panel-action-btn" type="button">Close</button>
                 </div>
-                <p class="player-card-note">Reload old lookups, combine known songs, and inspect cached YouTube conversions.</p>
-                <div class="music-history-actions">
-                    <button id="historyLoadSelectedLookupsBtn" class="secondary-btn" type="button">Load Selected Lookups</button>
-                    <button id="historyLoadSelectedSongsBtn" class="secondary-btn" type="button">Load Selected Songs</button>
+                <div class="segment-row youtube-list-sections" id="youtubeListSections" hidden></div>
+                <div class="youtube-list-subheader" id="youtubeListSubheader" hidden>
+                    <button id="youtubeListBackBtn" class="panel-action-btn" type="button">Back</button>
+                    <h3 class="youtube-list-subtitle" id="youtubeListSubtitle"></h3>
                 </div>
-                <div class="music-history-grid">
-                    <section class="music-history-card">
-                        <h3>Past Lookups</h3>
-                        <div id="musicLookupHistoryList" class="music-history-list"></div>
-                    </section>
-                    <section class="music-history-card">
-                        <h3>Known Songs</h3>
-                        <div class="music-history-toolbar">
-                            <input type="search" id="knownSongsSearchInput" class="text-input music-history-search"
-                                placeholder="Search known songs" aria-label="Search known songs">
-                            <button id="knownSongsLoadShownBtn" class="panel-action-btn" type="button">Load All Shown</button>
-                        </div>
-                        <div class="segment-row music-history-order" aria-label="Known songs order">
-                            <span class="step-label">Order</span>
-                            <button id="knownSongsOrderRecentBtn" class="vf-btn selected" type="button" aria-pressed="true">Recent</button>
-                            <button id="knownSongsOrderListenedBtn" class="vf-btn" type="button" aria-pressed="false">Most played</button>
-                        </div>
-                        <div id="musicKnownSongsList" class="music-history-list"></div>
-                    </section>
-                    <section class="music-history-card">
-                        <h3>YouTube Search Cache</h3>
-                        <div id="musicSearchCacheList" class="music-history-list"></div>
-                    </section>
+                <div class="youtube-list-toolbar" id="youtubeListToolbar" hidden>
+                    <input type="search" id="youtubeListFilterInput" class="text-input youtube-list-filter"
+                        placeholder="Filter titles" aria-label="Filter this YouTube list">
+                    <button id="youtubeListPickShownBtn" class="panel-action-btn" type="button">Pick shown</button>
+                    <button id="youtubeListPickNoneBtn" class="panel-action-btn" type="button">Pick none</button>
+                </div>
+                <div class="youtube-list-status" id="youtubeListStatus" role="status"></div>
+                <div class="youtube-list-rows" id="youtubeListRows"></div>
+                <div class="youtube-list-actions">
+                    <button id="youtubeListPlayBtn" class="primary-btn" type="button" hidden>Play</button>
+                    <button id="youtubeListAddBtn" class="secondary-btn" type="button" hidden>Add</button>
+                    <button id="youtubeListStarBtn" class="secondary-btn" type="button" hidden>Star</button>
+                    <button id="youtubeListMoreBtn" class="secondary-btn" type="button" hidden>Load 100 more</button>
+                    <button id="youtubeListAllBtn" class="secondary-btn" type="button" hidden>Load all</button>
                 </div>
             </section>
 
-            <section class="player-card song-library-panel" id="songLibraryPanel" aria-labelledby="songLibraryTitle"
-                style="display: none;">
-                <div class="song-library-header">
-                    <h2 class="player-card-title" id="songLibraryTitle">Local Song Library</h2>
-                    <div class="song-library-actions">
-                        <input id="songLibraryImportInput" type="file" accept=".mid,.midi,.musicxml,.xml" multiple hidden>
-                        <button id="songLibraryImportBtn" class="primary-btn" type="button">Load Songs</button>
-                        <button id="songLibraryStopBtn" class="secondary-btn danger" type="button">Stop Melody</button>
+            <section class="lyrics-workspace" id="lyricsWorkspace" data-view="queue">
+                <nav class="lyrics-workspace-nav" aria-label="Workspace views">
+                    <div class="segment-row lyrics-workspace-tabs" id="lyricsWorkspaceTabs" role="tablist">
+                        <button id="tabQueueBtn" class="vf-btn selected" type="button" role="tab" aria-selected="true" data-lyrics-view="queue"><span class="tab-label-narrow">Playlist</span><span class="tab-label-wide">Playlist &amp; Lyrics</span></button>
+                        <button id="tabLyricsBtn" class="vf-btn lyrics-tab-narrow-only" type="button" role="tab" aria-selected="false" data-lyrics-view="lyrics">Lyrics &amp; Song</button>
+                        <button id="tabToolsBtn" class="vf-btn" type="button" role="tab" aria-selected="false" data-lyrics-view="tools">Library &amp; Tools</button>
+                    </div>
+                </nav>
+
+                <div class="lyrics-workspace-split" id="lyricsWorkspaceSplit">
+                    <div class="lyrics-pane-queue">
+                        <section class="player-card playlist-container" id="playlistContainer" aria-labelledby="playlistLabel">
+                            <div class="playlist-header">
+                                <div class="playlist-title-group">
+                                    <h2 class="player-card-title" id="playlistLabel">Playlist</h2>
+                                    <span class="playlist-counts" id="playlistCounts"><span class="playlist-count-value"
+                                            id="playlistSongCount">0</span> <span id="playlistSongUnit">songs</span> &middot;
+                                        <span class="playlist-count-value" id="playlistStarCount">0</span>
+                                        <span class="playlist-star-glyph">&#9733;</span> starred</span>
+                                </div>
+                                <div class="playlist-cleanup-actions">
+                                    <button id="unloadUnstarredBtn" class="panel-action-btn danger" type="button">Unload unstarred</button>
+                                    <button id="clearPlaylistBtn" class="panel-action-btn danger" type="button">Clear</button>
+                                </div>
+                            </div>
+                            <div class="playlist-favorites-row">
+                                <button id="loadFavoritesBtn" class="primary-btn" type="button">Load favorites
+                                    <span class="load-favorites-count" id="loadFavoritesCount"></span></button>
+                                <label class="display-toggle favorites-only-toggle">
+                                    <input type="checkbox" id="playlistFavoritesOnlyToggle">
+                                    <span>Favorites only</span>
+                                </label>
+                                <label class="display-toggle">
+                                    <input type="checkbox" id="playlistTimedOnlyToggle">
+                                    <span>Timed only</span>
+                                </label>
+                                <label class="display-toggle">
+                                    <input type="checkbox" id="playlistNotesToggle">
+                                    <span>Notes</span>
+                                </label>
+                            </div>
+                            <div class="playlist-search-order-row">
+                                <input type="search" id="playlistFilterInput" class="text-input playlist-filter-input"
+                                    placeholder="Filter songs (name, artist, year...)" aria-label="Filter playlist">
+                                <div class="playlist-order">
+                                    <span class="playlist-order-label">Order</span>
+                                    <button id="shufflePlaylistBtn" class="panel-action-btn" type="button">Randomize</button>
+                                    <button id="sortPlaylistArtistBtn" class="panel-action-btn" type="button">Artist</button>
+                                    <button id="sortPlaylistYearBtn" class="panel-action-btn" type="button">Year</button>
+                                    <button id="sortPlaylistListenedBtn" class="panel-action-btn" type="button">Most played</button>
+                                </div>
+                            </div>
+                            <div class="playlist-filter-status" id="playlistFilterStatus" style="display: none;">
+                                <span id="playlistFilterStatusText"></span>
+                                <button id="playlistFilterCancelBtn" class="panel-action-btn" type="button">Show all</button>
+                            </div>
+                            <div class="playlist-empty" id="playlistEmpty">No songs yet. Search or Ask AI above, or press
+                                Load favorites.</div>
+                            <div class="playlist-list" id="playlistBody"></div>
+                        </section>
+                    </div>
+
+                    <div class="lyrics-pane-lyrics">
+                        <section class="player-card lyrics-panel" id="lyricsPanel" aria-labelledby="lyricsPanelTitle">
+                            <div class="lyrics-panel-header">
+                                <h2 class="player-card-title" id="lyricsPanelTitle">Lyrics</h2>
+                                <span class="lyrics-panel-song" id="lyricsSongTitle">No song selected</span>
+                                <button id="lyricsPanelToggleBtn" class="panel-action-btn" type="button"
+                                    aria-expanded="true" aria-controls="lyricsPanelBody">Hide</button>
+                            </div>
+                            <div class="lyrics-panel-body" id="lyricsPanelBody">
+                                <div class="lyrics-status" id="lyricsStatus">Play a song to load lyrics.</div>
+                                <div class="lyrics-sync-controls" id="lyricsSyncControls" style="visibility: hidden;">
+                                    <button id="lyricsTooFastBtn" class="lyrics-sync-btn" type="button"
+                                        aria-label="Lyrics are too fast; show earlier lyrics">Lyrics too fast</button>
+                                    <output id="lyricsOffset" class="lyrics-offset-value"
+                                        aria-label="Current lyric timing offset">Offset 0.0s</output>
+                                    <button id="lyricsTooSlowBtn" class="lyrics-sync-btn" type="button"
+                                        aria-label="Lyrics are too slow; show later lyrics">Lyrics too slow</button>
+                                </div>
+                                <div class="lyrics-content" id="lyricsContent"></div>
+                            </div>
+                        </section>
+
+                        <section class="player-card song-card" id="songCard" aria-labelledby="songCardTitle">
+                            <div class="song-card-header">
+                                <h2 class="player-card-title" id="songCardTitle">This song</h2>
+                                <button id="shareSongBtn" class="secondary-btn" type="button" disabled>Share song</button>
+                            </div>
+                            <div class="song-report-controls">
+                                <div class="segment-row" aria-label="Second line">
+                                    <span class="step-label">Second line</span>
+                                    <button id="songDisplayIdentityBtn" class="vf-btn" type="button" aria-pressed="true">Identity</button>
+                                    <button id="songDisplayReportBtn" class="vf-btn" type="button" aria-pressed="false">Song Report</button>
+                                </div>
+                                <div class="step-field">
+                                    <span class="step-label">Every</span>
+                                    <button id="songReportIntervalDownBtn" class="step-btn" type="button"
+                                        aria-label="Show each report line for less time">-</button>
+                                    <output id="songReportIntervalValue" class="step-value"
+                                        aria-label="Seconds per report line">8s</output>
+                                    <button id="songReportIntervalUpBtn" class="step-btn" type="button"
+                                        aria-label="Show each report line for more time">+</button>
+                                </div>
+                                <button id="requestSongReportBtn" class="primary-btn" type="button">Request Song Report</button>
+                                <button id="songReportTextBtn" class="vf-btn" type="button" aria-expanded="false"
+                                    aria-controls="songReportTextPanel">Report Text</button>
+                            </div>
+                            <div id="songReportStatus" class="song-report-status">No saved report for this song</div>
+                            <div id="songReportTextPanel" class="song-report-text" style="display: none;"></div>
+                        </section>
                     </div>
                 </div>
-                <p class="player-card-note">Import MIDI or MusicXML melody files. Notes and lyrics stay saved in this browser.</p>
-                <div class="song-library-toolbar">
-                    <input type="search" id="songLibrarySearch" class="text-input song-library-search"
-                        placeholder="Search saved songs, filenames, lyrics, or format">
-                    <span id="songLibraryCount" class="song-library-count">0 saved</span>
+
+                <div class="lyrics-pane-tools" id="lyricsViewTools">
+                    <section class="player-card library-transfer-card" id="libraryTransferCard" aria-labelledby="libraryTransferTitle">
+                        <div class="library-transfer-header">
+                            <h2 class="player-card-title" id="libraryTransferTitle">Backup &amp; Sync</h2>
+                        </div>
+                        <p class="player-card-note">Export, import, or sync favorites, listening totals, timing offsets, and song reports.</p>
+                        <div class="playlist-transfer library-transfer-actions">
+                            <button id="exportFavoritesBtn" class="secondary-btn" type="button">Export favorites</button>
+                            <button id="exportPlaylistBtn" class="secondary-btn" type="button">Export shown</button>
+                            <button id="copyPlaylistUrlsBtn" class="secondary-btn" type="button">Copy links</button>
+                            <button id="importLibraryBtn" class="secondary-btn" type="button">Import</button>
+                            <input id="importLibraryInput" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+                            <button id="syncLibraryBtn" class="secondary-btn" type="button" hidden>Sync</button>
+                        </div>
+                    </section>
+
+                    <section class="player-card music-history-panel" id="musicHistoryPanel" aria-labelledby="musicHistoryTitle">
+                        <div class="music-history-header">
+                            <h2 class="player-card-title" id="musicHistoryTitle">History &amp; Cache</h2>
+                            <button id="musicHistoryReloadBtn" class="secondary-btn" type="button">Refresh</button>
+                        </div>
+                        <p class="player-card-note">Reload old lookups, combine known songs, and inspect cached YouTube conversions.</p>
+                        <div class="music-history-actions">
+                            <button id="historyLoadSelectedLookupsBtn" class="secondary-btn" type="button">Load Selected Lookups</button>
+                            <button id="historyLoadSelectedSongsBtn" class="secondary-btn" type="button">Load Selected Songs</button>
+                        </div>
+                        <div class="music-history-grid">
+                            <section class="music-history-card music-history-card-wide">
+                                <h3>Known Songs</h3>
+                                <div class="music-history-toolbar">
+                                    <input type="search" id="knownSongsSearchInput" class="text-input music-history-search"
+                                        placeholder="Search known songs" aria-label="Search known songs">
+                                    <button id="knownSongsLoadShownBtn" class="panel-action-btn" type="button">Load All Shown</button>
+                                </div>
+                                <div class="segment-row music-history-order" aria-label="Known songs order">
+                                    <span class="step-label">Order</span>
+                                    <button id="knownSongsOrderRecentBtn" class="vf-btn selected" type="button" aria-pressed="true">Recent</button>
+                                    <button id="knownSongsOrderListenedBtn" class="vf-btn" type="button" aria-pressed="false">Most played</button>
+                                </div>
+                                <div id="musicKnownSongsList" class="music-history-list"></div>
+                            </section>
+                            <section class="music-history-card">
+                                <h3>Past Lookups</h3>
+                                <div id="musicLookupHistoryList" class="music-history-list"></div>
+                            </section>
+                            <section class="music-history-card">
+                                <h3>YouTube Search Cache</h3>
+                                <div id="musicSearchCacheList" class="music-history-list"></div>
+                            </section>
+                        </div>
+                    </section>
+
+                    <section class="player-card song-library-panel" id="songLibraryPanel" aria-labelledby="songLibraryTitle">
+                        <div class="song-library-header">
+                            <h2 class="player-card-title" id="songLibraryTitle">Local Song Library</h2>
+                            <div class="song-library-actions">
+                                <input id="songLibraryImportInput" type="file" accept=".mid,.midi,.musicxml,.xml" multiple hidden>
+                                <button id="songLibraryImportBtn" class="primary-btn" type="button">Load Songs</button>
+                                <button id="songLibraryStopBtn" class="secondary-btn danger" type="button">Stop Melody</button>
+                            </div>
+                        </div>
+                        <p class="player-card-note">Import MIDI or MusicXML melody files. Notes and lyrics stay saved in this browser.</p>
+                        <div class="song-library-toolbar">
+                            <input type="search" id="songLibrarySearch" class="text-input song-library-search"
+                                placeholder="Search saved songs, filenames, lyrics, or format">
+                            <span id="songLibraryCount" class="song-library-count">0 saved</span>
+                        </div>
+                        <div id="songLibraryList" class="song-library-list"></div>
+                    </section>
                 </div>
-                <div id="songLibraryList" class="song-library-list"></div>
             </section>
 
             <div class="log-container collapsed" id="logContainer">
@@ -510,6 +526,8 @@
         <div class="lyrics-overlay-transport">
             <button class="media-btn media-btn-star" id="lyricsOverlayStarBtn" type="button"
                 aria-pressed="false" aria-label="Star this song">&#9734;</button>
+            <button class="media-btn media-btn-shuffle" id="lyricsTransportShuffle" type="button"
+                aria-pressed="false" aria-label="Shuffle off - turn on" title="Shuffle off - turn on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg></button>
             <button class="media-btn media-btn-track" id="lyricsTransportPrev" type="button" aria-label="Previous song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
             <button class="media-btn media-btn-seek" id="lyricsTransportRestart" type="button" aria-label="Restart song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V1.5L6.5 6l5.5 4.5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
             <button class="media-btn media-btn-seek" id="lyricsTransportRewind" type="button" aria-label="Back 5 seconds">&minus;5</button>
@@ -520,39 +538,39 @@
     </div>
 
     <script async src="https://www.youtube.com/iframe_api"></script>
-    <script src="dev-error-monitor.js?v=395"></script>
-    <script src="fuseki-stats.js?v=395"></script>
-    <script src="usage-stats.js?v=395"></script>
-    <script src="app-version.js?v=395"></script>
-    <script src="storage-keys.js?v=395"></script>
-    <script src="audio-volume.js?v=395"></script>
-    <script src="shared-header.js?v=395"></script>
-    <script src="settings-store.js?v=395"></script>
-    <script src="music-constants.js?v=395"></script>
-    <script src="piano-core.js?v=395"></script>
-    <script src="api-keys-store.js?v=395"></script>
-    <script src="render-throttle.js?v=395"></script>
-    <script src="practice-controls.js?v=395"></script>
-    <script src="voice-output.js?v=395"></script>
-    <script src="media-session-core.js?v=395"></script>
-    <script src="player-songs.js?v=395"></script>
-    <script src="player-storage.js?v=395"></script>
-    <script src="player-playback-state.js?v=395"></script>
-    <script src="player-lifecycle.js?v=395"></script>
-    <script src="player-history-db.js?v=395"></script>
-    <script src="player-api-keys.js?v=395"></script>
-    <script src="player-ai.js?v=395"></script>
-    <script src="html-escape.js?v=395"></script>
-    <script src="player-playlist.js?v=395"></script>
-    <script src="player-prebuffer-probe.js?v=395"></script>
-    <script src="player-lyrics.js?v=395"></script>
-    <script src="player-song-report.js?v=395"></script>
-    <script src="player-song-library.js?v=395"></script>
-    <script src="player-history-ui.js?v=395"></script>
-    <script src="player-listening.js?v=395"></script>
-    <script src="player-youtube-lists.js?v=395"></script>
-    <script src="player-library-sync.js?v=395"></script>
-    <script src="player.js?v=395"></script>
+    <script src="dev-error-monitor.js?v=396"></script>
+    <script src="fuseki-stats.js?v=396"></script>
+    <script src="usage-stats.js?v=396"></script>
+    <script src="app-version.js?v=396"></script>
+    <script src="storage-keys.js?v=396"></script>
+    <script src="audio-volume.js?v=396"></script>
+    <script src="shared-header.js?v=396"></script>
+    <script src="settings-store.js?v=396"></script>
+    <script src="music-constants.js?v=396"></script>
+    <script src="piano-core.js?v=396"></script>
+    <script src="api-keys-store.js?v=396"></script>
+    <script src="render-throttle.js?v=396"></script>
+    <script src="practice-controls.js?v=396"></script>
+    <script src="voice-output.js?v=396"></script>
+    <script src="media-session-core.js?v=396"></script>
+    <script src="player-songs.js?v=396"></script>
+    <script src="player-storage.js?v=396"></script>
+    <script src="player-playback-state.js?v=396"></script>
+    <script src="player-lifecycle.js?v=396"></script>
+    <script src="player-history-db.js?v=396"></script>
+    <script src="player-api-keys.js?v=396"></script>
+    <script src="player-ai.js?v=396"></script>
+    <script src="html-escape.js?v=396"></script>
+    <script src="player-playlist.js?v=396"></script>
+    <script src="player-prebuffer-probe.js?v=396"></script>
+    <script src="player-lyrics.js?v=396"></script>
+    <script src="player-song-report.js?v=396"></script>
+    <script src="player-song-library.js?v=396"></script>
+    <script src="player-history-ui.js?v=396"></script>
+    <script src="player-listening.js?v=396"></script>
+    <script src="player-youtube-lists.js?v=396"></script>
+    <script src="player-library-sync.js?v=396"></script>
+    <script src="player.js?v=396"></script>
 </body>
 
 </html>

@@ -46,6 +46,12 @@ class PlaybackState {
         this.playRequestVideoId = null;
         /** @type {ListeningSpan | null} The stretch YouTube has reported PLAYING without a break */
         this.listeningSpan = null;
+        /** @type {number[]} Item IDs queued for non-repeating shuffle playback */
+        this.shuffleQueueIds = [];
+        /** @type {number[]} Ordered history of played item IDs while shuffle mode is active */
+        this.shuffleHistoryIds = [];
+        /** @type {number} Current index in shuffleHistoryIds (-1 = none) */
+        this.shuffleHistoryCursor = -1;
     }
 
     get isPlaying() {
@@ -200,6 +206,57 @@ class PlaybackState {
         return listened;
     }
 
+    /** Clear the active shuffle deck and play history. */
+    resetShuffleSession() {
+        this.shuffleQueueIds = [];
+        this.shuffleHistoryIds = [];
+        this.shuffleHistoryCursor = -1;
+    }
+
+    /**
+     * Record a newly played item in the shuffle session so Previous walks
+     * back through the real play order and the song is removed from the
+     * remaining cycle deck.
+     * @param {number} itemId
+     */
+    recordShufflePlayed(itemId) {
+        this.shuffleQueueIds = this.shuffleQueueIds.filter(id => id !== itemId);
+        if (this.shuffleHistoryCursor >= 0
+            && this.shuffleHistoryIds[this.shuffleHistoryCursor] === itemId) {
+            return;
+        }
+        if (this.shuffleHistoryCursor < this.shuffleHistoryIds.length - 1) {
+            this.shuffleHistoryIds = this.shuffleHistoryIds.slice(0, this.shuffleHistoryCursor + 1);
+        }
+        this.shuffleHistoryIds.push(itemId);
+        if (this.shuffleHistoryIds.length > 500) {
+            this.shuffleHistoryIds.shift();
+        }
+        this.shuffleHistoryCursor = this.shuffleHistoryIds.length - 1;
+    }
+
+    /**
+     * Remove playlist item IDs that are no longer in the playlist while
+     * keeping the shuffle history cursor aligned.
+     * @param {Set<number>} validItemIds
+     */
+    pruneShuffleState(validItemIds) {
+        this.shuffleQueueIds = this.shuffleQueueIds.filter(id => validItemIds.has(id));
+        const nextHistory = [];
+        let nextCursor = -1;
+        for (let i = 0; i < this.shuffleHistoryIds.length; i++) {
+            const id = this.shuffleHistoryIds[i];
+            if (validItemIds.has(id)) {
+                nextHistory.push(id);
+                if (i <= this.shuffleHistoryCursor) {
+                    nextCursor = nextHistory.length - 1;
+                }
+            }
+        }
+        this.shuffleHistoryIds = nextHistory;
+        this.shuffleHistoryCursor = nextHistory.length === 0 ? -1 : Math.max(0, nextCursor);
+    }
+
     /** Return to the empty/idle baseline (playlist cleared). */
     reset() {
         this.status = 'idle';
@@ -216,6 +273,7 @@ class PlaybackState {
         this.continuationReloadPending = false;
         this.playRequestVideoId = null;
         this.listeningSpan = null;
+        this.resetShuffleSession();
     }
 }
 
