@@ -149,6 +149,7 @@ const PlayerSongs = (function () {
             sourceLabel: source.sourceLabel,
             sourceSearchTerm: source.sourceSearchTerm || song.searchTerm,
             lyricsStatus: 'idle',
+            lyricsKind: 'none',
             lyricsData: null,
             // Seconds added to playback time when choosing which lyric
             // line to show. Missing/0 means no adjustment; timing controls

@@ -11,6 +11,7 @@ const SONG_REPORT_BLANK_SECONDS = 0.2;
 const SONG_REPORT_INTERVAL_VALUES = Object.freeze([
     0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30
 ]);
+const MAX_CACHED_SONG_REPORTS = 8;
 
 const PlayerSongReport = (function () {
     'use strict';
@@ -40,6 +41,23 @@ const PlayerSongReport = (function () {
         controller.songReportAnchorTime = 0;
 
         Object.assign(controller, /** @type {ThisType<PlayerController>} */ ({
+            /** @param {string} videoId @param {SongReportRecord} record */
+            cacheSongReport(videoId, record) {
+                if (!videoId || !record) return;
+                if (this.songReports.has(videoId)) {
+                    this.songReports.delete(videoId);
+                }
+                this.songReports.set(videoId, record);
+                if (this.songReports.size <= MAX_CACHED_SONG_REPORTS) return;
+                const playingVideoId = this.playingPlaylistItem?.()?.videoId || '';
+                const selectedVideoId = this.currentPlaylistItem?.()?.videoId || '';
+                for (const key of this.songReports.keys()) {
+                    if (this.songReports.size <= MAX_CACHED_SONG_REPORTS) break;
+                    if (key === playingVideoId || key === selectedVideoId) continue;
+                    this.songReports.delete(key);
+                }
+            },
+
             /** @param {PlaylistItem | null | undefined} item */
             songReportForItem(item) {
                 if (!item) return null;
@@ -331,7 +349,7 @@ vi. Break any of these rules sooner than say anything outright barbarous.
                                 : []);
                         if (entries.length > 0) {
                             const migrated = { ...record, entries };
-                            this.songReports.set(loadVideoId, migrated);
+                            this.cacheSongReport(loadVideoId, migrated);
                             return migrated;
                         }
                     }
@@ -466,7 +484,7 @@ vi. Break any of these rules sooner than say anything outright barbarous.
                     };
                     await window.PlayerHistoryDB.putSongReport(record);
                     if (item.videoId !== requestVideoId) return;
-                    this.songReports.set(requestVideoId, record);
+                    this.cacheSongReport(requestVideoId, record);
                     this.markLibraryDirty?.();
                     this.addMessage(
                         'claude',

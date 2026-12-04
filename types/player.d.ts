@@ -179,6 +179,7 @@ interface PlaylistItem extends Song {
     sourceLabel: string;
     sourceSearchTerm: string;
     lyricsStatus: 'idle' | 'loading' | 'ready' | 'not_found' | 'error';
+    lyricsKind: 'none' | 'simple' | 'timed';
     lyricsData: LyricsResult | null;
     /** Runtime copy of LyricStateRecord.lyricOffsetSeconds (0 when absent). */
     lyricOffsetSeconds: number;
@@ -425,7 +426,7 @@ interface PlayerHistoryDBApi {
     recordFavorite(favorite: any, active: boolean): void;
     putLyricState(record: LyricStateRecord): Promise<void>;
     getLyricState(videoId: string): Promise<LyricStateRecord | null>;
-    listLyricStates(): Promise<LyricStateRecord[]>;
+    listLyricOffsets(): Promise<Record<string, number>>;
     mergeLyricOffsets(offsets: Record<string, number>): Promise<number>;
     putSongReport(record: SongReportRecord): Promise<void>;
     getSongReport(videoId: string): Promise<SongReportRecord | null>;
@@ -676,6 +677,7 @@ interface PlayerController {
     scheduleNextProgressRender(): void;
     renderPlaybackPosition(): number | null;
     nextListeningTextDeadline(currentTime: number): number;
+    nextHiddenListeningDeadline(currentTime: number): number;
     updateProgressBar(currentTime: number, duration: number): void;
     renderSeekPosition(currentTime: number, duration: number): void;
     renderSeekScale(totalSeconds: number): void;
@@ -694,11 +696,13 @@ interface PlayerController {
     musicHistoryListening: Map<string, SongListeningRecord>;
     setupMusicHistoryUI(): void;
     refreshMusicHistoryPanel(): Promise<void>;
+    releaseMusicHistoryPanel(): void;
     renderLookupHistory(lookups: any[]): void;
     renderKnownSongsHistory(songs: any[]): void;
     renderSearchCacheHistory(searches: any[]): void;
     knownSongsQuery: string;
     knownSongsOrder: KnownSongsOrder;
+    historyVisibleLimits: { lookups: number; songs: number; searches: number };
     setKnownSongsOrder(order: KnownSongsOrder): void;
     updateKnownSongsOrderButtons(): void;
     knownSongsInView(songs: any[]): any[];
@@ -788,6 +792,10 @@ interface PlayerController {
     lyricsQueuedVideoIds: Set<string>;
     lyricsFetchActive: number;
     lyricsLookupsInFlight: Map<string, Promise<LyricStateRecord>>;
+    retainedLyricsOrder: string[];
+    isPinnedLyricsVideo(videoId: string): boolean;
+    touchRetainedLyricsVideo(videoId: string): void;
+    pruneRetainedLyricsData(): void;
     queueLyricsLookup(item: PlaylistItem): void;
     pumpLyricsQueue(): void;
     dropPlaylistLyricsQueueEntries(): void;
@@ -798,6 +806,7 @@ interface PlayerController {
 
     songReports: Map<string, SongReportRecord>;
     songReportLoadsInFlight: Map<string, Promise<SongReportRecord | null>>;
+    cacheSongReport(videoId: string, record: SongReportRecord): void;
     songReportRequestInFlight: boolean;
     songReportRequestState: SongReportRequestState;
     songReportRequestTimer: number | null;

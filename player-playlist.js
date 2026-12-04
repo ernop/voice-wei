@@ -16,6 +16,8 @@ const YOUTUBE_API_TIMEOUT_MS = 10000;
 const PLAYER_READY_TIMEOUT_MS = 8000;
 const YOUTUBE_SEARCH_CONCURRENCY = 4;
 const DIRECT_SEARCH_RESULT_LIMIT = 10;
+/** While hidden, wake only for lyric deadlines or once every 5s to verify clock/position sync. */
+const HIDDEN_PROGRESS_MAX_SLEEP_SECONDS = 5;
 
 const PlayerPlaylist = (function () {
     'use strict';
@@ -677,9 +679,10 @@ const PlayerPlaylist = (function () {
             itemHasTimedLyrics(item) {
                 return !!item
                     && item.lyricsStatus === 'ready'
-                    && !!item.lyricsData
-                    && Array.isArray(item.lyricsData.syncedLines)
-                    && item.lyricsData.syncedLines.length > 0;
+                    && (item.lyricsKind === 'timed'
+                        || (!!item.lyricsData
+                            && Array.isArray(item.lyricsData.syncedLines)
+                            && item.lyricsData.syncedLines.length > 0));
             },
 
             /** Re-apply the current filter to every row and refresh the status line. */
@@ -1040,18 +1043,16 @@ const PlayerPlaylist = (function () {
                 const videoId = escapeHtml(item.videoId);
                 const markerAria = escapeHtml(marker.aria);
                 const name = escapeHtml(item.name);
-                return `
-                    <div class="playlist-row" data-item-id="${item.id}" data-video-id="${videoId}">
-                        <div class="playlist-row-leading">
-                            <button class="favorite-btn ${isFav ? 'favorited' : ''}" type="button" data-video-id="${videoId}" aria-pressed="${isFav}" aria-label="${isFav ? 'Unstar' : 'Star'} ${name}">${isFav ? '\u2605' : '\u2606'}</button>
-                            <button class="lyrics-row-btn ${marker.className}" type="button" data-item-id="${item.id}" aria-label="${markerAria}" title="${markerAria}">${marker.label}</button>
-                        </div>
-                        <span class="playlist-song-name">${name}</span>
-                        <span class="playlist-row-meta"><span class="playlist-song-artist">${escapeHtml(item.artist)}</span>${item.year ? `<span class="playlist-song-year">${escapeHtml(item.year)}</span>` : ''}${item.album ? `<span class="playlist-song-album">${escapeHtml(item.album)}</span>` : ''}${item.comment ? `<span class="playlist-song-comment" title="${escapeHtml(item.comment)}">${escapeHtml(item.comment)}</span>` : ''}</span>
-                        <span class="playlist-song-duration">${escapeHtml(item.duration || '--:--')}</span>
-                        <button class="playlist-remove-btn" type="button" aria-label="Remove ${name} from playlist">\u2715</button>
-                    </div>
-                `;
+                return `<div class="playlist-row" data-item-id="${item.id}" data-video-id="${videoId}">`
+                    + `<div class="playlist-row-leading">`
+                    + `<button class="favorite-btn ${isFav ? 'favorited' : ''}" type="button" data-video-id="${videoId}" aria-pressed="${isFav}" aria-label="${isFav ? 'Unstar' : 'Star'} ${name}">${isFav ? '\u2605' : '\u2606'}</button>`
+                    + `<button class="lyrics-row-btn ${marker.className}" type="button" data-item-id="${item.id}" aria-label="${markerAria}" title="${markerAria}">${marker.label}</button>`
+                    + `</div>`
+                    + `<span class="playlist-song-name">${name}</span>`
+                    + `<span class="playlist-row-meta"><span class="playlist-song-artist">${escapeHtml(item.artist)}</span>${item.year ? `<span class="playlist-song-year">${escapeHtml(item.year)}</span>` : ''}${item.album ? `<span class="playlist-song-album">${escapeHtml(item.album)}</span>` : ''}${item.comment ? `<span class="playlist-song-comment" title="${escapeHtml(item.comment)}">${escapeHtml(item.comment)}</span>` : ''}</span>`
+                    + `<span class="playlist-song-duration">${escapeHtml(item.duration || '--:--')}</span>`
+                    + `<button class="playlist-remove-btn" type="button" aria-label="Remove ${name} from playlist">\u2715</button>`
+                    + `</div>`;
             },
 
             bindPlaylistRowEvents(playlistBody) {
@@ -1160,17 +1161,19 @@ const PlayerPlaylist = (function () {
                     return;
                 }
 
-                // Create one active player container outside the table. All
-                // playlist items load into this player instead of creating
-                // many hidden YouTube iframes.
-                const playlistContainer = document.getElementById('playlistContainer');
+                // Mount the single reused player outside the tabbed workspace
+                // panes so switching mobile tabs never hides its ancestor.
+                const playerHost = document.getElementById('youtubePlayerHost');
+                if (!playerHost) {
+                    throw new Error('youtubePlayerHost element is missing');
+                }
                 let playerDiv = document.getElementById('active-youtube-player');
                 if (!playerDiv) {
                     playerDiv = document.createElement('div');
                     playerDiv.id = 'active-youtube-player';
                     playerDiv.className = 'youtube-player';
                     playerDiv.style.display = 'none';
-                    playlistContainer.appendChild(playerDiv);
+                    playerHost.appendChild(playerDiv);
                 }
 
                 // Create readiness promise before player construction
@@ -1384,6 +1387,7 @@ const PlayerPlaylist = (function () {
                     item.duration = videoData.duration;
                     item.durationSeconds = Number(videoData.durationSeconds) || 0;
                     item.lyricsStatus = 'idle';
+                    item.lyricsKind = 'none';
                     item.lyricsData = null;
                     item.lyricOffsetSeconds = 0;
                     this.refreshPlaylistRowVideo(item);
@@ -1712,6 +1716,7 @@ const PlayerPlaylist = (function () {
 
                         this.currentLyricsItemId = item.id;
                         this.currentLyricsLineIndex = -1;
+                        this.pruneRetainedLyricsData?.();
                         if (!this.lyricsPanelDismissed) {
                             this.setLyricsPanelVisible(true);
                         } else {
@@ -2036,7 +2041,7 @@ const PlayerPlaylist = (function () {
                     PlayerLifecycle.recordBackgroundContinuation('declined', { reason: `keep-alive-${keepAlive}` });
                     return;
                 }
-                if (MediaSessionCore.getKeepAlivePauseCount() !== playback.keepAlivePausesAtStart) {
+                if (MediaSessionCore.getKeepAlivePauseCount() !== playback.keepAlivePausesAtHide) {
                     PlayerLifecycle.recordBackgroundContinuation('declined', { reason: 'keep-alive-interrupted' });
                     return;
                 }
@@ -2285,10 +2290,11 @@ const PlayerPlaylist = (function () {
                 document.getElementById('playlistBody').innerHTML = '';
                 this.clearPlaylistFilter();
 
-                // Remove any player divs that were appended to the container
-                const container = document.getElementById('playlistContainer');
-                const playerDivs = container.querySelectorAll('.youtube-player');
-                playerDivs.forEach(div => div.remove());
+                // Remove any player divs from the dedicated host
+                const playerHost = document.getElementById('youtubePlayerHost');
+                if (playerHost) {
+                    playerHost.querySelectorAll('.youtube-player').forEach(div => div.remove());
+                }
 
                 if (this.playback.player) {
                     try {
@@ -2536,6 +2542,12 @@ const PlayerPlaylist = (function () {
                     delaySec = 0.25; // player not readable yet / drag in progress
                 } else if (currentTime === this.lastRenderedMediaTime) {
                     delaySec = 0.5; // stalled (buffering): check back, don't spin
+                } else if (document.visibilityState === 'hidden') {
+                    const deadline = Math.min(
+                        currentTime + HIDDEN_PROGRESS_MAX_SLEEP_SECONDS,
+                        this.nextHiddenListeningDeadline(currentTime)
+                    );
+                    delaySec = Math.max(deadline - currentTime, 0.025);
                 } else {
                     const nextSecond = Math.floor(currentTime) + 1;
                     const deadline = Math.min(nextSecond, this.nextListeningTextDeadline(currentTime));
@@ -2566,7 +2578,11 @@ const PlayerPlaylist = (function () {
                             ? Number(player.getPlaybackRate()) || 1
                             : 1;
                         MediaSessionCore.setPosition({ duration, playbackRate, position: currentTime });
-                        this.updateProgressBar(currentTime, duration);
+                        if (document.visibilityState !== 'hidden') {
+                            this.updateProgressBar(currentTime, duration);
+                        } else {
+                            this.updateListeningTextPosition(currentTime);
+                        }
                         return currentTime;
                     }
                 }
@@ -2667,7 +2683,11 @@ const PlayerPlaylist = (function () {
 
             setupYouTubeAPI() {
                 document.addEventListener('visibilitychange', () => {
-                    if (document.visibilityState === 'hidden') this.playback.startHiddenPeriod();
+                    if (document.visibilityState === 'hidden') {
+                        this.playback.startHiddenPeriod(MediaSessionCore.getKeepAlivePauseCount());
+                    } else if (document.visibilityState === 'visible') {
+                        this.resyncProgressClock();
+                    }
                 });
                 if (typeof YT !== 'undefined' && typeof YT.Player !== 'undefined') {
                     this.playerReady();

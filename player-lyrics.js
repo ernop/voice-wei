@@ -59,6 +59,11 @@ const PlayerLyrics = (function () {
     const MIN_LYRIC_TITLE_IDENTITY_SCORE = 0.6;
     const MIN_LYRIC_ARTIST_IDENTITY_SCORE = 0.6;
     const EXACT_TIMED_LYRIC_EARLY_STOP_SCORE = 0.98;
+    // Keep full parsed lyric lines in RAM only for the active song plus a small
+    // recent window; IndexedDB owns the permanent library and re-hydrates rows
+    // in ~1ms on demand while rows retain their lightweight kind/offset metadata.
+    const MAX_RETAINED_LYRICS_VIDEOS = 12;
+    const MAX_LYRICS_LOOKUP_CACHE = 30;
 
     /** @param {PlayerController} controller */
     function install(controller) {
@@ -66,6 +71,10 @@ const PlayerLyrics = (function () {
         controller.lyricsQueuedVideoIds = new Set(
             controller.lyricsFetchQueue.map(entry => entry.videoId)
         );
+        controller.retainedLyricsOrder = controller.retainedLyricsOrder || [];
+        if (!controller.lyricsLookupCache) {
+            controller.lyricsLookupCache = new Map();
+        }
 
         Object.assign(controller, /** @type {ThisType<PlayerController>} */ ({
             currentLyricsItem() {
@@ -172,9 +181,12 @@ const PlayerLyrics = (function () {
                     btn.classList.add('lyrics-loading');
                     btn.textContent = 'Finding\u2026';
                     btn.title = 'Looking up lyrics';
-                } else if (currentItem.lyricsStatus === 'ready' && currentItem.lyricsData) {
+                } else if (currentItem.lyricsStatus === 'ready'
+                    && (currentItem.lyricsKind === 'timed' || currentItem.lyricsKind === 'simple' || currentItem.lyricsData)) {
                     btn.classList.add('lyrics-available');
-                    const timed = currentItem.lyricsData.syncedLines && currentItem.lyricsData.syncedLines.length > 0;
+                    const timed = currentItem.lyricsKind === 'timed'
+                        || (!!currentItem.lyricsData && Array.isArray(currentItem.lyricsData.syncedLines)
+                            && currentItem.lyricsData.syncedLines.length > 0);
                     btn.textContent = timed ? 'Big \u00b7 timed' : 'Big \u00b7 simple';
                     btn.title = timed ? 'Big Lyrics - timed lyrics' : 'Big Lyrics - simple lyrics';
                 } else {
@@ -263,6 +275,12 @@ const PlayerLyrics = (function () {
 
                 if (item.lyricsStatus === 'not_found') {
                     this.updateLyricsStatus(item, 'No lyrics found for this track.');
+                    this.renderLyricsLines([]);
+                    return;
+                }
+
+                if (item.lyricsStatus === 'ready' && !item.lyricsData) {
+                    this.updateLyricsStatus(item, 'Loading lyrics...');
                     this.renderLyricsLines([]);
                     return;
                 }
@@ -433,11 +451,16 @@ const PlayerLyrics = (function () {
                     for (const target of initialTargets) {
                         if (target !== trustedTimed) {
                             target.lyricsStatus = trustedTimed.lyricsStatus;
+                            target.lyricsKind = 'timed';
                             target.lyricsData = trustedTimed.lyricsData;
                             target.lyricOffsetSeconds = trustedTimed.lyricOffsetSeconds;
+                        } else {
+                            target.lyricsKind = 'timed';
                         }
                         this.refreshActivatedLyricsItem(target);
                     }
+                    this.touchRetainedLyricsVideo(item.videoId);
+                    this.pruneRetainedLyricsData();
                     return trustedTimed.lyricsData;
                 }
 
@@ -450,6 +473,8 @@ const PlayerLyrics = (function () {
                     for (const target of initialTargets) {
                         if (!(target.lyricsStatus === 'ready' && !!target.lyricsData)) {
                             target.lyricsStatus = trustedSimple.lyricsStatus;
+                            target.lyricsKind = trustedSimple.lyricsKind
+                                || (trustedSimple.lyricsData.syncedLines.length > 0 ? 'timed' : 'simple');
                             target.lyricsData = trustedSimple.lyricsData;
                             target.lyricOffsetSeconds = trustedSimple.lyricOffsetSeconds;
                             this.refreshActivatedLyricsItem(target);
@@ -465,11 +490,15 @@ const PlayerLyrics = (function () {
                     this.lyricsLookupsInFlight.set(lookupVideoId, flight);
                 }
 
-                // A simple-lyrics upgrade keeps showing what it has. Every
-                // other live row for this video joins the same loading state.
+                // A simple-lyrics upgrade or an already-resolved row re-hydrating
+                // evicted lyric text keeps its badge/filter membership. Every
+                // other live row for this video joins the loading state.
                 for (const target of this.lyricItemsForVideo(lookupVideoId, item)) {
-                    if (!(target.lyricsStatus === 'ready' && !!target.lyricsData)) {
+                    const hasSettledReady = target.lyricsStatus === 'ready'
+                        && (!!target.lyricsData || (!forceLookup && (target.lyricsKind === 'timed' || target.lyricsKind === 'simple')));
+                    if (!hasSettledReady) {
                         target.lyricsStatus = 'loading';
+                        target.lyricsKind = 'none';
                         target.lyricsData = null;
                         this.refreshLyricsRowButton(target);
                         if (this.currentLyricsItemId === target.id) {
@@ -504,6 +533,7 @@ const PlayerLyrics = (function () {
                     for (const target of this.lyricItemsForVideo(lookupVideoId, item)) {
                         if (!(target.lyricsStatus === 'ready' && !!target.lyricsData)) {
                             target.lyricsData = null;
+                            target.lyricsKind = 'none';
                             target.lyricsStatus = 'error';
                         }
                         this.refreshActivatedLyricsItem(target);
@@ -612,6 +642,42 @@ const PlayerLyrics = (function () {
                 return state;
             },
 
+            isPinnedLyricsVideo(videoId) {
+                if (!videoId) return false;
+                const playing = this.playingPlaylistItem?.();
+                if (playing && playing.videoId === videoId) return true;
+                const viewed = this.currentLyricsItem?.();
+                if (viewed && viewed.videoId === videoId) return true;
+                return false;
+            },
+
+            touchRetainedLyricsVideo(videoId) {
+                if (!videoId) return;
+                if (!Array.isArray(this.retainedLyricsOrder)) this.retainedLyricsOrder = [];
+                const index = this.retainedLyricsOrder.indexOf(videoId);
+                if (index >= 0) this.retainedLyricsOrder.splice(index, 1);
+                this.retainedLyricsOrder.push(videoId);
+            },
+
+            pruneRetainedLyricsData() {
+                if (!Array.isArray(this.retainedLyricsOrder) || !Array.isArray(this.playlist)) return;
+                let cursor = 0;
+                while (this.retainedLyricsOrder.length > MAX_RETAINED_LYRICS_VIDEOS
+                    && cursor < this.retainedLyricsOrder.length) {
+                    const candidateVideoId = this.retainedLyricsOrder[cursor];
+                    if (this.isPinnedLyricsVideo(candidateVideoId)) {
+                        cursor++;
+                        continue;
+                    }
+                    this.retainedLyricsOrder.splice(cursor, 1);
+                    for (const entry of this.playlist) {
+                        if (entry.videoId === candidateVideoId && entry.lyricsData !== null) {
+                            entry.lyricsData = null;
+                        }
+                    }
+                }
+            },
+
             /**
              * Activation: the live object learns what the store just said.
              * Only ever called with a state that was read from or saved to
@@ -620,10 +686,18 @@ const PlayerLyrics = (function () {
              */
             applyLyricStateToItem(item, state) {
                 if (state.status === 'found' && state.lyrics) {
+                    const isTimed = Array.isArray(state.lyrics.syncedLines) && state.lyrics.syncedLines.length > 0;
                     item.lyricsData = state.lyrics;
+                    item.lyricsKind = isTimed ? 'timed' : 'simple';
                     item.lyricsStatus = 'ready';
+                    const inPlaylist = Array.isArray(this.playlist) && this.playlist.includes(item);
+                    if (inPlaylist || this.isPinnedLyricsVideo(item.videoId)) {
+                        this.touchRetainedLyricsVideo(item.videoId);
+                        this.pruneRetainedLyricsData();
+                    }
                 } else {
                     item.lyricsData = null;
+                    item.lyricsKind = 'none';
                     item.lyricsStatus = 'not_found';
                 }
                 item.lyricOffsetSeconds = typeof state.lyricOffsetSeconds === 'number'
@@ -715,6 +789,7 @@ const PlayerLyrics = (function () {
                 const forceLookup = item.lyricsStatus === 'not_found';
                 this.currentLyricsItemId = item.id;
                 this.currentLyricsLineIndex = -1;
+                this.pruneRetainedLyricsData();
                 this.setWorkspaceView?.('lyrics');
                 this.setLyricsPanelVisible(true);
                 this.renderLyricsStateForItem(item);
@@ -812,7 +887,10 @@ const PlayerLyrics = (function () {
             async searchLyricsProvider(title, artist) {
                 const key = `${this.normalizeComparisonText(artist)}|${this.normalizeComparisonText(title)}`;
                 if (this.lyricsLookupCache.has(key)) {
-                    return this.lyricsLookupCache.get(key) || [];
+                    const cached = this.lyricsLookupCache.get(key) || [];
+                    this.lyricsLookupCache.delete(key);
+                    this.lyricsLookupCache.set(key, cached);
+                    return cached;
                 }
 
                 const params = new URLSearchParams();
@@ -832,6 +910,12 @@ const PlayerLyrics = (function () {
 
                 const data = await response.json();
                 const results = Array.isArray(data) ? data : [];
+                if (this.lyricsLookupCache.size >= MAX_LYRICS_LOOKUP_CACHE) {
+                    const oldestKey = this.lyricsLookupCache.keys().next().value;
+                    if (oldestKey !== undefined) {
+                        this.lyricsLookupCache.delete(oldestKey);
+                    }
+                }
                 this.lyricsLookupCache.set(key, results);
                 return results;
             },
@@ -1018,7 +1102,8 @@ const PlayerLyrics = (function () {
                 // when those views are showing that same track (a chip tap
                 // on another row must not freeze or clear the car display).
                 const playingItem = this.playingPlaylistItem();
-                const showingPlaying = !!playingItem && this.currentLyricsItemId === playingItem.id;
+                const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+                const showingPlaying = !hidden && !!playingItem && this.currentLyricsItemId === playingItem.id;
                 const syncedLines = (playingItem && playingItem.lyricsData)
                     ? playingItem.lyricsData.syncedLines
                     : [];
@@ -1030,7 +1115,6 @@ const PlayerLyrics = (function () {
                 // the Media Session relay carries the note itself (a 0.2s
                 // blank is pure churn over Bluetooth).
                 const report = this.songReportDisplayAt(playingItem, currentTime);
-                const barReportText = report.blank ? '\u00a0' : report.text;
 
                 if (!playingItem || syncedLines.length === 0) {
                     if (showingPlaying) this.applyActiveLyricsLine(-1);
@@ -1040,6 +1124,8 @@ const PlayerLyrics = (function () {
                         ? this.lyricDisplayTextAt(playingItem, [], -1, currentTime)
                         : '';
                     this.relayListeningTextToNowPlaying(lyricText, report.text);
+                    if (hidden) return;
+                    const barReportText = report.blank ? '\u00a0' : report.text;
                     // With nothing sounding, the lyric row keeps what the song
                     // boundary put there (the selection's identity).
                     if (playingItem) this.updateTransportBarLyric(lyricText);
@@ -1049,15 +1135,17 @@ const PlayerLyrics = (function () {
 
                 const activeIndex = this.syncedLyricLineIndexAt(syncedLines, lyricTime);
                 if (showingPlaying) this.applyActiveLyricsLine(activeIndex);
-                const barLyric = this.lyricDisplayTextAt(playingItem, syncedLines, activeIndex, currentTime);
                 const ledIndex = this.syncedLyricLineIndexAt(
                     syncedLines,
                     lyricTime + LYRIC_TITLE_LEAD_SECONDS
                 );
                 const relayLyric = this.lyricDisplayTextAt(playingItem, syncedLines, ledIndex, currentTime);
+                this.relayListeningTextToNowPlaying(relayLyric, report.text);
+                if (hidden) return;
+                const barLyric = this.lyricDisplayTextAt(playingItem, syncedLines, activeIndex, currentTime);
+                const barReportText = report.blank ? '\u00a0' : report.text;
                 this.updateTransportBarLyric(barLyric);
                 this.updateTransportBarSecondary(barReportText);
-                this.relayListeningTextToNowPlaying(relayLyric, report.text);
             },
 
             /**
@@ -1143,6 +1231,43 @@ const PlayerLyrics = (function () {
                     // at wall-clock times shifted by the per-song offset.
                     for (const at of [line.time - offset, line.time - offset - LYRIC_TITLE_LEAD_SECONDS]) {
                         if (at > currentTime && at < next) next = at;
+                    }
+                }
+                return next;
+            },
+
+            /**
+             * Hidden-page Media Session deadline: adds the song-identity intro
+             * end and countdown integer-second ticks so the hidden clock can
+             * skip 1-second seek-bar wakes without missing car display updates.
+             * @param {number} currentTime
+             */
+            nextHiddenListeningDeadline(currentTime) {
+                let next = this.nextListeningTextDeadline(currentTime);
+                const item = this.playingPlaylistItem();
+                if (!item) return next;
+                if (currentTime < SONG_IDENTITY_INTRO_SECONDS && SONG_IDENTITY_INTRO_SECONDS < next) {
+                    next = SONG_IDENTITY_INTRO_SECONDS;
+                }
+                if (!item.lyricsData || currentTime < SONG_IDENTITY_INTRO_SECONDS) return next;
+                const lines = item.lyricsData.syncedLines;
+                if (lines.length === 0) return next;
+                const offset = this.lyricOffsetForItem(item);
+                const lyricTime = currentTime + offset;
+                const activeIndex = this.syncedLyricLineIndexAt(lines, lyricTime);
+                const ledIndex = this.syncedLyricLineIndexAt(lines, lyricTime + LYRIC_TITLE_LEAD_SECONDS);
+                for (const index of [activeIndex, ledIndex]) {
+                    const shownIndex = this.lyricTitleLineIndexAt(lines, index);
+                    if (shownIndex <= index) continue;
+                    const lineAt = lines[shownIndex].time - offset;
+                    let gapStart = index;
+                    while (gapStart > 0 && !lines[gapStart - 1].text.trim()) gapStart--;
+                    const waitedSince = index < 0 ? 0 : lines[gapStart].time - offset;
+                    if (lineAt - waitedSince < LYRIC_COUNTDOWN_MIN_SECONDS || lineAt <= currentTime) continue;
+                    const waitNow = Math.ceil(lineAt - currentTime);
+                    if (waitNow >= 1) {
+                        const tickAt = lineAt - (waitNow - 1);
+                        if (tickAt > currentTime && tickAt < next) next = tickAt;
                     }
                 }
                 return next;
@@ -1333,8 +1458,11 @@ const PlayerLyrics = (function () {
                 if (item.lyricsStatus === 'loading') {
                     return { label: '\u2026', className: '', aria: 'Looking up lyrics' };
                 }
-                if (item.lyricsStatus === 'ready' && item.lyricsData) {
-                    return item.lyricsData.syncedLines.length > 0
+                if (item.lyricsStatus === 'ready'
+                    && (item.lyricsKind === 'timed' || item.lyricsKind === 'simple' || item.lyricsData)) {
+                    const isTimed = item.lyricsKind === 'timed'
+                        || (!!item.lyricsData && item.lyricsData.syncedLines.length > 0);
+                    return isTimed
                         ? { label: '\u2713', className: 'timed', aria: 'Timed lyrics (line-synced) - tap to view' }
                         : { label: '~', className: 'simple', aria: 'Simple lyrics (text only) - tap to view' };
                 }
@@ -1348,7 +1476,10 @@ const PlayerLyrics = (function () {
             },
 
             refreshLyricsRowButton(item) {
-                const row = document.querySelector(`[data-item-id="${item.id}"]`);
+                const playlistBody = document.getElementById('playlistBody');
+                const row = playlistBody
+                    ? playlistBody.querySelector(`[data-item-id="${item.id}"]`)
+                    : document.querySelector(`[data-item-id="${item.id}"]`);
                 const button = /** @type {HTMLButtonElement | null} */ (row?.querySelector('.lyrics-row-btn'));
                 if (!button) return;
                 const marker = this.lyricsRowMarker(item);

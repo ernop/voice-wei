@@ -278,6 +278,7 @@ const FAKE_YOUTUBE_API = `(function () {
         body: '[]'
     }));
     await continuationTab.route('https://i.ytimg.com/**', route => route.fulfill({ status: 204, body: '' }));
+    await continuationTab.setViewportSize({ width: 412, height: 915 });
     await continuationTab.goto(`${BASE_URL}/player.html`, { waitUntil: 'domcontentloaded' });
     await continuationTab.waitForFunction(() => window.__voiceWeiStartup?.ready === true);
     const continuation = await continuationTab.evaluate(async () => {
@@ -363,6 +364,77 @@ const FAKE_YOUTUBE_API = `(function () {
         setVisibility('visible');
         const visiblePause = await step(() => player.browserPause());
 
+        // Foreground keep-alive pause while visible must not poison the next hide's continuation.
+        const pausedWhileVisible = new Promise(resolve => keepAlive.addEventListener('pause', resolve, { once: true }));
+        keepAlive.pause();
+        await pausedWhileVisible;
+        await keepAlive.play();
+        const reloadAfterPriorForegroundPause = await step(() => {
+            setVisibility('hidden');
+            player.browserPause();
+        });
+        // Switching mobile workspace tabs keeps #active-youtube-player in #youtubePlayerHost (non-display:none).
+        const playerHostStates = [];
+        for (const view of ['queue', 'lyrics', 'tools', 'queue']) {
+            c.setWorkspaceView(view);
+            const playerDiv = document.getElementById('active-youtube-player');
+            const hostEl = document.getElementById('youtubePlayerHost');
+            playerHostStates.push({
+                view,
+                parentId: playerDiv?.parentElement?.id || '',
+                insideWorkspace: !!document.getElementById('lyricsWorkspace')?.contains(playerDiv),
+                hostDisplay: hostEl ? getComputedStyle(hostEl).display : 'missing'
+            });
+        }
+
+        // Hidden-page progress renders update Media Session (lyrics + countdowns) while skipping DOM writes/scrolls.
+        const hiddenItem = c.playingPlaylistItem();
+        if (!hiddenItem) throw new Error('Expected playing playlist item');
+        hiddenItem.lyricsStatus = 'ready';
+        hiddenItem.lyricsKind = 'timed';
+        hiddenItem.lyricsData = {
+            provider: 'LRCLIB',
+            trackName: 'Hidden Lyric Track',
+            artistName: 'Lifecycle Test',
+            albumName: '',
+            duration: 200,
+            instrumental: false,
+            plainLyrics: 'First hidden line',
+            syncedLyrics: '[00:08.00] First hidden line',
+            syncedLines: [{ time: 8, text: 'First hidden line' }]
+        };
+        c.currentLyricsItemId = hiddenItem.id;
+        c.renderLyricsStateForItem(hiddenItem);
+        const lyricsContent = document.getElementById('lyricsContent');
+        let scrollCalls = 0;
+        const origScrollBy = lyricsContent.scrollBy.bind(lyricsContent);
+        lyricsContent.scrollBy = (...args) => {
+            scrollCalls++;
+            return origScrollBy(...args);
+        };
+        const seekFill = document.getElementById('transportProgressFill');
+        const barLyricEl = document.getElementById('transportBarLyric');
+        if (seekFill) seekFill.style.width = '11%';
+        if (barLyricEl) barLyricEl.textContent = 'sentinel-before-hide';
+        c.settings.lyricsOnNowPlaying = true;
+        c.playback.settleContinuationReload();
+        player.time = 3.2;
+        const introDeadline = c.nextHiddenListeningDeadline(0.5);
+        const countdownDeadline = c.nextHiddenListeningDeadline(3.2);
+        c.renderPlaybackPosition();
+        const hiddenScrollCalls = scrollCalls;
+        const hiddenTitle = navigator.mediaSession.metadata?.title || '';
+        const hiddenSeekFillWidth = seekFill?.style.width || '';
+        const hiddenBarLyric = barLyricEl?.textContent || '';
+
+        player.time = 8.5;
+        setVisibility('visible');
+        const visibleScrollCalls = scrollCalls;
+        const visibleSeekFillWidth = seekFill?.style.width || '';
+        const visibleBarLyric = barLyricEl?.textContent || '';
+        const visibleActiveHighlighted = document.querySelectorAll('#lyricsContent .lyrics-line.is-active').length === 1;
+        lyricsContent.scrollBy = origScrollBy;
+
         return {
             hiddenPause,
             reloadPositions,
@@ -374,7 +446,19 @@ const FAKE_YOUTUBE_API = `(function () {
             rearmedFocusLoss,
             ownPause,
             visiblePause,
-            playingBeforeVisiblePause
+            playingBeforeVisiblePause,
+            reloadAfterPriorForegroundPause,
+            playerHostStates,
+            introDeadline,
+            countdownDeadline,
+            hiddenTitle,
+            hiddenSeekFillWidth,
+            hiddenBarLyric,
+            hiddenScrollCalls,
+            visibleScrollCalls,
+            visibleSeekFillWidth,
+            visibleBarLyric,
+            visibleActiveHighlighted
         };
     });
     const loadsText = /** @param {Array<[string, number]>} loads */ loads => JSON.stringify(loads);
@@ -410,6 +494,23 @@ const FAKE_YOUTUBE_API = `(function () {
         && continuation.playingBeforeVisiblePause
         && continuation.visiblePause.loads.length === 0
         && continuation.visiblePause.lines.length === 0);
+    report.check(`a prior foreground keep-alive interruption does not prevent continuation on the next hide (${loadsText(continuation.reloadAfterPriorForegroundPause.loads)})`,
+        continuation.reloadAfterPriorForegroundPause.loads.length === 1
+        && continuation.reloadAfterPriorForegroundPause.lines[0]?.includes('outcome=reloaded'));
+    report.check('#active-youtube-player stays in #youtubePlayerHost outside workspace tabs across queue/lyrics/tools',
+        continuation.playerHostStates.length === 4
+        && continuation.playerHostStates.every(s => s.parentId === 'youtubePlayerHost' && !s.insideWorkspace && s.hostDisplay !== 'none'));
+    report.check(`hidden renders keep Media Session countdowns/lyrics live (${continuation.hiddenTitle}) while skipping DOM/scroll writes until visible`,
+        continuation.introDeadline === 2
+        && continuation.countdownDeadline === 4
+        && continuation.hiddenTitle === '5 First hidden line'
+        && continuation.hiddenSeekFillWidth === '11%'
+        && continuation.hiddenBarLyric === 'sentinel-before-hide'
+        && continuation.hiddenScrollCalls === 0
+        && continuation.visibleScrollCalls > 0
+        && continuation.visibleSeekFillWidth !== '11%'
+        && continuation.visibleBarLyric === 'First hidden line'
+        && continuation.visibleActiveHighlighted);
 
     // Listening history: plays and seconds heard per video, from the main
     // player's own state reports, on a clock the test moves by hand. Video

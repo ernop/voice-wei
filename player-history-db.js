@@ -59,6 +59,7 @@ const PlayerHistoryDB = (function () {
         [STORES.LOOKUPS]: 2000,
         [STORES.FAVORITE_EVENTS]: 5000
     });
+    const CAP_CHECK_INTERVAL = 25;
 
     /** @type {Promise<IDBDatabase> | null} */
     let dbPromise = null;
@@ -66,6 +67,8 @@ const PlayerHistoryDB = (function () {
     let noticeHandler = null;
     /** @type {Set<string>} Stores already warned this session */
     const warnedStores = new Set();
+    /** @type {Map<string, number>} Writes since the last cap check, per capped store */
+    const storeWriteCounts = new Map();
 
     /** @param {(message: string) => void} handler */
     function setNoticeHandler(handler) {
@@ -146,10 +149,12 @@ const PlayerHistoryDB = (function () {
                 const db = request.result;
                 db.onclose = () => {
                     if (dbPromise === promise) dbPromise = null;
+                    storeWriteCounts.clear();
                     notify('Music history storage connection closed; reconnecting automatically.');
                 };
                 db.onversionchange = () => {
                     if (dbPromise === promise) dbPromise = null;
+                    storeWriteCounts.clear();
                     db.close();
                 };
                 resolve(db);
@@ -267,6 +272,10 @@ const PlayerHistoryDB = (function () {
     async function enforceCap(storeName) {
         const cap = STORE_CAPS[storeName];
         if (!cap) return;
+
+        const writes = (storeWriteCounts.get(storeName) || 0) + 1;
+        storeWriteCounts.set(storeName, writes);
+        if (writes > 1 && writes % CAP_CHECK_INTERVAL !== 0) return;
 
         const total = await runTransaction(storeName, 'readonly', (tx, setResult) => {
             const req = tx.objectStore(storeName).count();
@@ -470,9 +479,30 @@ const PlayerHistoryDB = (function () {
         });
     }
 
-    /** @returns {Promise<LyricStateRecord[]>} */
-    async function listLyricStates() {
-        return /** @type {LyricStateRecord[]} */ (await getAll(STORES.LYRIC_STATES));
+    /**
+     * Stream non-zero per-song lyric offsets across `lyricStates` via a
+     * cursor so full lyric blobs are never held in memory together.
+     * @returns {Promise<Record<string, number>>}
+     */
+    async function listLyricOffsets() {
+        return runTransaction(STORES.LYRIC_STATES, 'readonly', (tx, setResult) => {
+            /** @type {Record<string, number>} */
+            const offsets = {};
+            setResult(offsets);
+            const cursorReq = tx.objectStore(STORES.LYRIC_STATES).openCursor();
+            cursorReq.onsuccess = () => {
+                const cursor = cursorReq.result;
+                if (!cursor) return;
+                const record = /** @type {LyricStateRecord | undefined} */ (cursor.value);
+                if (record && record.videoId
+                    && typeof record.lyricOffsetSeconds === 'number'
+                    && Number.isFinite(record.lyricOffsetSeconds)
+                    && record.lyricOffsetSeconds !== 0) {
+                    offsets[record.videoId] = record.lyricOffsetSeconds;
+                }
+                cursor.continue();
+            };
+        });
     }
 
     /**
@@ -656,7 +686,7 @@ const PlayerHistoryDB = (function () {
         recordFavorite,
         putLyricState,
         getLyricState,
-        listLyricStates,
+        listLyricOffsets,
         mergeLyricOffsets,
         putSongReport,
         getSongReport,

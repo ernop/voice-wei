@@ -1,11 +1,34 @@
 // @ts-check
 // Music history/cache panel workflows.
 
+const HISTORY_RENDER_BATCH = 100;
+
 const PlayerHistoryUI = (function () {
     'use strict';
 
+    /** @type {WeakMap<HTMLElement, EventListener>} */
+    const delegatedHostHandlers = new WeakMap();
+
+    /**
+     * @param {HTMLElement | null} host
+     * @param {EventListener} handler
+     */
+    function bindDelegatedClick(host, handler) {
+        if (!host) return;
+        const previous = delegatedHostHandlers.get(host);
+        if (previous) host.removeEventListener('click', previous);
+        delegatedHostHandlers.set(host, handler);
+        host.addEventListener('click', handler);
+    }
+
     /** @param {PlayerController} controller */
     function install(controller) {
+        controller.historyVisibleLimits = {
+            lookups: HISTORY_RENDER_BATCH,
+            songs: HISTORY_RENDER_BATCH,
+            searches: HISTORY_RENDER_BATCH
+        };
+
         Object.assign(controller, /** @type {ThisType<PlayerController>} */ ({
             setupMusicHistoryUI() {
                 const reloadBtn = document.getElementById('musicHistoryReloadBtn');
@@ -21,21 +44,80 @@ const PlayerHistoryUI = (function () {
                 loadSongsBtn?.addEventListener('click', () => this.loadSelectedKnownSongs());
                 searchInput?.addEventListener('input', () => {
                     this.knownSongsQuery = PlayerSongs.normalizeSearchQuery(searchInput.value);
+                    this.historyVisibleLimits.songs = HISTORY_RENDER_BATCH;
                     this.renderKnownSongsHistory(this.musicHistorySongs || []);
                 });
                 loadShownBtn?.addEventListener('click', () => this.loadShownKnownSongs());
                 orderRecentBtn?.addEventListener('click', () => this.setKnownSongsOrder('recent'));
                 orderListenedBtn?.addEventListener('click', () => this.setKnownSongsOrder('listened'));
+
+                bindDelegatedClick(document.getElementById('musicLookupHistoryList'), event => {
+                    const target = /** @type {HTMLElement} */ (event.target);
+                    const moreBtn = target.closest('[data-history-show-more="lookups"]');
+                    if (moreBtn) {
+                        this.historyVisibleLimits.lookups += HISTORY_RENDER_BATCH;
+                        this.renderLookupHistory(this.musicHistoryLookups || []);
+                        return;
+                    }
+                    const loadBtn = /** @type {HTMLElement | null} */ (target.closest('[data-load-lookup-id]'));
+                    if (loadBtn) {
+                        void this.loadHistoryLookupById(Number(loadBtn.dataset.loadLookupId));
+                        return;
+                    }
+                    const rerunBtn = /** @type {HTMLElement | null} */ (target.closest('[data-rerun-lookup-id]'));
+                    if (rerunBtn) {
+                        void this.rerunHistoryLookupById(Number(rerunBtn.dataset.rerunLookupId));
+                    }
+                });
+
+                bindDelegatedClick(document.getElementById('musicKnownSongsList'), event => {
+                    const target = /** @type {HTMLElement} */ (event.target);
+                    const moreBtn = target.closest('[data-history-show-more="songs"]');
+                    if (moreBtn) {
+                        this.historyVisibleLimits.songs += HISTORY_RENDER_BATCH;
+                        this.renderKnownSongsHistory(this.musicHistorySongs || []);
+                        return;
+                    }
+                    const loadBtn = /** @type {HTMLElement | null} */ (target.closest('[data-load-song-id]'));
+                    if (loadBtn) {
+                        void this.loadKnownSongByVideoId(loadBtn.dataset.loadSongId || '');
+                    }
+                });
+
+                bindDelegatedClick(document.getElementById('musicSearchCacheList'), event => {
+                    const target = /** @type {HTMLElement} */ (event.target);
+                    const moreBtn = target.closest('[data-history-show-more="searches"]');
+                    if (moreBtn) {
+                        this.historyVisibleLimits.searches += HISTORY_RENDER_BATCH;
+                        this.renderSearchCacheHistory(this.musicHistorySearches || []);
+                        return;
+                    }
+                    const useBtn = /** @type {HTMLElement | null} */ (target.closest('[data-use-cache-query]'));
+                    if (useBtn) {
+                        void this.loadCachedSearchFirstResult(useBtn.dataset.useCacheQuery || '');
+                        return;
+                    }
+                    const refreshBtn = /** @type {HTMLElement | null} */ (target.closest('[data-refresh-cache-query]'));
+                    if (refreshBtn) {
+                        void this.refreshCachedSearchQuery(refreshBtn.dataset.refreshCacheQuery || '');
+                    }
+                });
             },
 
             async refreshMusicHistoryPanel() {
                 if (!window.PlayerHistoryDB) return;
+                this.historyVisibleLimits = {
+                    lookups: HISTORY_RENDER_BATCH,
+                    songs: HISTORY_RENDER_BATCH,
+                    searches: HISTORY_RENDER_BATCH
+                };
                 const [lookups, songs, searches, listening] = await Promise.all([
                     window.PlayerHistoryDB.listLookups(),
                     window.PlayerHistoryDB.listSongs(),
                     window.PlayerHistoryDB.listYouTubeSearches(),
                     this.loadListening()
                 ]);
+                if (this.workspaceView && this.workspaceView !== 'tools') return;
                 this.musicHistoryLookups = lookups;
                 this.musicHistorySongs = songs;
                 this.musicHistorySearches = searches;
@@ -45,32 +127,38 @@ const PlayerHistoryUI = (function () {
                 this.renderSearchCacheHistory(searches);
             },
 
+            /** Drop transient Tools history arrays and DOM nodes when another view is active. */
+            releaseMusicHistoryPanel() {
+                this.musicHistoryLookups = [];
+                this.musicHistorySongs = [];
+                this.musicHistorySearches = [];
+                this.musicHistoryListening = new Map();
+                for (const id of ['musicLookupHistoryList', 'musicKnownSongsList', 'musicSearchCacheList']) {
+                    const host = document.getElementById(id);
+                    if (host) host.innerHTML = '';
+                }
+            },
+
             renderLookupHistory(lookups) {
                 const host = document.getElementById('musicLookupHistoryList');
                 if (!host) return;
-                host.innerHTML = '';
                 if (!lookups.length) {
                     host.innerHTML = '<div class="music-history-empty">No lookup history yet.</div>';
                     return;
                 }
-                lookups.forEach(record => {
-                    const item = document.createElement('div');
-                    item.className = 'music-history-item';
-                    item.innerHTML = `
-                        <input type="checkbox" data-history-lookup-id="${record.id}" aria-label="Select lookup">
-                        <span class="music-history-item-text" title="${escapeHtml(record.requestText || '')}"><span class="music-history-item-title">${escapeHtml(this.truncateForStatus(record.requestText || '(no request)', 90))}</span><span class="music-history-item-meta">${record.songCount || 0} extracted - ${escapeHtml(record.provider || 'unknown')} - ${escapeHtml(record.createdAt || '')}</span></span>
-                        <span class="music-history-item-actions">
-                            <button class="panel-action-btn" type="button" data-load-lookup-id="${record.id}">Load</button>
-                            <button class="panel-action-btn" type="button" data-rerun-lookup-id="${record.id}">Run Again</button>
-                        </span>`;
-                    host.appendChild(item);
-                });
-                host.querySelectorAll('[data-load-lookup-id]').forEach(btn => {
-                    btn.addEventListener('click', event => this.loadHistoryLookupById(Number(/** @type {HTMLElement} */ (event.currentTarget).dataset.loadLookupId)));
-                });
-                host.querySelectorAll('[data-rerun-lookup-id]').forEach(btn => {
-                    btn.addEventListener('click', event => this.rerunHistoryLookupById(Number(/** @type {HTMLElement} */ (event.currentTarget).dataset.rerunLookupId)));
-                });
+                const limit = this.historyVisibleLimits?.lookups || HISTORY_RENDER_BATCH;
+                const shown = lookups.slice(0, limit);
+                const rowsHtml = shown.map(record =>
+                    `<div class="music-history-item">`
+                    + `<input type="checkbox" data-history-lookup-id="${record.id}" aria-label="Select lookup">`
+                    + `<span class="music-history-item-text" title="${escapeHtml(record.requestText || '')}"><span class="music-history-item-title">${escapeHtml(this.truncateForStatus(record.requestText || '(no request)', 90))}</span><span class="music-history-item-meta">${record.songCount || 0} extracted - ${escapeHtml(record.provider || 'unknown')} - ${escapeHtml(record.createdAt || '')}</span></span>`
+                    + `<span class="music-history-item-actions"><button class="panel-action-btn" type="button" data-load-lookup-id="${record.id}">Load</button><button class="panel-action-btn" type="button" data-rerun-lookup-id="${record.id}">Run Again</button></span>`
+                    + `</div>`
+                ).join('');
+                const moreHtml = lookups.length > shown.length
+                    ? `<div class="music-history-show-more"><button class="panel-action-btn" type="button" data-history-show-more="lookups">Show more (${shown.length} of ${lookups.length})</button></div>`
+                    : '';
+                host.innerHTML = `${rowsHtml}${moreHtml}`;
             },
 
             /**
@@ -92,6 +180,9 @@ const PlayerHistoryUI = (function () {
 
             setKnownSongsOrder(order) {
                 this.knownSongsOrder = order;
+                if (this.historyVisibleLimits) {
+                    this.historyVisibleLimits.songs = HISTORY_RENDER_BATCH;
+                }
                 this.updateKnownSongsOrderButtons();
                 this.renderKnownSongsHistory(this.musicHistorySongs || []);
             },
@@ -109,62 +200,56 @@ const PlayerHistoryUI = (function () {
             renderKnownSongsHistory(songs) {
                 const host = document.getElementById('musicKnownSongsList');
                 if (!host) return;
-                host.innerHTML = '';
                 if (!songs.length) {
                     host.innerHTML = '<div class="music-history-empty">No known songs recorded yet.</div>';
                     return;
                 }
-                const shown = this.knownSongsInView(songs);
-                if (!shown.length) {
+                const allShown = this.knownSongsInView(songs);
+                if (!allShown.length) {
                     host.innerHTML = '<div class="music-history-empty">No known songs match that search.</div>';
                     return;
                 }
+                const limit = this.historyVisibleLimits?.songs || HISTORY_RENDER_BATCH;
+                const shown = allShown.slice(0, limit);
                 const listening = this.musicHistoryListening || new Map();
-                shown.forEach(record => {
+                const rowsHtml = shown.map(record => {
                     const title = record.name || record.title || record.searchTerm || record.videoId;
                     const artist = record.artist || record.channelTitle || '';
                     const played = listening.get(record.videoId);
-                    const item = document.createElement('div');
-                    item.className = 'music-history-item';
-                    item.innerHTML = `
-                        <input type="checkbox" data-history-song-id="${escapeHtml(record.videoId)}" aria-label="Select song">
-                        <span class="music-history-item-text"><span class="music-history-item-title">${escapeHtml(title)}</span><span class="music-history-item-meta">${escapeHtml(artist)} - ${escapeHtml(record.sourceKind || 'known')} - ${escapeHtml(record.lastSeenAt || '')}</span></span>
-                        <span class="music-history-item-listened">${played ? escapeHtml(this.describeListening(played)) : ''}</span>
-                        <span class="music-history-item-actions">
-                            <button class="panel-action-btn" type="button" data-load-song-id="${escapeHtml(record.videoId)}">Load</button>
-                        </span>`;
-                    host.appendChild(item);
-                });
-                host.querySelectorAll('[data-load-song-id]').forEach(btn => {
-                    btn.addEventListener('click', event => this.loadKnownSongByVideoId(/** @type {HTMLElement} */ (event.currentTarget).dataset.loadSongId || ''));
-                });
+                    const videoId = escapeHtml(record.videoId);
+                    return `<div class="music-history-item">`
+                        + `<input type="checkbox" data-history-song-id="${videoId}" aria-label="Select song">`
+                        + `<span class="music-history-item-text"><span class="music-history-item-title">${escapeHtml(title)}</span><span class="music-history-item-meta">${escapeHtml(artist)} - ${escapeHtml(record.sourceKind || 'known')} - ${escapeHtml(record.lastSeenAt || '')}</span></span>`
+                        + `<span class="music-history-item-listened">${played ? escapeHtml(this.describeListening(played)) : ''}</span>`
+                        + `<span class="music-history-item-actions"><button class="panel-action-btn" type="button" data-load-song-id="${videoId}">Load</button></span>`
+                        + `</div>`;
+                }).join('');
+                const moreHtml = allShown.length > shown.length
+                    ? `<div class="music-history-show-more"><button class="panel-action-btn" type="button" data-history-show-more="songs">Show more (${shown.length} of ${allShown.length})</button></div>`
+                    : '';
+                host.innerHTML = `${rowsHtml}${moreHtml}`;
             },
 
             renderSearchCacheHistory(searches) {
                 const host = document.getElementById('musicSearchCacheList');
                 if (!host) return;
-                host.innerHTML = '';
                 if (!searches.length) {
                     host.innerHTML = '<div class="music-history-empty">No YouTube search cache yet.</div>';
                     return;
                 }
-                searches.forEach(record => {
-                    const item = document.createElement('div');
-                    item.className = 'music-history-item';
-                    item.innerHTML = `
-                        <span class="music-history-item-text"><span class="music-history-item-title">${escapeHtml(record.query || record.queryKey)}</span><span class="music-history-item-meta">${record.resultCount || 0} results - ${escapeHtml(record.source || 'cache')} - ${escapeHtml(record.updatedAt || '')}</span></span>
-                        <span class="music-history-item-actions">
-                            <button class="panel-action-btn" type="button" data-use-cache-query="${escapeHtml(record.query || '')}">Use First</button>
-                            <button class="panel-action-btn" type="button" data-refresh-cache-query="${escapeHtml(record.query || '')}">Refresh</button>
-                        </span>`;
-                    host.appendChild(item);
-                });
-                host.querySelectorAll('[data-use-cache-query]').forEach(btn => {
-                    btn.addEventListener('click', event => this.loadCachedSearchFirstResult(/** @type {HTMLElement} */ (event.currentTarget).dataset.useCacheQuery || ''));
-                });
-                host.querySelectorAll('[data-refresh-cache-query]').forEach(btn => {
-                    btn.addEventListener('click', event => this.refreshCachedSearchQuery(/** @type {HTMLElement} */ (event.currentTarget).dataset.refreshCacheQuery || ''));
-                });
+                const limit = this.historyVisibleLimits?.searches || HISTORY_RENDER_BATCH;
+                const shown = searches.slice(0, limit);
+                const rowsHtml = shown.map(record => {
+                    const query = escapeHtml(record.query || '');
+                    return `<div class="music-history-item">`
+                        + `<span class="music-history-item-text"><span class="music-history-item-title">${escapeHtml(record.query || record.queryKey)}</span><span class="music-history-item-meta">${record.resultCount || 0} results - ${escapeHtml(record.source || 'cache')} - ${escapeHtml(record.updatedAt || '')}</span></span>`
+                        + `<span class="music-history-item-actions"><button class="panel-action-btn" type="button" data-use-cache-query="${query}">Use First</button><button class="panel-action-btn" type="button" data-refresh-cache-query="${query}">Refresh</button></span>`
+                        + `</div>`;
+                }).join('');
+                const moreHtml = searches.length > shown.length
+                    ? `<div class="music-history-show-more"><button class="panel-action-btn" type="button" data-history-show-more="searches">Show more (${shown.length} of ${searches.length})</button></div>`
+                    : '';
+                host.innerHTML = `${rowsHtml}${moreHtml}`;
             },
 
             selectedLookupIds() {

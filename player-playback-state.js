@@ -32,6 +32,8 @@ class PlaybackState {
         this.activeVideoStarted = false;
         /** @type {number} Keep-alive pause count at YouTube's latest buffering/playing report */
         this.keepAlivePausesAtStart = 0;
+        /** @type {number} Keep-alive pause count when the current hidden period started */
+        this.keepAlivePausesAtHide = 0;
         /** @type {number | null} Item id currently designated as current/playing */
         this.currentPlayingId = null;
         /** @type {number} Cursor into the playlist array (-1 = none) */
@@ -97,11 +99,19 @@ class PlaybackState {
     markActiveVideoStarted(keepAlivePauses) {
         this.activeVideoStarted = true;
         this.keepAlivePausesAtStart = keepAlivePauses;
+        this.keepAlivePausesAtHide = keepAlivePauses;
     }
 
-    /** The page was just hidden; this hidden period has its own continuation. */
-    startHiddenPeriod() {
+    /**
+     * The page was just hidden; this hidden period has its own continuation
+     * and only keep-alive interruptions during this hidden period decline it.
+     * @param {number} [keepAlivePauses]
+     */
+    startHiddenPeriod(keepAlivePauses) {
         this.backgroundContinuationUsed = false;
+        if (typeof keepAlivePauses === 'number' && Number.isFinite(keepAlivePauses)) {
+            this.keepAlivePausesAtHide = keepAlivePauses;
+        }
     }
 
     /** The active video is being reloaded in place; it has to start again. */
@@ -262,6 +272,7 @@ class PlaybackState {
         this.activeVideoId = '';
         this.activeVideoStarted = false;
         this.keepAlivePausesAtStart = 0;
+        this.keepAlivePausesAtHide = 0;
         this.currentPlayingId = null;
         this.currentPlaylistIndex = -1;
         this.suppressAutoAdvanceUntil = 0;

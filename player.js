@@ -3,6 +3,8 @@
 // onto it (see PlayerController in types/player.d.ts for the full surface).
 
 const PLAYER_STARTUP_BUDGET_MS = 1000;
+const MAX_LIVE_LOG_DOM_LINES = 300;
+const MAX_LOG_DOM_LINE_CHARS = 4000;
 
 const PlayerStartup = (function () {
     'use strict';
@@ -145,6 +147,8 @@ class PlayerController {
         this.historicalLogsLoaded = false;
         /** @type {boolean} Earlier-session log read currently in flight */
         this.historicalLogsLoading = false;
+        /** @type {HTMLDivElement[]} Bounded live DOM log nodes shown in #logContent */
+        this.liveLogNodes = [];
         // The single authoritative location for all playback state: status,
         // the reused YouTube player handle and its readiness, the active/
         // current item, the playlist cursor, and playback intents all live
@@ -299,12 +303,17 @@ class PlayerController {
             endInitialization();
 
             const report = await PlayerStartup.finish();
+            const startupMem = /** @type {Performance & { memory?: { usedJSHeapSize: number } }} */ (performance).memory;
             window.Telemetry?.record('player.startup', {
                 readyAtMs: report.readyAtMs,
                 budgetMs: report.budgetMs,
                 withinBudget: report.withinBudget,
                 playlistCount: this.playlist.length,
-                favoritesCount: Object.keys(this.favorites).length
+                favoritesCount: Object.keys(this.favorites).length,
+                domNodes: document.getElementsByTagName('*').length,
+                usedJsHeapMb: startupMem && Number.isFinite(startupMem.usedJSHeapSize)
+                    ? Math.round(startupMem.usedJSHeapSize / 104857.6) / 10
+                    : null
             });
             const phaseSummary = report.phases
                 .filter(phase => phase.name !== 'application initialization')
@@ -367,20 +376,31 @@ class PlayerController {
             minute: '2-digit',
             second: '2-digit'
         });
+        const fullText = String(text);
+        const displayText = fullText.length > MAX_LOG_DOM_LINE_CHARS
+            ? `${fullText.slice(0, MAX_LOG_DOM_LINE_CHARS)} ... [truncated]`
+            : fullText;
 
         const line = document.createElement('div');
         line.className = `log-line log-${type}`;
-        line.textContent = `[${timestamp}] ${label}: ${text}`;
+        line.textContent = `[${timestamp}] ${label}: ${displayText}`;
 
         logContent.appendChild(line);
-        logContent.scrollTop = logContent.scrollHeight;
+        this.liveLogNodes.push(line);
+        while (this.liveLogNodes.length > MAX_LIVE_LOG_DOM_LINES) {
+            this.liveLogNodes.shift()?.remove();
+        }
+        const logContainer = document.getElementById('logContainer');
+        if (!document.hidden && logContainer && !logContainer.classList.contains('collapsed')) {
+            logContent.scrollTop = logContent.scrollHeight;
+        }
 
         if (window.PlayerHistoryDB) {
             window.PlayerHistoryDB.recordLog({
                 type,
                 label,
-                text: String(text),
-                line: line.textContent || ''
+                text: fullText,
+                line: `[${timestamp}] ${label}: ${fullText}`
             });
         }
     }
@@ -484,6 +504,7 @@ class PlayerController {
         if (logContent) {
             logContent.innerHTML = '';
         }
+        this.liveLogNodes = [];
     }
 
     selectAllLog() {
@@ -1294,6 +1315,8 @@ class PlayerController {
         });
         if (effective === 'tools') {
             void this.refreshMusicHistoryPanel();
+        } else {
+            this.releaseMusicHistoryPanel?.();
         }
     }
 

@@ -1653,6 +1653,226 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
         report.check(`player imported songs migrate to IndexedDB (idb: ${songLibraryMigration.inIdb}, blob empty: ${songLibraryMigration.blobEmpty})`,
             songLibraryMigration.inIdb && songLibraryMigration.blobEmpty && songLibraryMigration.inMemory);
 
+        const memoryRetentionChecks = await tab.evaluate(async () => {
+            const run = Date.now();
+            const count = 20;
+            for (let i = 0; i < count; i++) {
+                const videoId = `mem-lru-${run}-${i}`;
+                await PlayerHistoryDB.putLyricState({
+                    videoId,
+                    status: 'found',
+                    checkedAt: Date.now(),
+                    searchVersion: 3,
+                    lyricOffsetSeconds: i === 3 ? 1.5 : (i === 7 ? -0.5 : 0),
+                    lyrics: {
+                        provider: 'LRCLIB',
+                        trackName: `Memory Song ${i}`,
+                        artistName: 'Memory Artist',
+                        albumName: 'Memory Album',
+                        duration: 180,
+                        instrumental: false,
+                        plainLyrics: `line ${i}`,
+                        syncedLyrics: `[00:05.00]line ${i}`,
+                        syncedLines: [{ time: 5, text: `line ${i}` }]
+                    }
+                });
+            }
+
+            const harness = {
+                playlist: [],
+                favorites: {},
+                settings: {
+                    showSongNotes: false,
+                    playlistTimedOnly: true,
+                    playlistFavoritesOnly: false,
+                    lyricsOnNowPlaying: false,
+                    songDisplayMode: 'identity',
+                    songReportIntervalSeconds: 8
+                },
+                playlistFilterQuery: '',
+                youtubeAlternateResults: new Map(),
+                lyricsLookupCache: new Map(),
+                lyricsFetchQueue: [],
+                lyricsFetchActive: 0,
+                lyricsLookupsInFlight: new Map(),
+                currentLyricsItemId: null,
+                currentLyricsLineIndex: -1,
+                currentPlayingId: null,
+                lyricsPanelVisible: true,
+                lyricsPanelDismissed: false,
+                nowPlayingShowsText: false,
+                isFavorite() { return false; },
+                truncateForStatus(value) { return String(value || ''); },
+                addMessage() {},
+                updateStatus() {},
+                persistPlaylist() {},
+                updatePlaylistLabel() {},
+                saveSettings() {},
+                setWorkspaceView() {}
+            };
+            PlayerPlaylist.install(harness);
+            PlayerSongReport.install(harness);
+            PlayerLyrics.install(harness);
+            const body = document.getElementById('playlistBody');
+            body.innerHTML = '';
+
+            let providerCalls = 0;
+            harness.lookupLyrics = async () => {
+                providerCalls++;
+                return null;
+            };
+
+            const items = Array.from({ length: count }, (_, i) => PlayerSongs.createPlaylistItem({
+                videoId: `mem-lru-${run}-${i}`,
+                name: `Memory Song ${i}`,
+                artist: 'Memory Artist',
+                duration: '3:00',
+                durationSeconds: 180,
+                searchTerm: `Memory Artist Memory Song ${i}`
+            }, { sourceKind: 'favorite', sourceLabel: 'LRU test' }));
+
+            harness.appendPlaylistItems(items);
+            for (let tick = 0; tick < 200; tick++) {
+                if (harness.lyricsFetchActive === 0
+                    && harness.lyricsFetchQueue.length === 0
+                    && harness.lyricsLookupsInFlight.size === 0
+                    && harness.playlist.every(item => item.lyricsStatus === 'ready')) {
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+
+            const retainedCount = harness.playlist.filter(item => !!item.lyricsData).length;
+            const allTimedKind = harness.playlist.every(item =>
+                item.lyricsStatus === 'ready'
+                && item.lyricsKind === 'timed'
+                && harness.itemHasTimedLyrics(item)
+                && harness.lyricsRowMarker(item).label === '\u2713');
+            const timedFilterShown = Array.from(body.querySelectorAll('.playlist-row'))
+                .filter(row => !/** @type {HTMLElement} */ (row).hidden).length;
+
+            // Activate the evicted first song: re-hydrates from IndexedDB
+            // with zero network and without flashing 'loading'.
+            const evictedItem = harness.playlist[0];
+            const wasEvicted = evictedItem.lyricsData === null;
+            let sawLoading = false;
+            const origRender = harness.renderLyricsStateForItem.bind(harness);
+            harness.renderLyricsStateForItem = (target) => {
+                if (target === evictedItem && target.lyricsStatus === 'loading') sawLoading = true;
+                return origRender(target);
+            };
+            await harness.showLyricsForItem(evictedItem);
+            const rehydrated = !!evictedItem.lyricsData
+                && evictedItem.lyricsData.syncedLines[0]?.text === 'line 0'
+                && (document.getElementById('lyricsContent')?.textContent || '').includes('line 0');
+
+            // Search cache bounds at 30 entries.
+            const realFetch = window.fetch.bind(window);
+            window.fetch = async (url, ...rest) => {
+                if (String(url).includes('lyrics=search')) {
+                    return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+                }
+                return realFetch(url, ...rest);
+            };
+            try {
+                for (let k = 0; k < 40; k++) {
+                    await harness.searchLyricsProvider(`Cache Song ${k}`, 'Cache Artist');
+                }
+            } finally {
+                window.fetch = realFetch;
+            }
+            const cacheBounded = harness.lyricsLookupCache.size === 30
+                && !harness.lyricsLookupCache.has('cache artist|cache song 0')
+                && harness.lyricsLookupCache.has('cache artist|cache song 39');
+
+            // Cursor offset reader returns non-zero finite offsets only.
+            const offsets = await PlayerHistoryDB.listLyricOffsets();
+            const offsetsCorrect = offsets[`mem-lru-${run}-3`] === 1.5
+                && offsets[`mem-lru-${run}-7`] === -0.5
+                && !Object.hasOwn(offsets, `mem-lru-${run}-0`);
+
+            body.innerHTML = '';
+            harness.setLyricsPanelVisible(false);
+
+            // Real controller: Tools tab history release + #logContent 300-line DOM cap.
+            const c = window.musicController;
+            await new Promise(resolve => {
+                PlayerHistoryDB.recordSong({
+                    videoId: `hist-release-${run}`,
+                    name: 'Tools Release Song',
+                    artist: 'History Artist',
+                    title: 'Tools Release Song',
+                    channelTitle: 'History Artist',
+                    duration: '2:10',
+                    durationSeconds: 130,
+                    searchTerm: 'Tools Release'
+                }, 'search');
+                setTimeout(resolve, 60);
+            });
+            c.setWorkspaceView('tools');
+            for (let i = 0; i < 100; i++) {
+                if ((c.musicHistorySongs?.length || 0) > 0 && document.getElementById('musicKnownSongsList')?.children.length) break;
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            const toolsLoadedCount = c.musicHistorySongs?.length || 0;
+            const toolsDomCount = document.getElementById('musicKnownSongsList')?.children.length || 0;
+            c.setWorkspaceView('queue');
+            const releasedState = (c.musicHistorySongs?.length || 0) === 0
+                && (c.musicHistoryLookups?.length || 0) === 0
+                && (c.musicHistorySearches?.length || 0) === 0
+                && (c.musicHistoryListening?.size || 0) === 0
+                && (document.getElementById('musicKnownSongsList')?.children.length || 0) === 0
+                && (document.getElementById('musicLookupHistoryList')?.children.length || 0) === 0
+                && (document.getElementById('musicSearchCacheList')?.children.length || 0) === 0;
+
+            const logTag = `MemCap-${run}`;
+            for (let i = 0; i < 340; i++) {
+                c.addMessage('claude', logTag, `entry-${i}`);
+            }
+            const liveDomNodes = document.querySelectorAll('#logContent .log-line:not(.log-history):not(.log-history-divider)');
+            const liveDomCount = liveDomNodes.length;
+            const newestVisible = Array.from(liveDomNodes).at(-1)?.textContent?.includes('entry-339') || false;
+            await new Promise(resolve => setTimeout(resolve, 120));
+            const storedLogCount = (await PlayerHistoryDB.listStoredLogs())
+                .filter(entry => entry.label === logTag).length;
+
+            return {
+                retainedCount,
+                allTimedKind,
+                timedFilterShown,
+                wasEvicted,
+                rehydrated,
+                sawLoading,
+                providerCalls,
+                cacheBounded,
+                offsetsCorrect,
+                toolsLoadedCount,
+                toolsDomCount,
+                releasedState,
+                liveDomCount,
+                newestVisible,
+                storedLogCount
+            };
+        });
+        report.check(`lyric retention stays bounded while keeping chips/filter timed and re-hydrating cleanly (retained ${memoryRetentionChecks.retainedCount}/20)`,
+            memoryRetentionChecks.retainedCount === 12
+            && memoryRetentionChecks.allTimedKind
+            && memoryRetentionChecks.timedFilterShown === 20
+            && memoryRetentionChecks.wasEvicted
+            && memoryRetentionChecks.rehydrated
+            && !memoryRetentionChecks.sawLoading
+            && memoryRetentionChecks.providerCalls === 0);
+        report.check('lyricsLookupCache bounds at 30 entries and cursor listLyricOffsets reads only non-zero offsets',
+            memoryRetentionChecks.cacheBounded && memoryRetentionChecks.offsetsCorrect);
+        report.check(`Tools History populates on open (${memoryRetentionChecks.toolsLoadedCount}/${memoryRetentionChecks.toolsDomCount}) and releases DOM/arrays on leave`,
+            memoryRetentionChecks.toolsLoadedCount > 0
+            && memoryRetentionChecks.toolsDomCount > 0
+            && memoryRetentionChecks.releasedState);
+        report.check(`log panel caps live DOM at ${memoryRetentionChecks.liveDomCount} lines while IndexedDB retains ${memoryRetentionChecks.storedLogCount}`,
+            memoryRetentionChecks.liveDomCount === 300
+            && memoryRetentionChecks.newestVisible
+            && memoryRetentionChecks.storedLogCount === 340);
+
         // Media Session treats lyric/report changes as scalar updates on one
         // installed metadata object. Position advances independently and is
         // never cleared or rewritten by a line transition.

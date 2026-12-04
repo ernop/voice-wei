@@ -205,7 +205,19 @@ const PlayerLifecycle = (function () {
                 mediaSession: playback.mediaSessionState,
                 keepAlive: playback.keepAlive,
                 videoId: playback.videoId || '',
+                positionSeconds: playback.positionSeconds !== null
+                    ? Math.round(playback.positionSeconds * 10) / 10
+                    : null,
+                usedJsHeapMb: breadcrumb.memory.usedJsHeapMb,
+                heapLimitMb: breadcrumb.memory.heapLimitMb,
+                deviceMemoryGb: breadcrumb.memory.deviceMemoryGb,
+                domNodes: document.getElementsByTagName('*').length,
+                playlistCount: controller?.playlist?.length || 0,
+                discarded: breadcrumb.discarded,
+                orderlyExit: breadcrumb.orderlyExit,
                 ...detail
+            }, {
+                immediate: event === 'session-start' || event === 'background-continuation'
             });
         }
         if (report && !options.silent) report(text);

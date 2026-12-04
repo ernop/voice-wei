@@ -88,10 +88,18 @@ finish. On the next load the session-start line includes:
 - `document.wasDiscarded` support/value and navigation type;
 - the prior event, visibility, orderly-pagehide marker, application transport
   state, YouTube state, video id, and sampled position;
-- browser version, network connection, device-memory class, and JavaScript
-  heap figures when Chrome exposes them; and
+- browser version, network connection, device-memory class, JavaScript
+  heap figures (`usedJsHeapMb`, `heapLimitMb`), live DOM node count (`domNodes`),
+  and playlist size (`playlistCount`) when exposed; and
 - current application, YouTube, Media Session, and silent keep-alive states
   (a paused keep-alive under a playing claim is audio-focus loss).
+
+Every lifecycle transition except `heartbeat` also forwards those memory,
+DOM, discard, and playback fields into `Telemetry` (`player.lifecycle.<event>`),
+with immediate uploads on `session-start` and `background-continuation`;
+`telemetry.js` defers its `visibilitychange -> hidden` beacon flush by one
+microtask so synchronous `visibilitychange` lifecycle records ship in the same
+beacon.
 
 A 15-second heartbeat refreshes the breadcrumb silently (no Log line) while
 a track is playing or paused. After an unannounced renderer kill, the gap
@@ -123,36 +131,41 @@ YouTube's `<video>` fired `pause` 35 ms after `visibilitychange` with no script
 call before it, and YouTube reported PAUSED 0.3 s later, while the keep-alive
 and Chrome's Android media session kept playing.
 
-When YouTube reports PAUSED, `continueAfterBrowserPause()` (player-playlist.js)
-loads the same video again at the paused position (`loadVideoById(id,
-position)`); YouTube gives the `<video>` a new source, which is a new media
-player created while hidden. It does so only when all of these hold:
+The single reused `#active-youtube-player` is mounted in `#youtubePlayerHost` directly
+under `<main>` outside `#lyricsWorkspace` so switching mobile tabs (`Playlist`,
+`Lyrics & Song`, `Library & Tools`) never puts a `display: none` ancestor around
+the YouTube iframe. When YouTube reports PAUSED, `continueAfterBrowserPause()`
+(`player-playlist.js`) loads the same video again at the paused position
+(`loadVideoById(id, position)`); YouTube gives the `<video>` a new source, which
+is a new media player created while hidden. It does so only when all of these hold:
 
 - the app's status is playing, so nobody asked for the pause;
 - YouTube reported buffering or playing for the active video since that video
   was requested, because a load over a playing video reports PAUSED for the
   replaced video first;
 - the page is hidden;
-- the keep-alive is playing and has fired no `pause` since YouTube's latest
-  buffering/playing report. Only `clearTrack()` pauses it from a page, so a
-  pause means the OS took audio focus (a call, another app playing), and that
-  pause stands even when a lyric push re-armed the loop afterwards;
+- the keep-alive is playing and has fired no `pause` since the current hidden
+  period started (`PlaybackState.startHiddenPeriod(keepAlivePauseCount)` records
+  `keepAlivePausesAtHide`). Only `clearTrack()` pauses it from a page, so a
+  pause while hidden means the OS took audio focus (a call, another app
+  playing), and that pause stands even when a lyric push re-armed the loop
+  afterwards — while an unrelated earlier foreground pause while visible cannot
+  falsely block continuation on the next hide;
 - this hidden period has not continued yet, so a pause that keeps coming back
   cannot become a reload loop. Each hide costs at most one extra YouTube load.
 
-The measured cost on live v364 is 2.2 to 3.0 s of silence from the hide to
-the reloaded video playing (three runs), once per hide. Afterwards playback
-went on hidden in real time: 17 s in one run, and 180 s in another that
-crossed the song's end, where the auto-advance's new player played on
-without a Chrome pause and the page was never frozen (2026-10-12).
-YouTube reads time 0 for about 0.3 s of the reload, so
-`renderPlaybackPosition()` renders nothing until YouTube reports playing,
-paused, or ended, and the lock screen and car keep the last position and line.
-Every decision writes a Playback diagnostic line `event=background-continuation`
-with `outcome=reloaded`, or `outcome=declined,reason=...` (`keep-alive-paused`,
-`keep-alive-interrupted`, `keep-alive-disabled` under `?keepAlive=0`,
-`already-continued-this-hidden-period`). `tests/test-player-lifecycle.js`
-drives a YouTube stand-in with the measured state orders and time-0 window.
+While `document.visibilityState === 'hidden'`, `scheduleNextProgressRender()`
+sleeps up to 5 s or until `nextHiddenListeningDeadline()` (synced line changes,
+song-identity intro end, countdown integer ticks, and report deadlines) and
+continues pushing `MediaSessionCore` position/lyrics/reports while skipping
+seek-bar DOM mutations, now-playing row DOM writes, and forced-layout
+`applyActiveLyricsLine` / `scrollBy` calls. Returning to `visible` calls
+`resyncProgressClock()` immediately. Every decision writes a Playback diagnostic
+line `event=background-continuation` with `outcome=reloaded`, or
+`outcome=declined,reason=...` (`keep-alive-paused`, `keep-alive-interrupted`,
+`keep-alive-disabled` under `?keepAlive=0`,
+`already-continued-this-hidden-period`). `tests/test-player-lifecycle.js` drives
+a YouTube stand-in with the measured state orders and time-0 window.
 
 ### Server proxy boundary (URL import, lyrics search, YouTube listing)
 
@@ -1044,10 +1057,25 @@ design kept a fuzzy artist/title-keyed cache in localStorage with alias
 and miss maps; keying by videoId in IndexedDB replaced it, and the
 `PLAYER_LYRICS_CACHE` localStorage key is retired.)
 
-**Lyrics are never persisted per playlist item.** The persisted playlist
-carries Songs only; `lyricsData`/`lyricsStatus` are runtime state
-re-derived from `lyricStates`. (Persisting full lyrics per item is what
-exceeded the localStorage quota at ~100 songs.)
+**Lyrics are never persisted per playlist item, and runtime memory is bounded.**
+The persisted playlist carries Songs only; `lyricsData`/`lyricsKind`/`lyricsStatus`
+are runtime state re-derived from `lyricStates`. (Persisting full lyrics per
+item is what exceeded the localStorage quota at ~100 songs.) In RAM, playlist
+rows retain only lightweight status metadata (`lyricsStatus`, `lyricsKind`:
+`'none' | 'simple' | 'timed'`, `lyricOffsetSeconds`), while full parsed
+`lyricsData` (`plainLyrics`, `syncedLyrics`, `syncedLines`) is retained in an LRU
+window of at most 12 recent non-pinned videos (`MAX_RETAINED_LYRICS_VIDEOS`)
+plus the currently playing and currently viewed tracks; evicted items re-hydrate
+from IndexedDB on demand without provider traffic. Similarly,
+`lyricsLookupCache` (30 entries) and in-memory `songReports` (8 entries) are LRU
+bounded, `PlayerHistoryDB.listLyricOffsets()` streams only non-zero offsets via
+an IndexedDB cursor for library snapshots/sync, History & Cache lists in
+`Library & Tools` render via delegated listeners in batches of 100 and release
+DOM/arrays when switching away from `tools`, `.now-playing` uses a solid `#05100a`
+background (no continuous sticky `backdrop-filter`), `.playlist-row` uses
+`content-visibility: auto`, and `#logContent` bounds live DOM lines (`300`) and
+displayed line length (`4000` chars) while `PlayerHistoryDB` retains the full
+text and batches `enforceCap` checks every 25 writes.
 
 **Every interaction verifies against the store.** Adding a song (search,
 favorites, history, restore-at-load) queues its resolution; playing a

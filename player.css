@@ -67,10 +67,8 @@ body[data-page="music"] .header-lyric-line {
     gap: 6px;
     margin: -10px -10px 0;
     padding: 6px 10px 8px;
-    background: rgba(5, 16, 10, 0.97);
+    background: #05100a;
     border-bottom: 1px solid rgba(74, 222, 128, 0.35);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     text-align: left;
 }
 
@@ -1119,6 +1117,9 @@ body[data-page="music"] .header-lyric-line {
     border-bottom: 1px solid rgba(74, 222, 128, 0.16);
     cursor: pointer;
     white-space: nowrap;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 42px;
+    contain: layout style;
     transition: background 0.2s ease;
 }
 
@@ -1274,12 +1275,26 @@ body[data-page="music"] .header-lyric-line {
     border-color: rgba(248, 113, 113, 0.8);
 }
 
+.youtube-player-host {
+    position: fixed;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
 .youtube-player {
     width: 100%;
     margin-top: 10px;
     border-radius: var(--radius-group);
     overflow: hidden;
     display: none;
+}
+
+.music-history-show-more {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 4px;
 }
 
 /* ---------------- Lyrics card ---------------- */

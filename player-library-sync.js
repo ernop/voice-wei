@@ -904,19 +904,12 @@ const PlayerLibrarySync = (function () {
                 const listening = window.PlayerHistoryDB
                     ? await window.PlayerHistoryDB.listSongListening()
                     : [];
-                const lyricStates = window.PlayerHistoryDB
-                    ? await window.PlayerHistoryDB.listLyricStates()
-                    : [];
+                const lyricOffsets = window.PlayerHistoryDB
+                    ? await window.PlayerHistoryDB.listLyricOffsets()
+                    : {};
                 const songReports = window.PlayerHistoryDB
                     ? await window.PlayerHistoryDB.listSongReports()
                     : [];
-                /** @type {Record<string, number>} */
-                const lyricOffsets = {};
-                for (const state of lyricStates) {
-                    if (state && state.videoId && typeof state.lyricOffsetSeconds === 'number' && state.lyricOffsetSeconds !== 0) {
-                        lyricOffsets[state.videoId] = state.lyricOffsetSeconds;
-                    }
-                }
 
                 if (scope === 'playlist') {
                     const shown = this.playlist.filter(item => this.itemPassesPlaylistView(item));
@@ -1083,8 +1076,14 @@ const PlayerLibrarySync = (function () {
                     const reportList = Object.values(merged.songReports || {});
                     if (reportList.length > 0) {
                         await window.PlayerHistoryDB.mergeSongReports(reportList);
+                        const playingVideoId = this.playingPlaylistItem?.()?.videoId || '';
+                        const selectedVideoId = this.currentPlaylistItem?.()?.videoId || '';
                         for (const report of reportList) {
-                            this.songReports.set(report.videoId, report);
+                            if (this.songReports.has(report.videoId)
+                                || report.videoId === playingVideoId
+                                || report.videoId === selectedVideoId) {
+                                this.cacheSongReport(report.videoId, report);
+                            }
                         }
                         this.updateSongReportControls();
                     }

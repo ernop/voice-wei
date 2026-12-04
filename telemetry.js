@@ -413,8 +413,8 @@ const Telemetry = (function () {
         }
     }
 
-    /** @param {string} reason @param {boolean} [persisted] */
-    function handlePageHide(reason, persisted = false) {
+    /** @param {string} reason @param {boolean} [persisted] @param {boolean} [deferFlush] */
+    function handlePageHide(reason, persisted = false, deferFlush = false) {
         try {
             const now = performance.now();
             if (now - lastHideSentAt >= HIDE_DEBOUNCE_MS) {
@@ -425,7 +425,13 @@ const Telemetry = (function () {
                     persisted
                 });
             }
-            void flush({ useBeacon: true });
+            if (deferFlush) {
+                // Allow synchronous visibilitychange listeners to enqueue their
+                // transition events before the combined beacon flushes.
+                queueMicrotask(() => { void flush({ useBeacon: true }); });
+            } else {
+                void flush({ useBeacon: true });
+            }
         } catch (_err) {
             // Ignore.
         }
@@ -442,7 +448,7 @@ const Telemetry = (function () {
         document.addEventListener('change', handleDocumentChange, true);
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
-                handlePageHide('hidden', false);
+                handlePageHide('hidden', false, true);
             }
         });
         window.addEventListener('pagehide', event => {
