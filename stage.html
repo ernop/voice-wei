@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="paper">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <title>Stage - Voice-Wei</title>
+    <link rel="stylesheet" href="stage.css?v=400">
+</head>
+
+<body data-page="stage" data-lyric-heading="true" data-settings-button="true" data-theme="paper">
+    <div class="stage-shell">
+        <header id="siteHeader"></header>
+
+        <section class="omni-ribbon" aria-label="Search, AI, and stage controls">
+            <form id="omniForm" class="omni-form" novalidate>
+                <input id="omniInput" class="omni-input" type="text"
+                    placeholder="Song, artist, AI request, YouTube channel/playlist URL, or webpage..."
+                    autocomplete="off" aria-label="Search or command input">
+                <div class="omni-actions">
+                    <button id="omniSearchBtn" class="btn btn-primary" type="submit">Search</button>
+                    <button id="omniAskAiBtn" class="btn btn-cobalt" type="button">Ask AI</button>
+                    <span id="activeModelBadge" class="model-badge" title="Active AI model for Ask AI and Story">Claude</span>
+                </div>
+            </form>
+            <div class="utility-actions">
+                <button id="themeToggleBtn" class="btn btn-outline" type="button" aria-pressed="false">Night Stage</button>
+                <button id="stageOverlayBtn" class="btn btn-outline" type="button">Stage View</button>
+                <button id="toolsOpenBtn" class="btn btn-outline" type="button">Tools</button>
+            </div>
+        </section>
+
+        <div id="statusBanner" class="status-banner" role="status" aria-live="polite" hidden>
+            <span id="statusMessage" class="status-message"></span>
+            <div id="statusActions" class="status-actions"></div>
+            <button id="statusDismissBtn" class="btn btn-small btn-outline" type="button" aria-label="Dismiss message">Close</button>
+        </div>
+
+        <nav id="mobileDeskSwitcher" class="mobile-switcher" aria-label="Workspace view">
+            <button class="switch-tab active" type="button" data-mobile-pane="stage">Stage</button>
+            <button class="switch-tab" type="button" data-mobile-pane="queue">Queue</button>
+            <button class="switch-tab" type="button" data-mobile-pane="vault">Vault</button>
+            <button id="mobileBrowseTabBtn" class="switch-tab" type="button" data-mobile-pane="browse">Browse</button>
+        </nav>
+
+        <main id="studioGrid" class="studio-grid">
+            <!-- LEFT ZONE: THE STAGE -->
+            <section id="stagePane" class="pane stage-pane active-mobile" aria-label="Now playing stage">
+                <header class="track-masthead">
+                    <div class="track-identity">
+                        <div class="track-kicker-row">
+                            <span id="trackSourceTag" class="badge badge-ink">Ready</span>
+                            <span id="trackMetaLine" class="track-meta">Select a track or search above</span>
+                        </div>
+                        <h2 id="trackHeading" class="track-heading">Stage Ready</h2>
+                    </div>
+                    <div class="track-toolbar">
+                        <button id="stageStarBtn" class="btn btn-icon btn-star" type="button" aria-pressed="false" aria-label="Favorite track" disabled>&#9734;</button>
+                        <button id="shareLinkBtn" class="btn btn-small btn-outline" type="button" disabled>Share</button>
+                        <button id="toggleVideoBtn" class="btn btn-small btn-outline" type="button" aria-pressed="true">Video</button>
+                        <button id="researchStoryBtn" class="btn btn-small btn-emerald" type="button" disabled>Story</button>
+                    </div>
+                </header>
+
+                <div class="stage-center">
+                    <div id="ytMonitorWrap" class="yt-monitor-wrap">
+                        <div class="yt-monitor-frame">
+                            <div id="ytPlayerMount"></div>
+                        </div>
+                    </div>
+
+                    <section class="lyric-stage-card" aria-label="Synchronized lyrics stage">
+                        <div class="lyric-card-bar">
+                            <div class="segmented" role="group" aria-label="Lyrics display mode">
+                                <button id="modePrompterBtn" class="seg-btn active" type="button">Prompter</button>
+                                <button id="modeSheetBtn" class="seg-btn" type="button">Full Sheet</button>
+                            </div>
+                            <span id="lyricsSourceBadge" class="badge badge-outline">No Lyrics</span>
+                            <div class="sync-controls" aria-label="Lyrics timing adjustment">
+                                <button class="btn btn-tiny btn-outline" type="button" data-offset-delta="-0.5">-0.5s</button>
+                                <button class="btn btn-tiny btn-outline" type="button" data-offset-delta="-0.2">-0.2s</button>
+                                <span id="offsetBadge" class="mono-pill">+0.0s</span>
+                                <button class="btn btn-tiny btn-outline" type="button" data-offset-delta="0.2">+0.2s</button>
+                                <button class="btn btn-tiny btn-outline" type="button" data-offset-delta="0.5">+0.5s</button>
+                                <button id="offsetResetBtn" class="btn btn-tiny btn-outline" type="button">0</button>
+                                <button id="refetchLyricsBtn" class="btn btn-tiny btn-outline" type="button" disabled>Refetch</button>
+                            </div>
+                        </div>
+
+                        <div id="lyricPrompterView" class="lyric-prompter">
+                            <div id="prompterCountdown" class="prompter-countdown" hidden></div>
+                            <div id="prompterPrev" class="prompter-prev"></div>
+                            <div id="prompterCurrent" class="prompter-current">Search for any song, paste a YouTube channel or playlist link, or open Vault to start listening.</div>
+                            <div id="prompterNext1" class="prompter-next"></div>
+                            <div id="prompterNext2" class="prompter-next"></div>
+                        </div>
+
+                        <div id="lyricSheetView" class="lyric-sheet" hidden></div>
+                    </section>
+                </div>
+
+                <section class="story-rail" aria-label="Song story accompaniment">
+                    <div class="story-rail-head">
+                        <span class="badge badge-ink">Story Rail</span>
+                        <div class="story-rail-controls">
+                            <button id="carLine2ToggleBtn" class="btn btn-tiny btn-outline" type="button">Car Line 2: Song Info</button>
+                            <button id="toggleFullStoryBtn" class="btn btn-tiny btn-outline" type="button" disabled>Read Story</button>
+                        </div>
+                    </div>
+                    <p id="storyTickerText" class="story-ticker-text">Generate a Song Story report for line-anchored facts and car notes.</p>
+                    <div id="fullStorySheet" class="full-story-sheet" hidden></div>
+                </section>
+            </section>
+
+            <!-- RIGHT ZONE: THE DESK -->
+            <section id="deskPane" class="pane desk-pane" aria-label="Queue, vault, and browser">
+                <header class="desk-tabs-header">
+                    <button id="tabQueueBtn" class="desk-tab active" type="button" data-desk-tab="queue">Queue (<span id="queueCountLabel">0</span>)</button>
+                    <button id="tabVaultBtn" class="desk-tab" type="button" data-desk-tab="vault">Vault (<span id="vaultCountLabel">0</span>)</button>
+                    <button id="tabBrowseBtn" class="desk-tab" type="button" data-desk-tab="browse">Browse</button>
+                </header>
+
+                <!-- QUEUE VIEW -->
+                <div id="queueView" class="desk-panel active">
+                    <div class="desk-toolbar">
+                        <input id="queueFilterInput" class="desk-search" type="search" placeholder="Filter queue..." aria-label="Filter queue">
+                        <div class="chip-row">
+                            <button id="queueFavFilterBtn" class="chip-btn" type="button" aria-pressed="false">&#9733; Favs</button>
+                            <button id="queueTimedFilterBtn" class="chip-btn" type="button" aria-pressed="false">Timed</button>
+                        </div>
+                        <div class="chip-row">
+                            <button class="chip-btn active" type="button" data-queue-sort="manual">Order</button>
+                            <button class="chip-btn" type="button" data-queue-sort="most-played">Most played</button>
+                            <button class="chip-btn" type="button" data-queue-sort="title">Title</button>
+                            <button class="chip-btn" type="button" data-queue-sort="artist">Artist</button>
+                        </div>
+                        <div class="chip-row">
+                            <button id="randomizeQueueBtn" class="btn btn-tiny btn-outline" type="button">Randomize</button>
+                            <button id="dropUnstarredBtn" class="btn btn-tiny btn-outline" type="button">Drop Unstarred</button>
+                            <button id="clearQueueBtn" class="btn btn-tiny btn-outline" type="button">Clear</button>
+                        </div>
+                    </div>
+                    <div id="queueList" class="track-list" role="list"></div>
+                </div>
+
+                <!-- VAULT VIEW -->
+                <div id="vaultView" class="desk-panel" hidden>
+                    <div class="desk-toolbar">
+                        <input id="vaultFilterInput" class="desk-search" type="search" placeholder="Filter known tracks..." aria-label="Filter vault">
+                        <div class="chip-row">
+                            <button class="chip-btn active" type="button" data-vault-filter="all">All</button>
+                            <button class="chip-btn" type="button" data-vault-filter="starred">&#9733; Favorites</button>
+                            <button class="chip-btn" type="button" data-vault-filter="timed">Timed</button>
+                            <button class="chip-btn" type="button" data-vault-filter="story">Story</button>
+                        </div>
+                        <div class="chip-row">
+                            <button class="chip-btn active" type="button" data-vault-sort="most-played">Most played</button>
+                            <button class="chip-btn" type="button" data-vault-sort="recent">Recent</button>
+                            <button class="chip-btn" type="button" data-vault-sort="title">Title</button>
+                        </div>
+                        <div class="chip-row">
+                            <button id="vaultPlayFilteredBtn" class="btn btn-tiny btn-primary" type="button">Play Filtered</button>
+                            <button id="vaultAddFilteredBtn" class="btn btn-tiny btn-outline" type="button">Add Filtered</button>
+                            <button id="vaultLoadFavsBtn" class="btn btn-tiny btn-amber" type="button">Load Favs</button>
+                            <button id="vaultImportClassicBtn" class="btn btn-tiny btn-outline" type="button">Import Classic Favs</button>
+                        </div>
+                    </div>
+                    <div id="vaultList" class="track-list" role="list"></div>
+                </div>
+
+                <!-- BROWSE VIEW (YouTube Channel/Playlist + Search Candidates + AI Note) -->
+                <div id="browseView" class="desk-panel" hidden>
+                    <div id="browseContent" class="browse-content">
+                        <div class="empty-note">Paste a YouTube channel or playlist link, search a song to inspect alternate videos, or Ask AI to populate this panel.</div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- PINNED TACTILE BOTTOM TRANSPORT CONSOLE -->
+        <footer id="transportDeck" class="transport-deck" aria-label="Playback transport">
+            <div class="scrubber-row">
+                <span id="timeElapsedLabel" class="mono-clock">0:00</span>
+                <div id="seekBar" class="seek-bar" role="slider" tabindex="0" aria-label="Playback position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div id="seekFirstLyricMark" class="seek-lyric-mark" title="First sung lyric" hidden></div>
+                    <div id="seekFill" class="seek-fill"></div>
+                </div>
+                <span id="timeTotalLabel" class="mono-clock">0:00</span>
+            </div>
+            <div class="transport-main-row">
+                <div class="deck-now">
+                    <button id="deckStarBtn" class="btn btn-icon btn-star" type="button" aria-pressed="false" aria-label="Favorite active song" disabled>&#9734;</button>
+                    <div class="deck-titles">
+                        <div id="deckTitle" class="deck-title">Nothing queued</div>
+                        <div id="deckSubtitle" class="deck-subtitle">Voice-Wei Stage</div>
+                    </div>
+                </div>
+                <div class="deck-buttons">
+                    <button id="prevBtn" class="btn btn-transport" type="button" aria-label="Previous track">Prev</button>
+                    <button id="playPauseBtn" class="btn btn-transport btn-play" type="button" aria-label="Play or pause">Play</button>
+                    <button id="nextBtn" class="btn btn-transport" type="button" aria-label="Next track">Next</button>
+                    <button id="shuffleBtn" class="btn btn-transport btn-toggle" type="button" aria-pressed="false">Shuffle</button>
+                </div>
+                <div class="deck-seeks">
+                    <button class="btn btn-tiny btn-outline" type="button" data-seek-delta="-30">-30s</button>
+                    <button class="btn btn-tiny btn-outline" type="button" data-seek-delta="-5">-5s</button>
+                    <button id="jumpFirstLyricBtn" class="btn btn-tiny btn-cobalt" type="button" disabled>1st Lyric</button>
+                    <button class="btn btn-tiny btn-outline" type="button" data-seek-delta="5">+5s</button>
+                    <button class="btn btn-tiny btn-outline" type="button" data-seek-delta="30">+30s</button>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- FULLSCREEN CAR / STAGE OVERLAY -->
+    <section id="stageOverlay" class="stage-overlay" aria-label="Fullscreen stage teleprompter" hidden>
+        <header class="overlay-top">
+            <div>
+                <h2 id="overlaySongTitle" class="overlay-song-title">Stage</h2>
+                <div id="overlaySongSub" class="overlay-song-sub"></div>
+            </div>
+            <div class="overlay-top-actions">
+                <button id="overlayThemeBtn" class="btn btn-small btn-outline" type="button">Night Stage</button>
+                <button id="overlayCloseBtn" class="btn btn-small btn-primary" type="button">Exit Stage</button>
+            </div>
+        </header>
+        <div class="overlay-body">
+            <div id="overlayCountdown" class="overlay-countdown" hidden></div>
+            <div id="overlayPrev" class="overlay-prev"></div>
+            <div id="overlayCurrent" class="overlay-current">Ready</div>
+            <div id="overlayNext" class="overlay-next"></div>
+            <div id="overlayStoryBar" class="overlay-story-bar" hidden></div>
+        </div>
+        <footer class="overlay-controls">
+            <button id="overlayStarBtn" class="btn btn-transport btn-star" type="button" aria-pressed="false">&#9734;</button>
+            <button id="overlayPrevBtn" class="btn btn-transport" type="button">Prev</button>
+            <button id="overlayPlayBtn" class="btn btn-transport btn-play" type="button">Play</button>
+            <button id="overlayNextBtn" class="btn btn-transport" type="button">Next</button>
+            <button id="overlayShuffleBtn" class="btn btn-transport btn-toggle" type="button" aria-pressed="false">Shuffle</button>
+            <button id="overlayFirstLyricBtn" class="btn btn-transport btn-cobalt" type="button" disabled>1st Lyric</button>
+        </footer>
+    </section>
+
+    <!-- SLIDE-OVER TOOLS DRAWER (API Keys, Library I/O, Sync, Car Options, Log) -->
+    <aside id="toolsDrawer" class="tools-drawer" aria-label="Stage tools and settings" hidden>
+        <div class="tools-header">
+            <h2>Stage Tools &amp; Setup</h2>
+            <button id="toolsCloseBtn" class="btn btn-small btn-outline" type="button">Close</button>
+        </div>
+        <div class="tools-body">
+            <section class="tools-section">
+                <h3>AI Provider &amp; Keys (Ask AI, Song Story, Page Links)</h3>
+                <div class="chip-row" id="aiProviderPills">
+                    <button class="chip-btn active" type="button" data-provider="claude">Claude</button>
+                    <button class="chip-btn" type="button" data-provider="openai">OpenAI</button>
+                    <button class="chip-btn" type="button" data-provider="gemini">Gemini</button>
+                </div>
+                <div class="chip-row" id="aiModelPills"></div>
+                <div class="key-grid">
+                    <label class="field-label">Claude Key
+                        <input id="claudeKeyInput" class="tool-input" type="password" autocomplete="off" placeholder="sk-ant-...">
+                    </label>
+                    <label class="field-label">OpenAI Key
+                        <input id="openaiKeyInput" class="tool-input" type="password" autocomplete="off" placeholder="sk-...">
+                    </label>
+                    <label class="field-label">Gemini Key
+                        <input id="geminiKeyInput" class="tool-input" type="password" autocomplete="off" placeholder="AIza...">
+                    </label>
+                    <button id="saveApiKeysBtn" class="btn btn-small btn-primary" type="button">Save Keys</button>
+                </div>
+            </section>
+
+            <section class="tools-section">
+                <h3>Playback &amp; Display</h3>
+                <div class="chip-row">
+                    <button id="toolsCarLine2Btn" class="chip-btn" type="button">Car Line 2: Song Info</button>
+                    <button id="toolsVoiceFeedbackBtn" class="chip-btn" type="button" aria-pressed="false">Read-Aloud Feedback: Off</button>
+                </div>
+            </section>
+
+            <section class="tools-section">
+                <h3>Portable Library &amp; Classic Bridge</h3>
+                <div class="chip-row">
+                    <button id="exportFavsBtn" class="btn btn-small btn-outline" type="button">Export Favs JSON</button>
+                    <button id="exportAllBtn" class="btn btn-small btn-outline" type="button">Export Full JSON</button>
+                    <button id="importClassicBtn" class="btn btn-small btn-amber" type="button">Import Classic Lyrics</button>
+                </div>
+                <label class="field-label">Paste JSON or YouTube URLs to Import
+                    <textarea id="importPayloadInput" class="tool-textarea" rows="3" placeholder="Paste voice-wei-library JSON or YouTube URLs (one per line)..."></textarea>
+                </label>
+                <div class="chip-row">
+                    <button id="importPayloadBtn" class="btn btn-small btn-primary" type="button">Import Pasted Data</button>
+                    <button id="importFileBtn" class="btn btn-small btn-outline" type="button">Import File</button>
+                    <input id="importFileInput" type="file" accept=".json,.txt" hidden>
+                </div>
+            </section>
+
+            <section class="tools-section">
+                <h3>Encrypted Sync (VWS1)</h3>
+                <label class="field-label">Sync Key (min 16 chars)
+                    <input id="syncKeyInput" class="tool-input" type="password" autocomplete="off" placeholder="Shared personal sync passphrase">
+                </label>
+                <div class="chip-row">
+                    <button id="syncStatusBtn" class="btn btn-small btn-outline" type="button">Check Sync</button>
+                    <button id="syncPullBtn" class="btn btn-small btn-cobalt" type="button">Pull &amp; Merge</button>
+                    <button id="syncPushBtn" class="btn btn-small btn-primary" type="button">Push Encrypted</button>
+                </div>
+                <p id="syncStatusText" class="tool-note">Encrypted sync keeps secrets client-side.</p>
+            </section>
+
+            <section class="tools-section">
+                <h3>Session Log</h3>
+                <div class="chip-row">
+                    <button id="clearLogBtn" class="btn btn-tiny btn-outline" type="button">Clear Log</button>
+                </div>
+                <pre id="sessionLogPre" class="session-log"></pre>
+            </section>
+        </div>
+    </aside>
+
+    <script src="dev-error-monitor.js?v=400"></script>
+    <script src="fuseki-stats.js?v=400"></script>
+    <script src="usage-stats.js?v=400"></script>
+    <script src="app-version.js?v=400"></script>
+    <script src="telemetry.js?v=400"></script>
+    <script src="audio-volume.js?v=400"></script>
+    <script src="storage-keys.js?v=400"></script>
+    <script src="settings-store.js?v=400"></script>
+    <script src="api-keys-store.js?v=400"></script>
+    <script src="html-escape.js?v=400"></script>
+    <script src="media-session-core.js?v=400"></script>
+    <script src="voice-output.js?v=400"></script>
+    <script src="shared-header.js?v=400"></script>
+    <script src="stage-store.js?v=400"></script>
+    <script src="stage-services.js?v=400"></script>
+    <script src="stage-app.js?v=400"></script>
+</body>
+
+</html>

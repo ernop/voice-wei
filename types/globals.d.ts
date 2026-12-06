@@ -78,6 +78,10 @@ interface Window {
     MediaSessionCore?: MediaSessionCoreApi;
     UsageStats?: { engaged: () => boolean };
     Telemetry?: TelemetryApi;
+    StageStore?: StageStoreApi;
+    StageServices?: StageServicesApi;
+    stageController?: StageControllerApi;
+    stageDebug?: StageDebugApi;
     PitchTestPanel?: any;
     DiagLog?: any;
     ProgressStore?: any;
@@ -346,5 +350,266 @@ declare const JSZip: any;
 // -----------------------------------------------------------------------
 // YouTube IFrame API - YT namespace is declared by @types/youtube
 // -----------------------------------------------------------------------
+
+interface StageLyricLine {
+    timeSec: number;
+    text: string;
+}
+
+interface StageLyricsRecord {
+    kind: 'synced' | 'plain' | 'none';
+    source: string;
+    trackName: string;
+    artistName: string;
+    durationSec: number;
+    lines: StageLyricLine[];
+    plainText: string;
+    offsetSec: number;
+    fetchedAt: number;
+}
+
+interface StageReportAnchor {
+    lineIndex: number;
+    lyricText: string;
+    note: string;
+}
+
+interface StageReportRecord {
+    summary: string;
+    anchors: StageReportAnchor[];
+    generalNotes: string[];
+    sources: Array<{ title: string; url: string }>;
+    model: string;
+    provider: string;
+    generatedAt: number;
+}
+
+interface StageTrackRecord {
+    videoId: string;
+    title: string;
+    artist: string;
+    album: string;
+    year: string;
+    channelTitle: string;
+    durationText: string;
+    durationSec: number;
+    isAlbumTrack: boolean;
+    sourceKind: string;
+    searchQuery: string;
+    comment: string;
+    starred: boolean;
+    starredAt: number;
+    unstarredAt: number;
+    playCount: number;
+    listenedSeconds: number;
+    lastPlayedAt: number;
+    addedAt: number;
+    lyrics: StageLyricsRecord | null;
+    report: StageReportRecord | null;
+}
+
+interface StageQueueSession {
+    id: string;
+    items: string[];
+    currentVideoId: string;
+    currentTimeSec: number;
+    updatedAt: number;
+}
+
+interface StageShuffleSession {
+    id: string;
+    enabled: boolean;
+    bag: string[];
+    history: string[];
+    updatedAt: number;
+}
+
+interface StagePrefs {
+    theme: 'paper' | 'night';
+    aiProvider: 'claude' | 'openai' | 'gemini';
+    aiModel: string;
+    carLine2: 'identity' | 'report';
+    voiceFeedback: boolean;
+    showVideoMonitor: boolean;
+    lyricsViewMode: 'prompter' | 'sheet';
+    stageFontScale: number;
+}
+
+interface StageLyricFrame {
+    phase: 'none' | 'plain' | 'intro' | 'gap' | 'active' | 'outro';
+    activeIndex: number;
+    prevLine: StageLyricLine | null;
+    currentLine: StageLyricLine | null;
+    nextLines: StageLyricLine[];
+    countdownSec: number | null;
+    firstLyricSec: number | null;
+    carLine1: string;
+    carLine2Identity: string;
+    carLine2Story: string;
+    activeAnchorNote: string;
+}
+
+interface StageSearchCandidate {
+    videoId: string;
+    rawTitle: string;
+    title: string;
+    artist: string;
+    year: string;
+    channelTitle: string;
+    durationSec: number;
+    durationText: string;
+    isAlbumTrack: boolean;
+    source: string;
+    score: number;
+}
+
+interface StageYouTubeBrowseVideo {
+    videoId: string;
+    title: string;
+    channelTitle: string;
+    duration: number;
+    durationText: string;
+    published: string;
+}
+
+interface StageYouTubeBrowsePlaylist {
+    playlistId: string;
+    title: string;
+    videoCount: number | null;
+}
+
+interface StageStoreApi {
+    loadPrefs(): StagePrefs;
+    savePrefs(partial: Partial<StagePrefs>): StagePrefs;
+    openDb(): Promise<IDBDatabase>;
+    ensurePersistentStorage(): Promise<boolean>;
+    getTrack(videoId: string): Promise<StageTrackRecord | null>;
+    getAllTracks(): Promise<StageTrackRecord[]>;
+    upsertTrack(partial: Partial<StageTrackRecord> & { videoId: string }): Promise<StageTrackRecord>;
+    upsertTracks(partials: Array<Partial<StageTrackRecord> & { videoId: string }>): Promise<StageTrackRecord[]>;
+    setStarred(videoId: string, starred: boolean): Promise<StageTrackRecord | null>;
+    recordListening(videoId: string, deltaSec: number, isNewPlay?: boolean): Promise<StageTrackRecord | null>;
+    saveLyrics(videoId: string, lyrics: StageLyricsRecord): Promise<StageTrackRecord | null>;
+    saveOffset(videoId: string, offsetSec: number): Promise<StageTrackRecord | null>;
+    saveReport(videoId: string, report: StageReportRecord): Promise<StageTrackRecord | null>;
+    loadQueueSession(): Promise<StageQueueSession>;
+    saveQueueSession(session: Partial<StageQueueSession>): Promise<StageQueueSession>;
+    loadShuffleSession(): Promise<StageShuffleSession>;
+    saveShuffleSession(session: Partial<StageShuffleSession>): Promise<StageShuffleSession>;
+    loadMeta(key: string): Promise<unknown>;
+    saveMeta(key: string, value: unknown): Promise<void>;
+    exportLibraryJson(scope?: 'all' | 'favorites'): Promise<Record<string, unknown>>;
+    importLibraryPayload(rawText: string): Promise<{ added: number; starred: number; invalid: number; skippedPersonalLinks: number }>;
+    importFromClassicLyrics(): Promise<{ added: number; starred: number; updated: number }>;
+    syncStatus(rawSyncKey: string): Promise<{ configured: boolean; hasBlob: boolean; etag: string; bytes: number; updatedAt: number | null }>;
+    syncPullMerge(rawSyncKey: string): Promise<{ mergedTracks: number; starred: number; etag: string }>;
+    syncPush(rawSyncKey: string): Promise<{ ok: boolean; etag: string; bytes: number }>;
+}
+
+interface StageServicesApi {
+    readonly AI_MODELS: Readonly<Record<'claude' | 'openai' | 'gemini', readonly string[]>>;
+    extractVideoId(raw: unknown): string;
+    classifyInput(rawText: string): {
+        kind: 'empty' | 'yt-channel' | 'yt-playlist' | 'yt-video' | 'yt-personal' | 'url' | 'query';
+        text: string;
+        videoId?: string;
+        playlistId?: string;
+        channelUrl?: string;
+        channelTab?: string;
+    };
+    parseTrackTitle(rawTitle: string, channelTitle?: string): { title: string; artist: string; year: string };
+    formatDuration(seconds: number): string;
+    scoreSearchCandidate(item: any, query: string): number;
+    searchYouTube(query: string, signal?: AbortSignal | null): Promise<StageSearchCandidate[]>;
+    fetchLyrics(track: Pick<StageTrackRecord, 'title' | 'artist' | 'durationSec'>, signal?: AbortSignal | null): Promise<StageLyricsRecord>;
+    parseLrc(lrcText: string): StageLyricLine[];
+    computeLyricFrame(
+        lyrics: StageLyricsRecord | null,
+        timeSec: number,
+        track: Pick<StageTrackRecord, 'title' | 'artist' | 'year' | 'durationSec'> | null,
+        report: StageReportRecord | null
+    ): StageLyricFrame;
+    fetchYouTubeChannel(params: { url?: string; id?: string }): Promise<{
+        channel: { id: string; title: string; handle: string };
+        sections: Array<{ key: string; title: string; playlistId?: string }>;
+        playlists: StageYouTubeBrowsePlaylist[];
+        continuation: string | null;
+    }>;
+    fetchYouTubeReleases(channelId: string): Promise<{ playlists: StageYouTubeBrowsePlaylist[]; continuation: string | null }>;
+    fetchYouTubePlaylist(playlistId: string): Promise<{
+        playlist: { title: string; ownerTitle: string; videoCount: number | null };
+        videos: StageYouTubeBrowseVideo[];
+        continuation: string | null;
+    }>;
+    fetchYouTubeMore(token: string): Promise<{
+        videos: StageYouTubeBrowseVideo[];
+        playlists: StageYouTubeBrowsePlaylist[];
+        continuation: string | null;
+    }>;
+    readWebPage(url: string): Promise<{ url: string; title: string; text: string; links: Array<{ url: string; text: string }> }>;
+    askAiPlaylist(options: {
+        prompt: string;
+        provider: 'claude' | 'openai' | 'gemini';
+        model: string;
+        apiKey: string;
+        signal?: AbortSignal | null;
+    }): Promise<{
+        commentary: string;
+        songs: Array<{ title: string; artist: string; year: string; album: string; reason: string; searchQuery: string }>;
+    }>;
+    researchSongStory(options: {
+        track: StageTrackRecord;
+        provider: 'claude' | 'openai' | 'gemini';
+        model: string;
+        apiKey: string;
+        signal?: AbortSignal | null;
+    }): Promise<StageReportRecord>;
+    extractSongsFromPage(options: {
+        pageData: { url: string; title: string; text: string; links: Array<{ url: string; text: string }> };
+        provider: 'claude' | 'openai' | 'gemini';
+        model: string;
+        apiKey: string;
+        signal?: AbortSignal | null;
+    }): Promise<{ commentary: string; songs: Array<{ title: string; artist: string; year: string; videoId: string; searchQuery: string }> }>;
+}
+
+interface StageControllerApi {
+    ready: boolean;
+}
+
+interface StageDebugApi {
+    ready(): boolean;
+    state(): {
+        queueIds: string[];
+        visibleQueueIds: string[];
+        currentVideoId: string;
+        isPlaying: boolean;
+        currentTimeSec: number;
+        durationSec: number;
+        shuffleEnabled: boolean;
+        shuffleBag: string[];
+        shuffleHistory: string[];
+        theme: 'paper' | 'night';
+        carLine2: 'identity' | 'report';
+        bgResumedThisHide: boolean;
+        bgResumeCount: number;
+        hidden: boolean;
+        lyricsRenderCount: number;
+    };
+    tracks(): StageTrackRecord[];
+    simulatePlayback(opts: { currentTimeSec?: number; durationSec?: number; ytState?: number }): void;
+    simulateVisibility(hidden: boolean): void;
+    triggerYtState(ytState: number): void;
+    triggerYtError(code: number): Promise<void>;
+    getMediaSessionSnapshot(): {
+        state: MediaSessionPlaybackState | null;
+        title: string;
+        artist: string;
+        album: string;
+        keepAliveState: string;
+    };
+    logs(): string[];
+    flushPersistence(): Promise<void>;
+}
 
 

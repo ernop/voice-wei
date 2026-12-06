@@ -1,5 +1,5 @@
 // @ts-check
-const APP_VERSION = (typeof AppVersion !== 'undefined' && AppVersion.current) ? AppVersion.current : '399';
+const APP_VERSION = (typeof AppVersion !== 'undefined' && AppVersion.current) ? AppVersion.current : '400';
 
 const HEADER_PAGES = [
     { id: "scales", href: "scales.html", label: "Scales" },
@@ -9,6 +9,7 @@ const HEADER_PAGES = [
     { id: "trace", href: "trace.html", label: "Trace" },
     { id: "pitch", href: "pitch-meter.html", label: "Pitch" },
     { id: "music", href: "player.html", label: "Lyrics" },
+    { id: "stage", href: "stage.html", label: "Stage" },
     { id: "books", href: "ebook.html", label: "Books" },
     { id: "wording", href: "wording.html", label: "Wording" },
     { id: "games", href: "games.html", label: "Games" },

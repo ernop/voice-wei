@@ -74,8 +74,8 @@ function collectJsFiles(dir, out) {
     // Each audio page must load audio-volume.js before any script that
     // reads it at parse or setup time.
     const AUDIO_PAGES = ['scales.html', 'intervals.html', 'phrases.html', 'trace.html',
-        'pitch-meter.html', 'staff.html', 'player.html', 'ebook.html'];
-    const consumerScript = /<script src="(piano-core|voice-output|ebook|player-playlist)\.js/;
+        'pitch-meter.html', 'staff.html', 'player.html', 'stage.html', 'ebook.html'];
+    const consumerScript = /<script src="(piano-core|voice-output|ebook|player-playlist|stage-app)\.js/;
     for (const page of AUDIO_PAGES) {
         const html = fs.readFileSync(path.join(ROOT, page), 'utf8');
         const ownerAt = html.search(/<script src="audio-volume\.js/);
@@ -97,7 +97,7 @@ function collectJsFiles(dir, out) {
     }
 
     // IndexedDB lifecycle and Books metadata-vs-blob separation guards.
-    for (const owner of ['ebook-storage.js', 'player-history-db.js', 'coolness-combine.js']) {
+    for (const owner of ['ebook-storage.js', 'player-history-db.js', 'stage-store.js', 'coolness-combine.js']) {
         const source = fs.readFileSync(path.join(ROOT, owner), 'utf8');
         const hasVersionChange = /\.onversionchange\b/.test(source);
         report.check(`${owner} handles IndexedDB onversionchange`, hasVersionChange);
@@ -105,7 +105,7 @@ function collectJsFiles(dir, out) {
             report.errors.push(`${owner} must handle IDBDatabase.onversionchange so upgrades/deletes close cleanly`);
         }
     }
-    for (const owner of ['ebook-storage.js', 'player-history-db.js']) {
+    for (const owner of ['ebook-storage.js', 'player-history-db.js', 'stage-store.js']) {
         const source = fs.readFileSync(path.join(ROOT, owner), 'utf8');
         const hasCloseHandler = /\.onclose\b/.test(source);
         report.check(`${owner} handles unexpected IndexedDB onclose`, hasCloseHandler);

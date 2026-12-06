@@ -6,7 +6,7 @@
 //-----------------------------------------------------------------------
 
 const AppVersion = Object.freeze({
-    current: '399'
+    current: '400'
 });
 
 window.AppVersion = AppVersion;

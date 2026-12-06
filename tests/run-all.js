@@ -31,6 +31,7 @@ const PARALLEL_SUITES = [
     'test-pages-load.js',
     'test-player-playlist.js',
     'test-player-ui.js',
+    'test-stage.js',
     'test-scales-keyboard.js',
     'test-scales-trace.js',
     'test-pitch-page.js',

@@ -905,6 +905,21 @@ Other surfaces on the page:
   corpora to import are listed in
   [public-domain-song-sources.md](public-domain-song-sources.md).
 
+## Stage
+
+Clean-room alternative lyrics and music workspace (`stage.html`) built from
+the general music/lyrics goals with a Swiss Broadsheet visual style (daylight
+Paper default + 1-tap Night Stage mode), split Stage + Desk layout, pinned
+bottom transport console, and its own IndexedDB store (`voice-wei-stage`).
+Supports keyless YouTube search with studio ranking, Ask AI playlisting,
+YouTube channel/playlist exploration (`proxy.php?youtube=...`), synced lyrics
+prompter & click-to-seek sheet with countdowns and per-song timing offset,
+researched Song Stories, Vault (`Most played` by actual `listenedSeconds`),
+distinct Randomize queue reordering vs persistent Fisher-Yates Shuffle with
+Previous history, fullscreen Stage View, portable `voice-wei-library` JSON +
+Classic Lyrics one-tap import, `VWS1` encrypted sync, and single-reload
+Android Chrome background continuation (`tests/test-stage.js`).
+
 ## Books
 
 Local ebook library, interactive Table of Contents, one-chapter-at-a-time

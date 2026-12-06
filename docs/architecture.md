@@ -23,6 +23,7 @@ trace.html/js/css        # Free pitch trace
 pitch-meter.html/js/css  # Pitch: listen-only chart, scale finder, scored exercises
 ears.html/js/css         # Redirects to intervals.html?mode=ear
 player.html/js/css       # Lyrics: keyless music player (player-*.js modules)
+stage.html/css/stage-*.js # Stage: clean-room alternative lyrics/music workspace (`stage-store.js`, `stage-services.js`, `stage-app.js`)
 ebook.html/js/css        # Books: ebook to audiobook (ebook-*.js libraries)
 wording.html             # Word lab: coolness scorer + word combiner (coolness-*.js)
 games.html/js/css        # Games: Find projection puzzle (find-puzzle.js)
@@ -281,6 +282,8 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `fuseki-stats.js` | The usage-statistics client (vendored from fuseki4_ai, never edited here): player and session numbers, active time, pings to the page's own server | yes (tests/test-usage-stats.js; FusekiStats calls only inside try) |
 | `usage-stats.js` | The client's one "in use without input" check, composed from the sound and microphone owners | - |
 | `telemetry.js` | Flat asynchronous client telemetry: auto-captures page open/hide, delegated UI clicks/changes, `dev-error-monitor.js` runtime errors, and per-tool goal/failure outcomes; batches to `proxy.php?telemetry=1` | yes (never blocks/throws; scrubs secrets; lazy `SettingsStore` client id; HTTPS or opt-in send only) |
+| `stage-store.js` | Exclusive IndexedDB database (`voice-wei-stage`), Stage prefs, portable library JSON/Classic import, and `VWS1` sync client for `stage.html` | yes (indexedDB.open guard; `tests/test-syntax.js`) |
+| `stage-services.js` | Keyless YouTube search/ranking, YouTube channel/playlist listing, LRCLIB synced-lyrics parser/countdown frame builder, webpage extraction, and multi-provider AI calls for `stage.html` | yes (llm-fetch guard) |
 
 ### The shared media player
 
@@ -1577,7 +1580,9 @@ Suites are product-scoped, extracted from the retired tab-functions
 monolith: `test-scales-trace`, `test-phrases`, `test-intervals-pitch`,
 `test-player-live`, `test-player-search`, `test-player-playlist`,
 `test-player-report`, `test-player-ui` (Lyrics page layout, curation, and
-the owner display rules), plus the standing `test-books`, `test-controls`,
+the owner display rules), `test-stage` (Stage clean-room layout, search,
+lyrics, AI, curation, channel explorer, background continuation, and
+mobile display), plus the standing `test-books`, `test-controls`,
 `test-playback-engine`, `test-staff-view`, `test-staff-page`, `test-pages-load`,
 `test-player-startup`, `test-player-lifecycle`, `test-proxy`, `test-deploy`,
 `test-coolness`, `test-find-puzzle`, `test-media-player`, `test-usage-stats`, `test-telemetry`, `test-syntax`,
