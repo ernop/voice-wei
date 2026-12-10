@@ -474,6 +474,10 @@ sender.
    `https://fuseki.net` (or the local dev server it opened), then replies to
    `event.source` with that origin as the target:
    `{type: 'voice-wei-lead-sheet', protocol: 1, name: <song name, non-empty>, sheet: <format v1 document>}`.
+   Send the full L3 document (lyrics-overlay's
+   `GET /api/lead-sheet?videoId=<id>&level=L3`). Sheet builds L1 and L2
+   from it with `reduceToLevel`, and a reduced sheet cannot be raised, so
+   an L2 document opens with its L3 button off.
 4. Sheet ignores messages of other types. It refuses `voice-wei-lead-sheet`
    messages from any origin but `http://127.0.0.1:8792` with a notice and
    no reply. Otherwise it opens the document through the same `openSheet`
