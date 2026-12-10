@@ -59,6 +59,25 @@ async function routePianoSamples(target) {
     }));
 }
 
+/**
+ * Holds a page's piano sample requests until the returned release() is
+ * called, so a test can act while Play is still waiting for the piano.
+ * Registered after the stub above, it runs first; fallback() then hands
+ * each request to the stub.
+ * @param {import('playwright').Page} page
+ * @returns {Promise<() => void>} release
+ */
+async function holdPianoSamples(page) {
+    /** @type {() => void} */
+    let release = () => {};
+    const held = new Promise(resolve => { release = () => resolve(undefined); });
+    await page.route('https://tonejs.github.io/audio/salamander/**', async route => {
+        await held;
+        await route.fallback();
+    });
+    return release;
+}
+
 /** @param {import('playwright').Page | import('playwright').BrowserContext} target */
 async function routeExternalFiles(target) {
     await routePianoSamples(target);
@@ -265,5 +284,6 @@ function createReporter(suiteName) {
 }
 
 module.exports = {
-    BASE_URL, launch, launchWithMic, collectErrors, instrumentVoices, installGrayTextScan, grayTextDeclarations, createReporter
+    BASE_URL, launch, launchWithMic, collectErrors, instrumentVoices, installGrayTextScan, grayTextDeclarations, createReporter,
+    holdPianoSamples
 };

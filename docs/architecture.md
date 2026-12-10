@@ -363,10 +363,15 @@ imports three modules:
   meters), except that in 4/4 either half of the bar takes one half rest;
   and in 4/4 a note that starts off the beat and crosses the middle of the
   bar is tied there. Every bar's tokens sum exactly to the bar (tested on
-  both sheets). A length
-  no written value reaches (1, 2 or 5 ticks) throws: the sheet is off the
-  notation grid and the page shows that error with an "L1" fix, rather
-  than rounding. Accompaniment hands split into layers: events with the
+  both sheets). `notateSheet` produces every staff line a level draws
+  (vocal line, each hand's layers); the view draws exactly that. A length
+  no written value reaches (1, 2 or 5 ticks) throws `NotationError` naming
+  the bar, beat and part: the sheet is off the notation grid, and nothing
+  rounds it. `writableLevel(sheet)` runs `notateSheet` per level once when
+  a sheet opens, so such a sheet opens only up to the highest level it can
+  draw, with the reason beside the level buttons (L1 is words and chord
+  names, always drawable). A render failure is then a page fault, shown
+  with an "L1" fix. Accompaniment hands split into layers: events with the
   same start and length merge into one chord; an event overlapping every
   layer opens a new one (a held bass under moving chords).
 - **Spacing.** VexFlow spaces by glyphs and durations only, so lyrics and
@@ -403,6 +408,13 @@ imports three modules:
   chord). Any change while playing (level, key, melody octave, parts,
   speed, seek) kills the sounding voices and reschedules from the same
   tick: old-settings notes never sound after a change (the playback law).
+  It resumes with the notes still held at that tick (`resumeIndex`),
+  struck again for their remainder, so a change mid-note is heard at once;
+  nothing sounds before the resume point, so a count-in stays clicks only.
+  Play waits for the audio context and the samples; each Play takes a
+  request number that Stop, Pause and opening a sheet advance, so a Play
+  still waiting can never start after them (the button reads "Starting"
+  meanwhile, and pressing it again cancels).
 - **Sung trace.** `NotationSpelling.continuousStaffStep` (shared with the
   Staff page's scroll view, which used to hold its own copy) maps a
   continuous sung MIDI value to the key-spelled staff step; the trace
@@ -463,7 +475,11 @@ Old-settings audio never overlaps new-settings audio, and stop means stop.
 `piano-core.js` is a voice engine, not a wrapper around Tone.Sampler:
 every note is a registered voice (its own buffer source + gain node) with
 an authoritative end time. `stopAll()` kills each voice with a 20ms declick
-ramp - the master output is never muted, so nothing can "come back".
+ramp - the master output is never muted, so nothing can "come back". The
+kill is scheduled at the raw audio clock (`Tone.context.currentTime`), not
+`Tone.now()`: that is ~100ms of lookAhead later, and `playMidiAudibleIn`
+may start a new voice 5ms out, so a lookAhead kill let old and new voices
+sound together (tests/test-playback-engine.js reads the audio times).
 `activeVoices()` reports exactly what is sounding. Notes get a 0.25s damper
 fade at their musical end. Playback loops are cancelled via monotonic
 tokens (`playToken` / `playbackId`); a superseded loop checks its token and

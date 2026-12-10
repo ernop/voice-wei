@@ -14,7 +14,7 @@
 import { LEVELS, isLeadSheetError, reduceToLevel, validateLeadSheet } from './lead-sheet.js';
 import {
     barTimeline, fitTransposition, playbackEvents, tempoMap, timelineEndTick, transpositionFits, transposeSheet, barAtTick,
-    absoluteTick, NO_TRANSPOSITION
+    absoluteTick, resumeIndex, writableLevel, NO_TRANSPOSITION
 } from './sheet-model.js';
 import { createSheetView } from './sheet-view.js';
 
@@ -54,7 +54,12 @@ const state = {
 };
 const PERSISTED_KEYS = Object.keys(state);
 
-/** @type {{ sheet: LeadSheet, transposition: Transposition, origin: 'example' | 'file' | 'stored', name: string } | null} */
+/**
+ * The open document. `writable` is the highest level notation can draw
+ * (a valid sheet off the rhythm grid opens, but only up to that level).
+ * @type {{ sheet: LeadSheet, transposition: Transposition, origin: 'example' | 'file' | 'stored', name: string,
+ *   writable: { level: Level, problem: string | null } } | null}
+ */
 let open = null;
 /** @type {Awaited<ReturnType<typeof PianoCore.createPiano>> | null} */
 let piano = null;
@@ -70,6 +75,15 @@ let timeline = [];
 // Transport. The clock counts sheet seconds (speed included) from the
 // sheet's first tick; a count-in runs it from below zero.
 let playing = false;
+/**
+ * Play waits for the audio context and the piano samples; Stop, Pause or
+ * opening another sheet during that wait must cancel it. Each request
+ * takes a number, and a start goes ahead only while its number is current.
+ */
+let startRequest = 0;
+let starting = false;
+/** Audio may not sound before this transport time: a held note resumes here, never during the count-in. */
+let resumeSeconds = 0;
 let positionTick = 0;
 let clockSeconds = 0;
 let lastFrameWall = 0;
@@ -163,13 +177,14 @@ function openSheet(raw, origin, name, transposition) {
         reportLoadError(origin, 'schema', `${name} was saved with a transposition that does not fit it (key ${wanted.keySemitones}, melody octave ${wanted.melodyOctaves}).`);
         return false;
     }
-    open = { sheet, transposition: { ...wanted }, origin, name };
+    const writable = writableLevel(sheet);
+    open = { sheet, transposition: { ...wanted }, origin, name, writable };
     stopPlayback();
     positionTick = 0;
     traceSamples = [];
     clearNotice();
     saveDocument();
-    window.Telemetry?.record('sheet.load', { origin, level: sheet.level, bars: sheet.bars.length, ...open.transposition });
+    window.Telemetry?.record('sheet.load', { origin, level: sheet.level, drawable: writable.level, bars: sheet.bars.length, ...open.transposition });
     rebuild();
     return true;
 }
@@ -261,15 +276,10 @@ function renderEmpty() {
 // Derived sheet and drawing
 //-------------------------------------------------------------------
 
-/** @param {LeadSheet} sheet */
-function topLevel(sheet) {
-    return /** @type {Level} */ (sheet.level);
-}
-
-/** The level shown: the chosen one, or the sheet's highest when it holds less. */
+/** The level shown: the chosen one, or the highest the open sheet can draw when that is lower. */
 function shownLevel() {
     if (!open) return state.level;
-    const top = LEVELS.indexOf(topLevel(open.sheet));
+    const top = LEVELS.indexOf(open.writable.level);
     return /** @type {Level} */ (LEVELS[Math.min(LEVELS.indexOf(state.level), top)]);
 }
 
@@ -339,12 +349,19 @@ async function togglePlay() {
         showNotice('Open a sheet first.', OPEN_FIXES());
         return;
     }
-    if (playing) {
+    if (playing || starting) {
         pausePlayback();
         return;
     }
+    const request = ++startRequest;
+    starting = true;
+    syncTransportButtons();
     await PianoCore.ensureStarted();
-    if (!(await ensurePiano())) return;
+    const ready = await ensurePiano();
+    if (request !== startRequest) return;
+    starting = false;
+    syncTransportButtons();
+    if (!ready || !shown) return;
     if (positionTick >= timelineEndTick(timeline)) positionTick = 0;
     if (positionTick === 0) traceSamples = [];
     startTransport(state.countIn);
@@ -371,8 +388,8 @@ function startTransport(withCountIn) {
     }
     countInFired = 0;
     clockSeconds = countInClicks.length ? countInClicks[0].seconds : startSeconds;
-    firedIndex = events.findIndex(event => event.startTick >= positionTick);
-    if (firedIndex < 0) firedIndex = events.length;
+    resumeSeconds = startSeconds;
+    firedIndex = resumeIndex(events, positionTick);
     playing = true;
     lastFrameWall = performance.now();
     syncTransportButtons();
@@ -385,7 +402,14 @@ function restartTransport() {
     startTransport(false);
 }
 
+/** Cancels a Play still waiting for audio, so it can never start later. */
+function cancelPendingStart() {
+    startRequest++;
+    starting = false;
+}
+
 function pausePlayback() {
+    cancelPendingStart();
     playing = false;
     if (piano) piano.stopAll();
     if (animationId !== null) cancelAnimationFrame(animationId);
@@ -396,6 +420,7 @@ function pausePlayback() {
 
 function stopPlayback() {
     const wasPlaying = playing;
+    cancelPendingStart();
     playing = false;
     if (piano) piano.stopAll();
     if (animationId !== null) cancelAnimationFrame(animationId);
@@ -430,7 +455,7 @@ function frameLoop() {
     }
     while (firedIndex < events.length) {
         const event = events[firedIndex];
-        const start = tempo.tickToSeconds(event.startTick);
+        const start = Math.max(tempo.tickToSeconds(event.startTick), resumeSeconds);
         if (start > clockSeconds + lead) break;
         firedIndex++;
         const end = tempo.tickToSeconds(event.startTick + event.durationTicks);
@@ -553,7 +578,7 @@ function keyLabel(key) {
 
 function syncControls() {
     const has = Boolean(open && shown);
-    const top = open ? LEVELS.indexOf(topLevel(open.sheet)) : LEVELS.length - 1;
+    const top = open ? LEVELS.indexOf(open.writable.level) : LEVELS.length - 1;
     document.querySelectorAll('[data-sheet-level]').forEach(el => {
         const button = /** @type {HTMLButtonElement} */ (el);
         const level = /** @type {Level} */ (button.dataset.sheetLevel);
@@ -562,9 +587,9 @@ function syncControls() {
     });
     const levelNote = getEl('levelNote');
     if (levelNote) {
-        levelNote.textContent = open && top < LEVELS.length - 1
-            ? `This sheet goes up to ${LEVELS[top]}${top === 0 ? ' (no melody)' : ' (no piano part)'}`
-            : '';
+        levelNote.textContent = !open || top === LEVELS.length - 1 ? ''
+            : open.writable.problem ? `Shown up to ${LEVELS[top]}: ${open.writable.problem}`
+                : `This sheet goes up to ${LEVELS[top]}${top === 0 ? ' (no melody)' : ' (no piano part)'}`;
         levelNote.hidden = !levelNote.textContent;
     }
     const title = getEl('songTitle');
@@ -610,8 +635,8 @@ function syncTransportButtons() {
     const play = getEl('playBtn');
     if (!play) return;
     const label = play.querySelector('.button-text');
-    if (label) label.textContent = playing ? 'Pause' : 'Play';
-    play.setAttribute('aria-label', playing ? 'Pause' : 'Play the sheet');
+    if (label) label.textContent = playing ? 'Pause' : starting ? 'Starting' : 'Play';
+    play.setAttribute('aria-label', playing ? 'Pause' : starting ? 'Starting: press again to cancel' : 'Play the sheet');
 }
 
 /** @param {string} key @param {number} delta */
@@ -793,6 +818,7 @@ function init() {
         keyRoot: () => (shown ? timeline[0].key.root : null),
         systemCount: () => view.systemCount(),
         playing: () => playing,
+        pianoLoaded: () => piano !== null,
         positionTick: () => positionTick,
         events: () => events.map(event => ({ ...event })),
         traceCount: () => traceSamples.length,

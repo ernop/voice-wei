@@ -2159,3 +2159,24 @@ For future mei:
 - Redraw from a ResizeObserver callback in the next animation frame; drawing
   inside the callback changed the observed size and raised "ResizeObserver
   loop completed" in the error monitor.
+
+## 2026-12-10 - Codex audit of the Sheet page: six fixes
+
+An independent audit (`overseer consult`) found six real defects; each has
+a regression check that fails on the old code.
+
+For future mei:
+- `PianoCore.stopAll()` scheduled its kill at `Tone.now()`, ~100ms of
+  lookAhead after the audio clock, while `playMidi*AudibleIn` can start a
+  voice 5ms out: old and new voices overlapped on every transport page.
+  Wall-clock trace order cannot see this; tests/test-playback-engine.js
+  now compares AudioContext times.
+- "Can this level be drawn?" belongs to the model (`writableLevel`, using
+  the same `notateSheet` the view draws), so an off-grid sheet opens at
+  the levels it can show instead of failing in the renderer.
+- An async Play needs a request number that Stop/Pause/open advance;
+  otherwise Stop during sample loading is undone when loading finishes.
+- Test piano samples are 50ms of silence and a voice leaves the registry
+  when its sample ends. A check that needs a sounding voice (kill on
+  change, kill on Stop) must act in the frame a voice starts, or it fails
+  under load (load average 40+ showed it).

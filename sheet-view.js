@@ -13,7 +13,7 @@
 
 import { chordSymbol } from './lead-sheet.js';
 import {
-    barTimeline, timelineEndTick, notateLine, melodyEvents, handLayers, chordSpans, sheetLines, packSystems
+    barTimeline, timelineEndTick, notateSheet, chordSpans, sheetLines, packSystems
 } from './sheet-model.js';
 
 /** VexFlow staff line spacing (px, unscaled) and half of it. */
@@ -209,11 +209,7 @@ export function createSheetView(config) {
         const sortedMelody = [...melodyMidis].sort((a, b) => a - b);
         const median = sortedMelody[Math.floor(sortedMelody.length / 2)];
         const vocalShift = median < 60 ? 12 : 0;
-        const vocal = notateLine(melodyEvents(shown, timeline), timeline, 'rest');
-        const right = piano ? handLayers(shown, timeline, 'right').map((layer, index) => notateLine(layer, timeline, index === 0 ? 'rest' : 'space')) : [];
-        const left = piano ? handLayers(shown, timeline, 'left').map((layer, index) => notateLine(layer, timeline, index === 0 ? 'rest' : 'space')) : [];
-        if (piano && !right.length) right.push(notateLine([], timeline, 'rest'));
-        if (piano && !left.length) left.push(notateLine([], timeline, 'rest'));
+        const { vocal, right, left } = notateSheet(shown, timeline);
         const syllables = new Map(shown.lyrics.map(syllable => [startOf(syllable), syllable]));
         const spans = chordSpans(shown, timeline);
 

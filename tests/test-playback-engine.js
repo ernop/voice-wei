@@ -351,8 +351,50 @@ const WAIT = { timeout: 10000, polling: 25 };
         check(`trace guide spacing matches chart (${spacing.deltas.join(', ')}ms)`, spacingOk);
     });
 
+    // --- PIANO-CORE: a kill lands before any new voice in audio time ---
+    // Codex audit 2026-12-10: stopAll() killed at Tone.now(), which is the
+    // ~0.1s scheduling lookAhead ahead of the audio clock, while the
+    // AudibleIn methods may start a voice 5 ms out, so an old chord and the
+    // first new note sounded together. Trace-order checks above use wall
+    // time and cannot see this; this one reads the AudioContext times.
+    const killTimeSection = runSection('kill time', async (ctx, check) => {
+        const tab = await ctx.newPage();
+        collectErrors(tab, 'kill time', report.errors);
+        await tab.goto(`${BASE_URL}/sheet.html`, { waitUntil: 'domcontentloaded' });
+        await tab.waitForFunction(() => typeof PianoCore !== 'undefined' && typeof Tone !== 'undefined', undefined, WAIT);
+        const times = await tab.evaluate(async () => {
+            await PianoCore.ensureStarted();
+            const piano = await PianoCore.createPiano();
+            /** @type {number[]} */
+            const kills = [];
+            /** @type {number[]} */
+            const starts = [];
+            const cah = Tone.Param.prototype.cancelAndHoldAtTime;
+            Tone.Param.prototype.cancelAndHoldAtTime = function (time) {
+                kills.push(this.toSeconds(time));
+                return cah.call(this, time);
+            };
+            const start = Tone.ToneBufferSource.prototype.start;
+            Tone.ToneBufferSource.prototype.start = function (time, ...rest) {
+                starts.push(this.toSeconds(time));
+                return start.call(this, time, ...rest);
+            };
+            piano.playMidiChordAudibleIn([48, 55, 64], 2, 0);
+            kills.length = 0;
+            piano.stopAll();
+            const killAt = Math.max(...kills);
+            const killed = kills.length;
+            starts.length = 0;
+            piano.playMidiChordAudibleIn([62], 1, 0);
+            piano.playMidiAudibleIn(67, 1, 0);
+            return { killAt, killed, firstNewStart: Math.min(...starts) };
+        });
+        check(`stopAll kills before a new voice can start, in audio time (kill ${times.killAt.toFixed(3)}s, next start ${times.firstNewStart.toFixed(3)}s)`,
+            times.killed === 3 && times.killAt <= times.firstNewStart);
+    });
+
     const sections = await Promise.all([
-        phrasesSection, liveMaskSection, scalesSection, chopHeadSection, traceSection
+        phrasesSection, liveMaskSection, scalesSection, chopHeadSection, traceSection, killTimeSection
     ]);
     await browser.close();
     sections.flat().forEach(([label, ok]) => report.check(label, ok));

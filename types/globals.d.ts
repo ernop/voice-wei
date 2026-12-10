@@ -141,6 +141,7 @@ interface Window {
         keyRoot: () => number | null;
         systemCount: () => number;
         playing: () => boolean;
+        pianoLoaded: () => boolean;
         positionTick: () => number;
         events: () => Array<{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'piano' }>;
         traceCount: () => number;

@@ -13,7 +13,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { BASE_URL, launchWithMic, collectErrors, instrumentVoices, installGrayTextScan, createReporter } = require('./helpers');
+const { BASE_URL, launchWithMic, collectErrors, instrumentVoices, installGrayTextScan, createReporter, holdPianoSamples } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const WAIT = { timeout: 20000 };
@@ -133,27 +133,49 @@ const WAIT = { timeout: 20000 };
     report.check('L3 plays the melody (an octave down, as fitted) and the piano part',
         playing.events.some(event => event.part === 'melody' && event.midis[0] === 50)
         && playing.events.some(event => event.part === 'piano'));
-    const changeIdx = await tab.evaluate(() => {
-        const idx = window.__trace.length;
-        window.__trace.push({ t: performance.now(), type: 'change' });
-        /** @type {HTMLElement} */ (document.querySelector('[data-step-key="keyShift"][data-step-delta="1"]')).click();
-        return idx;
-    });
+    // Test samples are 50 ms of silence and a voice leaves the registry when
+    // its sample ends, so under load there may be nothing sounding at a
+    // random moment. The change is made in the frame a voice starts, so
+    // there is certainly an old voice it must kill first.
+    const changeIdx = await tab.evaluate(() => new Promise(resolve => {
+        const from = window.__trace.length;
+        const poll = () => {
+            if (!window.__trace.slice(from).some(entry => entry.type === 'voice-start')) {
+                requestAnimationFrame(poll);
+                return;
+            }
+            const idx = window.__trace.length;
+            window.__trace.push({ t: performance.now(), type: 'change' });
+            /** @type {HTMLElement} */ (document.querySelector('[data-step-key="keyShift"][data-step-delta="1"]')).click();
+            resolve(idx);
+        };
+        requestAnimationFrame(poll);
+    }));
     await tab.waitForFunction(idx => window.__trace.slice(idx + 1).some(entry => entry.type === 'voice-start'), changeIdx, WAIT);
     const afterChange = await tab.evaluate(idx => window.__trace.slice(idx + 1), changeIdx);
     const firstStart = afterChange.findIndex(entry => entry.type === 'voice-start');
     const firstKill = afterChange.findIndex(entry => entry.type === 'kill');
     report.check(`a key change while playing kills the old notes before any new one starts (kill ${firstKill}, start ${firstStart})`,
         firstKill !== -1 && firstKill < firstStart && await tab.evaluate(() => window.sheetDebug.playing()));
-    const killsBefore = await tab.evaluate(() => window.__trace.filter(entry => entry.type === 'kill').length);
-    await tab.click('#stopBtn');
-    const stopped = await tab.evaluate(() => ({
-        playing: window.sheetDebug.playing(),
-        position: window.sheetDebug.positionTick(),
-        kills: window.__trace.filter(entry => entry.type === 'kill').length
+    // Test samples are 50 ms of silence and a voice leaves the registry when
+    // its sample ends, so Stop is clicked in the frame a voice starts: there
+    // is then certainly a voice for it to kill.
+    const stopped = await tab.evaluate(() => new Promise(resolve => {
+        const from = window.__trace.length;
+        const countKills = () => window.__trace.filter(entry => entry.type === 'kill').length;
+        const poll = () => {
+            if (!window.__trace.slice(from).some(entry => entry.type === 'voice-start')) {
+                requestAnimationFrame(poll);
+                return;
+            }
+            const killsBefore = countKills();
+            /** @type {HTMLElement} */ (document.getElementById('stopBtn')).click();
+            resolve({ playing: window.sheetDebug.playing(), position: window.sheetDebug.positionTick(), killed: countKills() - killsBefore });
+        };
+        requestAnimationFrame(poll);
     }));
-    report.check('Stop kills the sounding voices and goes back to the start',
-        !stopped.playing && stopped.position === 0 && stopped.kills > killsBefore);
+    report.check(`Stop kills the sounding voices and goes back to the start (${stopped.killed} killed)`,
+        !stopped.playing && stopped.position === 0 && stopped.killed > 0);
 
     //-------MICROPHONE-------
     await tab.click('#listenBtn');
@@ -181,6 +203,56 @@ const WAIT = { timeout: 20000 };
     await tab.click('.sheet-notice-fix:has-text("Load the example")');
     await tab.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === true, null, WAIT);
     report.check('the one-tap fix loads the example and clears the notice', true);
+    report.check('the notice sits inside the stage, so full screen (which shows only the stage) shows it too',
+        await tab.evaluate(() => Boolean(document.querySelector('#sheetStage #sheetNotice'))));
+
+    //-------OFF THE RHYTHM GRID-------
+    // Codex audit 2026-12-10: a valid sheet with a note 1/24 beat short
+    // replaced the open sheet, then failed to draw. Now the levels it cannot
+    // draw are unavailable, with the reason next to the level buttons.
+    const offGrid = JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8'));
+    offGrid.melody[1].durationTicks -= 1;
+    await tab.setInputFiles('#sheetFileInput', { name: 'offgrid.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(offGrid)) });
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L1', null, WAIT);
+    const offGridState = await tab.evaluate(() => ({
+        noticeHidden: document.getElementById('sheetNotice')?.hidden,
+        note: document.getElementById('levelNote')?.textContent || '',
+        disabled: ['L2', 'L3'].every(level => (/** @type {HTMLButtonElement} */ (document.querySelector(`[data-sheet-level="${level}"]`))).disabled),
+        words: document.querySelectorAll('.sheet-line-lyrics').length
+    }));
+    report.check(`a sheet off the rhythm grid opens at L1 with the reason by the level buttons (${offGridState.note})`,
+        offGridState.noticeHidden === true && offGridState.disabled && offGridState.words === 6
+        && /L2 cannot be drawn: bar \d+, .*melody/.test(offGridState.note));
+    await tab.click('#exampleBtn');
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3', null, WAIT);
+
+    //-------STOP WHILE PLAY IS STILL LOADING-------
+    // Codex audit 2026-12-10: Play awaits the piano samples; Stop during
+    // that wait did not cancel it, so the sheet started after Stop.
+    const slow = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+    collectErrors(slow, 'sheet (slow samples)', report.errors);
+    const releaseSamples = await holdPianoSamples(slow);
+    await slow.addInitScript(() => localStorage.clear());
+    await slow.goto(`${BASE_URL}/sheet.html`, { waitUntil: 'domcontentloaded' });
+    await slow.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    await slow.evaluate(instrumentVoices);
+    await slow.click('#exampleBtn');
+    await slow.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3', null, WAIT);
+    await slow.click('#playBtn');
+    await slow.waitForFunction(() => (document.querySelector('#playBtn .button-text')?.textContent || '') === 'Starting', null, WAIT);
+    await slow.click('#stopBtn');
+    releaseSamples();
+    await slow.waitForFunction(() => window.sheetDebug.pianoLoaded(), null, WAIT);
+    // Negative check: give a wrongly resumed start a few frames to show itself.
+    await slow.waitForTimeout(300);
+    const afterStop = await slow.evaluate(() => ({
+        playing: window.sheetDebug.playing(),
+        voices: window.__voiceStarts,
+        label: document.querySelector('#playBtn .button-text')?.textContent
+    }));
+    report.check(`Stop during loading cancels Play: nothing starts once the piano arrives (${afterStop.voices} voices, button "${afterStop.label}")`,
+        !afterStop.playing && afterStop.voices === 0 && afterStop.label === 'Play');
+    await slow.close();
 
     //-------DISPLAY RULES, PRINT, PHONE-------
     await tab.evaluate(installGrayTextScan);

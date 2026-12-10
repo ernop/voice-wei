@@ -9,7 +9,7 @@
 // docs/architecture.md, "The lead-sheet document".
 //-----------------------------------------------------------------------
 
-import { CHORD_QUALITIES, TICKS_PER_QUARTER, ticksPerBar } from './lead-sheet.js';
+import { CHORD_QUALITIES, LEVELS, TICKS_PER_QUARTER, reduceToLevel, ticksPerBar } from './lead-sheet.js';
 
 /**
  * @typedef {{ numerator: number, denominator: number }} SheetMeter
@@ -331,15 +331,27 @@ export const NOTE_VALUES = Object.freeze(/** @type {NoteValue[]} */ ([
 const splitCache = new Map([[0, []]]);
 
 /**
+ * A valid sheet whose rhythm the notation cannot write (a length of 1, 2
+ * or 5 ticks somewhere: off the 32nd/triplet grid). It decides which
+ * levels can be drawn (`writableLevel`), so it is a distinct type.
+ */
+export class NotationError extends Error {}
+
+/** @param {number} ticks */
+function unwritable(ticks) {
+    return `${ticks}/24 of a beat cannot be written with notes down to 32nds and triplets`;
+}
+
+/**
  * Written values that add up to a length: fewest pieces, then fewest
- * tuplets, then the longest first piece. Throws for a length no written
- * value sum reaches (1, 2 and 5 ticks): the sheet is off the grid.
+ * tuplets, then the longest first piece. Throws NotationError for a
+ * length no written value sum reaches (1, 2 and 5 ticks).
  * @param {number} ticks
  * @returns {NoteValue[]}
  */
 export function splitTicks(ticks) {
     const pieces = splitOrNull(ticks);
-    if (!pieces) throw new Error(`${ticks} ticks cannot be written with notes down to 32nds and triplets`);
+    if (!pieces) throw new NotationError(unwritable(ticks));
     return pieces;
 }
 
@@ -381,9 +393,10 @@ function better(a, b) {
  * @param {LineEvent[]} events sorted by startTick
  * @param {TimelineBar[]} timeline
  * @param {'rest' | 'space'} gap
+ * @param {string} part names the line in a NotationError ("melody", "left hand")
  * @returns {Map<number, NotationToken[]>} bar number -> tokens
  */
-export function notateLine(events, timeline, gap) {
+export function notateLine(events, timeline, gap, part) {
     /** @type {Map<number, NotationToken[]>} */
     const byBar = new Map();
     let eventIndex = 0;
@@ -405,7 +418,7 @@ export function notateLine(events, timeline, gap) {
                     { ticks: bar.ticks, duration: 'w', dots: 0, tuplet: false }, true, [], null, false, false));
                 return;
             }
-            const pieces = gap === 'rest' ? restPieces(bar, from, to) : piecesBetween(from, to);
+            const pieces = gap === 'rest' ? restPieces(bar, from, to, part) : piecesBetween(bar, from, to, `${part} gap`);
             for (const piece of pieces) {
                 tokens.push(makeToken(gap, bar.number, piece.at, piece.value.ticks, piece.value, false, [], null, false, false));
             }
@@ -419,7 +432,7 @@ export function notateLine(events, timeline, gap) {
             const from = Math.max(event.startTick, bar.startTick);
             const to = Math.min(eventEnd, barEnd);
             pushGap(cursor, from);
-            const pieces = notePieces(bar, from, to);
+            const pieces = notePieces(bar, from, to, part);
             pieces.forEach((piece, index) => {
                 const last = index === pieces.length - 1;
                 tokens.push(makeToken('note', bar.number, piece.at, piece.value.ticks, piece.value, false, event.midis, event.id,
@@ -465,14 +478,23 @@ function isCommonTime(bar) {
 }
 
 /**
- * @param {number} from @param {number} to
+ * @param {TimelineBar} bar @param {number} from @param {number} to
+ * @param {string} what names the span in a NotationError
  * @returns {Array<{ at: number, value: NoteValue }>}
  */
-function piecesBetween(from, to) {
+function piecesBetween(bar, from, to, what) {
+    const values = splitOrNull(to - from);
+    if (!values) {
+        const beat = (from - bar.startTick) / TICKS_PER_QUARTER;
+        const before = Math.floor(beat) + 1;
+        const where = Number.isInteger(beat) ? `on beat ${before}`
+            : before + 1 > bar.ticks / TICKS_PER_QUARTER ? `after beat ${before}` : `between beats ${before} and ${before + 1}`;
+        throw new NotationError(`bar ${bar.number}, ${where}: a ${what} ${to - from}/24 of a beat long cannot be written with notes down to 32nds and triplets`);
+    }
     /** @type {Array<{ at: number, value: NoteValue }>} */
     const pieces = [];
     let at = from;
-    for (const value of splitTicks(to - from)) {
+    for (const value of values) {
         pieces.push({ at, value });
         at += value.ticks;
     }
@@ -484,9 +506,9 @@ function piecesBetween(from, to) {
  * in 4/4 the two beats of either half of the bar take one half rest (so
  * three beats from beat 1 are a half and a quarter, never a dotted half,
  * and beats 2-3 are two quarters, never a half).
- * @param {TimelineBar} bar @param {number} from @param {number} to
+ * @param {TimelineBar} bar @param {number} from @param {number} to @param {string} part
  */
-function restPieces(bar, from, to) {
+function restPieces(bar, from, to, part) {
     const beat = beatTicks(bar.meter);
     /** @type {Array<[number, number]>} */
     const spans = [];
@@ -498,24 +520,24 @@ function restPieces(bar, from, to) {
         spans.push([at, next]);
         at = next;
     }
-    return spans.flatMap(([start, end]) => piecesBetween(start, end));
+    return spans.flatMap(([start, end]) => piecesBetween(bar, start, end, `${part} rest`));
 }
 
 /**
  * Notes keep their length where it reads clearly; in 4/4 a note that
  * starts off the beat and crosses the middle of the bar is tied there,
  * so the half bar stays visible.
- * @param {TimelineBar} bar @param {number} from @param {number} to
+ * @param {TimelineBar} bar @param {number} from @param {number} to @param {string} part
  */
-function notePieces(bar, from, to) {
+function notePieces(bar, from, to, part) {
     if (isCommonTime(bar)) {
         const start = positionInBar(bar, from);
         const middle = from + (48 - start);
         if (start % 24 !== 0 && start < 48 && middle < to) {
-            return [...piecesBetween(from, middle), ...piecesBetween(middle, to)];
+            return [...piecesBetween(bar, from, middle, `${part} note`), ...piecesBetween(bar, middle, to, `${part} note`)];
         }
     }
-    return piecesBetween(from, to);
+    return piecesBetween(bar, from, to, `${part} note`);
 }
 
 /**
@@ -559,8 +581,9 @@ export function handLayers(sheet, timeline, hand) {
         const startTick = absoluteTick(timeline, event);
         const same = merged.find(other => other.startTick === startTick && other.durationTicks === event.durationTicks);
         if (same) {
+            // The chord keeps its first event's id: ids are unique sheet-wide
+            // (the validator), so it cannot collide with any other event's.
             same.midis = [...new Set([...same.midis, ...event.midis])].sort((a, b) => a - b);
-            same.id = `${same.id}+${event.id}`;
         } else {
             merged.push({ id: event.id, startTick, durationTicks: event.durationTicks, midis: [...event.midis] });
         }
@@ -577,6 +600,56 @@ export function handLayers(sheet, timeline, hand) {
         else layers.push([event]);
     }
     return layers;
+}
+
+/**
+ * @typedef {{ vocal: Map<number, NotationToken[]>, right: Array<Map<number, NotationToken[]>>, left: Array<Map<number, NotationToken[]>> }} SheetNotation
+ */
+
+/**
+ * Every staff line a level draws: the vocal line (L2 and up) and each
+ * hand's layers (L3; an empty hand is one line of rests). The view draws
+ * exactly this, and `writableLevel` asks it whether a level can be drawn.
+ * @param {LeadSheet} sheet reduced to L2 or L3
+ * @param {TimelineBar[]} timeline
+ * @returns {SheetNotation}
+ */
+export function notateSheet(sheet, timeline) {
+    if (sheet.level === 'L1') throw new Error('notateSheet: L1 has no staves');
+    const vocal = notateLine(melodyEvents(sheet, timeline), timeline, 'rest', 'melody');
+    /** @param {'left' | 'right'} hand */
+    const handLines = hand => {
+        if (sheet.level !== 'L3') return [];
+        const layers = handLayers(sheet, timeline, hand);
+        if (!layers.length) return [notateLine([], timeline, 'rest', `${hand} hand`)];
+        return layers.map((layer, index) => notateLine(layer, timeline, index === 0 ? 'rest' : 'space', `${hand} hand`));
+    };
+    return { vocal, right: handLines('right'), left: handLines('left') };
+}
+
+/**
+ * The highest level of a valid sheet that notation can write, and why
+ * the next level up cannot (null when the sheet's own level can be
+ * drawn). L1 is words and chord names, so it always can. Transposition
+ * moves pitches only, so this holds for every key and octave.
+ * @param {LeadSheet} sheet
+ * @returns {{ level: 'L1' | 'L2' | 'L3', problem: string | null }}
+ */
+export function writableLevel(sheet) {
+    /** @type {string | null} */
+    let problem = null;
+    for (let index = LEVELS.indexOf(sheet.level); index > 0; index--) {
+        const level = /** @type {'L2' | 'L3'} */ (LEVELS[index]);
+        const reduced = /** @type {LeadSheet} */ (reduceToLevel(sheet, level));
+        try {
+            notateSheet(reduced, barTimeline(reduced));
+            return { level, problem };
+        } catch (err) {
+            if (!(err instanceof NotationError)) throw err;
+            problem = `${level} cannot be drawn: ${err.message}`;
+        }
+    }
+    return { level: 'L1', problem };
 }
 
 //-------------------------------------------------------------------
@@ -659,6 +732,19 @@ export function playbackEvents(sheet, timeline, parts) {
     }
     events.sort((a, b) => a.startTick - b.startTick);
     return events;
+}
+
+/**
+ * Where playback resumes at `tick`: the first event still sounding there
+ * or starting later. A note held across the resume point is struck again
+ * for its remainder, so a key or speed change mid-note never leaves it
+ * silent.
+ * @param {PlaybackEvent[]} events sorted by startTick
+ * @param {number} tick
+ */
+export function resumeIndex(events, tick) {
+    const index = events.findIndex(event => event.startTick + event.durationTicks > tick);
+    return index < 0 ? events.length : index;
 }
 
 //-------------------------------------------------------------------

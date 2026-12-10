@@ -349,7 +349,8 @@ its key are remembered for the next visit.
   the words under their notes (a line after a word held over several
   notes). **L3 piano** adds the piano part on a
   grand staff. A sheet that holds less than L3 disables the higher
-  buttons and says so.
+  buttons and says so; so does a sheet whose rhythm cannot be written in
+  notes (a length off the 32nd/triplet grid), naming the bar and beat.
 - **Key and range.** **My low** / **My high** set the singer's comfortable
   range; **fit my range** (also applied when a sheet opens) picks the
   transposition. **Key** moves the whole song, piano included, by
@@ -363,7 +364,9 @@ its key are remembered for the next visit.
   the written tempo. A red cursor and orange noteheads (yellow words on
   L1) follow what is sounding; **follow** scrolls to keep it in view.
   Click a bar (or a word on L1) to play from there. Stop goes back to the
-  start; Pause stays.
+  start; Pause stays. While the piano sounds load, Play reads
+  **Starting**; Stop or another press cancels it. A change while playing
+  is heard at once: held notes sound again in the new key or speed.
 - **Listen.** With the microphone on, the readout shows the sung note,
   the melody note at the cursor, and how far off the singing is (cents
   within a semitone, whole semitones beyond, so a wrong octave reads

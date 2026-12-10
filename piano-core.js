@@ -233,9 +233,13 @@ const PianoCore = (function () {
             },
             // Kill every sounding voice now. Each voice's own gain ramps
             // to zero over the declick fade; nothing is hidden behind a
-            // master mute, and nothing can come back later.
+            // master mute, and nothing can come back later. "Now" is the
+            // raw audio clock, not Tone.now(): that adds the ~0.1s
+            // scheduling lookAhead, and the AudibleIn methods may start a
+            // new voice 5ms out, so a lookAhead kill let old and new
+            // voices sound together.
             stopAll() {
-                const now = Tone.now();
+                const now = Tone.context.currentTime;
                 const nowMs = performance.now();
                 voices.forEach(voice => {
                     if (voice.endsAtMs <= nowMs) return;

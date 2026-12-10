@@ -41,17 +41,21 @@ async function importModule(file, rewrite) {
         written(96) === 'w' && written(72) === 'h.' && written(36) === 'q.' && written(8) === '8t');
     report.check('other lengths take the fewest tied values, then the fewest triplets (30 = q 16, 20 = 8 8t)',
         written(30) === 'q 16' && written(20) === '8 8t');
-    let offGrid = '';
-    try { M.splitTicks(5); } catch (error) { offGrid = String(error); }
-    report.check('a length no written value reaches is refused loudly (5 ticks)', /5 ticks cannot be written/.test(offGrid));
+    /** @type {unknown} */
+    let offGrid = null;
+    try { M.splitTicks(5); } catch (error) { offGrid = error; }
+    report.check('a length no written value reaches is refused loudly as a NotationError (5 ticks)',
+        offGrid instanceof M.NotationError && /5\/24 of a beat cannot be written/.test(String(offGrid)));
 
     //-------NOTATION FILLS EVERY BAR-------
     for (const [label, sheet] of [['example', example], ['fixture', fixture]]) {
         const timeline = M.barTimeline(sheet);
+        // notateSheet is exactly what the view draws.
+        const notation = M.notateSheet(sheet, timeline);
         const lines = [
-            { name: 'melody', line: M.notateLine(M.melodyEvents(sheet, timeline), timeline, 'rest') },
-            ...['left', 'right'].flatMap(hand => M.handLayers(sheet, timeline, hand)
-                .map((layer, index) => ({ name: `${hand} hand layer ${index}`, line: M.notateLine(layer, timeline, index ? 'space' : 'rest') })))
+            { name: 'melody', line: notation.vocal },
+            ...notation.left.map((line, index) => ({ name: `left hand layer ${index}`, line })),
+            ...notation.right.map((line, index) => ({ name: `right hand layer ${index}`, line }))
         ];
         const bad = [];
         for (const { name, line } of lines) {
@@ -65,13 +69,13 @@ async function importModule(file, rewrite) {
         }
         report.check(`${label}: every voice fills every bar exactly, without gaps (${bad.join('; ') || 'all bars'})`, bad.length === 0);
     }
-    const fixtureMelody = M.notateLine(M.melodyEvents(fixture, fixtureTimeline), fixtureTimeline, 'rest');
+    const fixtureMelody = M.notateLine(M.melodyEvents(fixture, fixtureTimeline), fixtureTimeline, 'rest', 'melody');
     const held = [...(fixtureMelody.get(2) || []), ...(fixtureMelody.get(3) || [])].filter(token => token.eventId === 'm4');
     report.check('a note held across a barline is tied into the next bar (m4: whole, then tied half)',
         held.length === 2 && held[0].tieToNext && !held[0].tieFromPrevious && held[1].tieFromPrevious && !held[1].tieToNext
         && held[0].value.duration === 'w' && held[1].value.duration === 'h');
     const exampleTimeline = M.barTimeline(example);
-    const exampleMelody = M.notateLine(M.melodyEvents(example, exampleTimeline), exampleTimeline, 'rest');
+    const exampleMelody = M.notateLine(M.melodyEvents(example, exampleTimeline), exampleTimeline, 'rest', 'melody');
     const intro = exampleMelody.get(1) || [];
     report.check('an empty bar is one whole-bar rest', intro.length === 1 && intro[0].fullBar && intro[0].kind === 'rest');
     report.check('the example writes its triplet as three triplet eighths (bar 6)',
@@ -87,18 +91,18 @@ async function importModule(file, rewrite) {
         ...fixture, pickupTicks: 0, bars: [{ number: 1, startSeconds: null, endSeconds: null }],
         meters: [{ bar: 1, numerator, denominator }], keys: [{ bar: 1, root: 0, type: 'major' }]
     });
-    const offBeat = M.notateLine([{ id: 'o', startTick: 12, durationTicks: 48, midis: [60] }], oneBar(4, 4), 'rest').get(1) || [];
+    const offBeat = M.notateLine([{ id: 'o', startTick: 12, durationTicks: 48, midis: [60] }], oneBar(4, 4), 'rest', 'melody').get(1) || [];
     report.check(`in 4/4 an off-beat note crossing the middle of the bar is tied there (${shape(offBeat)})`,
         shape(offBeat) === 'r8 nq.~ n8 r8 rq');
-    const onBeat = M.notateLine([{ id: 'b', startTick: 24, durationTicks: 48, midis: [60] }], oneBar(4, 4), 'rest').get(1) || [];
+    const onBeat = M.notateLine([{ id: 'b', startTick: 24, durationTicks: 48, midis: [60] }], oneBar(4, 4), 'rest', 'melody').get(1) || [];
     report.check(`a note on beat 2 may cross the middle as one half note (${shape(onBeat)})`, shape(onBeat) === 'rq nh rq');
-    const compound = M.notateLine([{ id: 'c', startTick: 0, durationTicks: 12, midis: [60] }], oneBar(6, 8), 'rest').get(1) || [];
+    const compound = M.notateLine([{ id: 'c', startTick: 0, durationTicks: 12, midis: [60] }], oneBar(6, 8), 'rest', 'melody').get(1) || [];
     report.check(`in 6/8 rests fill out the dotted-quarter beat, then rest a whole beat (${shape(compound)})`,
         M.beatTicks({ numerator: 6, denominator: 8 }) === 36 && shape(compound) === 'n8 rq rq.');
 
     let overlap = '';
     try {
-        M.notateLine([{ id: 'a', startTick: 0, durationTicks: 48, midis: [60] }, { id: 'b', startTick: 24, durationTicks: 24, midis: [62] }], exampleTimeline, 'rest');
+        M.notateLine([{ id: 'a', startTick: 0, durationTicks: 48, midis: [60] }, { id: 'b', startTick: 24, durationTicks: 24, midis: [62] }], exampleTimeline, 'rest', 'melody');
     } catch (error) { overlap = String(error); }
     report.check('one voice refuses overlapping events', /overlaps/.test(overlap));
     const layered = M.handLayers({ ...fixture, accompaniment: [
@@ -110,6 +114,30 @@ async function importModule(file, rewrite) {
     report.check('a hand with a held bass under moving chords splits into two layers; same-start same-length events merge',
         layered.length === 2 && layered[0].length === 1 && layered[1].length === 2
         && layered[1][0].midis.join() === '50,55,59');
+    // Codex audit 2026-12-10: merged ids were "a+b", which another event may
+    // already be called, so a tie could join the wrong hand. A merged chord
+    // keeps its first event's id (unique sheet-wide).
+    const collide = { ...fixture, accompaniment: [
+        { id: 'a', bar: 1, tick: 0, durationTicks: 120, hand: 'right', midis: [60] },
+        { id: 'b', bar: 1, tick: 0, durationTicks: 120, hand: 'right', midis: [64] },
+        { id: 'a+b', bar: 1, tick: 0, durationTicks: 120, hand: 'left', midis: [48, 52] }
+    ] };
+    const rightIds = M.handLayers(collide, fixtureTimeline, 'right').flat().map(event => event.id);
+    const leftIds = M.handLayers(collide, fixtureTimeline, 'left').flat().map(event => event.id);
+    report.check(`a merged chord keeps its first event's id, so ids stay unique across hands (right ${rightIds}, left ${leftIds})`,
+        rightIds.join() === 'a' && leftIds.join() === 'a+b');
+
+    //-------DRAWABLE LEVELS-------
+    const exampleWritable = M.writableLevel(example);
+    report.check('a sheet on the rhythm grid can be drawn at its own level', exampleWritable.level === 'L3' && exampleWritable.problem === null);
+    const shortMelody = { ...fixture, melody: fixture.melody.map((note, i) => i === 1 ? { ...note, durationTicks: note.durationTicks - 1 } : note) };
+    const melodyOff = M.writableLevel(shortMelody);
+    report.check(`a melody off the grid can be shown only as L1, and the reason names the bar (${melodyOff.problem})`,
+        melodyOff.level === 'L1' && /^L2 cannot be drawn: bar \d+, (on beat \d|between beats \d and \d|after beat \d): a melody (rest|note) 1\/24 of a beat long/.test(melodyOff.problem || ''));
+    const shortPiano = { ...fixture, accompaniment: fixture.accompaniment.map((event, i) => i === 0 ? { ...event, durationTicks: event.durationTicks - 1 } : event) };
+    const pianoOff = M.writableLevel(shortPiano);
+    report.check(`a piano part off the grid keeps L2 and names the hand (${pianoOff.problem})`,
+        pianoOff.level === 'L2' && /^L3 cannot be drawn: bar \d+, .*: a (left|right) hand/.test(pianoOff.problem || ''));
 
     //-------TRANSPOSITION-------
     const up2 = M.transposeSheet(fixture, { keySemitones: 2, melodyOctaves: 0 });
@@ -165,6 +193,18 @@ async function importModule(file, rewrite) {
         l3Events.filter(event => event.part === 'piano').length === example.accompaniment.length
         && l3Events.filter(event => event.part === 'melody').length === example.melody.length
         && l3Events.every((event, i) => i === 0 || l3Events[i - 1].startTick <= event.startTick));
+
+    //-------RESUMING MID-NOTE-------
+    const resumeEvents = [
+        { startTick: 0, durationTicks: 96, midis: [48], part: 'piano' },
+        { startTick: 0, durationTicks: 24, midis: [60], part: 'melody' },
+        { startTick: 24, durationTicks: 24, midis: [62], part: 'melody' },
+        { startTick: 48, durationTicks: 48, midis: [64], part: 'melody' }
+    ];
+    // Codex audit 2026-12-10: resuming at tick 30 used to skip the held bass and the note on beat 2.
+    report.check('resuming mid-bar starts with the first event still sounding (a held bass), not the next onset',
+        M.resumeIndex(resumeEvents, 30) === 0 && M.resumeIndex(resumeEvents.slice(1), 30) === 1
+        && M.resumeIndex(resumeEvents, 96) === resumeEvents.length);
 
     //-------L1 LINES-------
     const lines = M.sheetLines(LeadSheet.reduceToLevel(example, 'L1'), exampleTimeline);
