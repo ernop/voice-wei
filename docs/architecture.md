@@ -357,12 +357,23 @@ imports three modules:
 - **Notation tokens.** `notateLine` turns one non-overlapping voice into
   per-bar tokens (note, rest, or invisible spacer for a second voice),
   splitting at barlines and into written values (whole to 32nd, dotted,
-  triplet; fewest pieces, then fewest triplets) joined by ties. Two
-  metric rules keep the beat visible: rests never span a beat boundary
-  (`beatTicks`: the denominator's note, or a dotted note in compound
-  meters), except that in 4/4 either half of the bar takes one half rest;
-  and in 4/4 a note that starts off the beat and crosses the middle of the
-  bar is tied there. Every bar's tokens sum exactly to the bar (tested on
+  triplet; fewest pieces, then fewest triplets) joined by ties. Metric
+  rules keep the beat visible:
+  - Rests never span a beat boundary (`beatTicks`: the denominator's note,
+    or a dotted note in compound meters), except that in 4/4 either half
+    of the bar takes one half rest.
+  - In 4/4, a note that starts off the beat and crosses the middle of the
+    bar is tied there. Other syncopations across a simple beat stay one
+    note, as written music does.
+  - In compound meters (6/8, 9/8, 12/8; lyrics-overlay writes triplet-feel
+    songs in them since 2026-12-10), a note never hides the dotted beat
+    (`compoundNoteSpans`). It is tied at the first beat it crosses from off
+    the beat. Its whole beats are dotted values, and anything left after
+    its last beat is tied on. So four eighths from beat 1 are a dotted
+    quarter tied to an eighth, and a full 9/8 bar is a dotted half tied to
+    a dotted quarter, never a whole tied to an eighth.
+
+  Every bar's tokens sum exactly to the bar (tested on
   both sheets). `notateSheet` produces every staff line a level draws
   (vocal line, each hand's layers); the view draws exactly that. A length
   no written value reaches (1, 2 or 5 ticks) throws `NotationError` naming

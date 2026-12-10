@@ -99,6 +99,25 @@ async function importModule(file, rewrite) {
     const compound = M.notateLine([{ id: 'c', startTick: 0, durationTicks: 12, midis: [60] }], oneBar(6, 8), 'rest', 'melody').get(1) || [];
     report.check(`in 6/8 rests fill out the dotted-quarter beat, then rest a whole beat (${shape(compound)})`,
         M.beatTicks({ numerator: 6, denominator: 8 }) === 36 && shape(compound) === 'n8 rq rq.');
+    // lyrics-overlay writes triplet-feel songs in 6/8, 9/8 and 12/8 (2026-12-10):
+    // in compound time a note never hides the dotted beat (compoundNoteSpans).
+    const compoundShape = (/** @type {number} */ numerator, /** @type {Array<[number, number]>} */ notes) => shape(M.notateLine(
+        notes.map(([start, length], i) => ({ id: `k${i}`, startTick: start * 12, durationTicks: length * 12, midis: [60 + i] })),
+        oneBar(numerator, 8), 'rest', 'melody').get(1) || []);
+    const compoundCases = [
+        { what: 'four eighths from beat 1 are a dotted quarter tied to an eighth, not a half', numerator: 6, notes: [[0, 4], [4, 2]], want: 'nq.~ n8 nq' },
+        { what: 'a quarter across the middle of 6/8 is tied there', numerator: 6, notes: [[0, 2], [2, 2], [4, 1], [5, 1]], want: 'nq n8~ n8 n8 n8' },
+        { what: 'q e q e keeps its shape (nothing crosses a beat)', numerator: 6, notes: [[0, 2], [2, 1], [3, 2], [5, 1]], want: 'nq n8 nq n8' },
+        { what: 'two beats from beat 1 are one dotted half', numerator: 6, notes: [[0, 6]], want: 'nh.' },
+        { what: 'a full 9/8 bar is a dotted half tied to a dotted quarter, not a whole tied to an eighth', numerator: 9, notes: [[0, 9]], want: 'nh.~ nq.' },
+        { what: 'an off-beat dotted quarter in 9/8 is tied at the beat it crosses', numerator: 9, notes: [[0, 1], [1, 3], [5, 1], [6, 2], [8, 1]], want: 'n8 nq~ n8 r8 n8 nq n8' },
+        { what: 'a full 12/8 bar is one dotted whole', numerator: 12, notes: [[0, 12]], want: 'nw.' },
+        { what: 'beats 2-4 of 12/8 are a dotted half from beat 2, tied to a dotted quarter', numerator: 12, notes: [[3, 9]], want: 'rq. nh.~ nq.' }
+    ];
+    for (const { what, numerator, notes, want } of compoundCases) {
+        const got = compoundShape(numerator, notes);
+        report.check(`${numerator}/8: ${what} (${got})`, got === want);
+    }
 
     let overlap = '';
     try {

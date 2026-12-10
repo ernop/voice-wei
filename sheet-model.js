@@ -458,8 +458,12 @@ export function notateLine(events, timeline, gap, part) {
  */
 export function beatTicks(meter) {
     const unit = 96 / meter.denominator;
-    const compound = meter.denominator >= 8 && meter.numerator % 3 === 0 && meter.numerator > 3;
-    return compound ? unit * 3 : unit;
+    return isCompound(meter) ? unit * 3 : unit;
+}
+
+/** @param {SheetMeter} meter */
+function isCompound(meter) {
+    return meter.denominator >= 8 && meter.numerator % 3 === 0 && meter.numerator > 3;
 }
 
 /**
@@ -526,10 +530,13 @@ function restPieces(bar, from, to, part) {
 /**
  * Notes keep their length where it reads clearly; in 4/4 a note that
  * starts off the beat and crosses the middle of the bar is tied there,
- * so the half bar stays visible.
+ * so the half bar stays visible. Compound meters: compoundNoteSpans.
  * @param {TimelineBar} bar @param {number} from @param {number} to @param {string} part
  */
 function notePieces(bar, from, to, part) {
+    if (isCompound(bar.meter)) {
+        return compoundNoteSpans(bar, from, to).flatMap(([start, end]) => piecesBetween(bar, start, end, `${part} note`));
+    }
     if (isCommonTime(bar)) {
         const start = positionInBar(bar, from);
         const middle = from + (48 - start);
@@ -538,6 +545,43 @@ function notePieces(bar, from, to, part) {
         }
     }
     return piecesBetween(bar, from, to, `${part} note`);
+}
+
+/** Whole-beat runs written as one value where one exists: 4 beats (12/8 bar), 2, 1. */
+const COMPOUND_BEAT_RUNS = [4, 2, 1];
+
+/**
+ * In compound meters the dotted beat is what a reader counts, and a note
+ * that hides it reads as the wrong rhythm. Unlike simple meters, where a
+ * syncopation across the beat is normal, a note is tied at the first beat
+ * it crosses from off the beat; its whole beats are dotted values; what is
+ * left after its last beat is tied on. In 6/8, four eighths from beat 1
+ * are a dotted quarter tied to an eighth (never a half note), and a full
+ * 9/8 bar is a dotted half tied to a dotted quarter (never a whole note
+ * tied to an eighth).
+ * @param {TimelineBar} bar @param {number} from @param {number} to
+ * @returns {Array<[number, number]>}
+ */
+function compoundNoteSpans(bar, from, to) {
+    const beat = beatTicks(bar.meter);
+    /** @type {Array<[number, number]>} */
+    const spans = [];
+    let at = from;
+    const offset = positionInBar(bar, at) % beat;
+    if (offset !== 0) {
+        const next = Math.min(to, at + beat - offset);
+        spans.push([at, next]);
+        at = next;
+    }
+    const lastBeat = at + Math.floor((to - at) / beat) * beat;
+    while (at < lastBeat) {
+        const run = COMPOUND_BEAT_RUNS.find(beats => at + beats * beat <= lastBeat
+            && NOTE_VALUES.some(value => value.ticks === beats * beat)) ?? 1;
+        spans.push([at, at + run * beat]);
+        at += run * beat;
+    }
+    if (at < to) spans.push([at, to]);
+    return spans;
 }
 
 /**
