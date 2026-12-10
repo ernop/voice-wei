@@ -179,9 +179,10 @@
     transform: translate(-50%, -85%);
 }
 
+/* A border, not a background: browsers drop backgrounds when printing. */
 .sheet-system-text > .sheet-extender {
-    height: 1px;
-    background: #000;
+    height: 0;
+    border-top: 1px solid #000;
 }
 
 .sheet-chord {
@@ -295,6 +296,17 @@
 }
 
 @media print {
+    /* The site shell scrolls inside main with body and .container clipped
+       to the screen; paper needs the whole sheet to flow across pages. */
+    body,
+    .container,
+    main {
+        display: block;
+        height: auto;
+        min-height: 0;
+        overflow: visible;
+    }
+
     body {
         background: #fff !important;
     }

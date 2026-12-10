@@ -78,7 +78,10 @@ const WAIT = { timeout: 20000 };
         level: window.sheetDebug.shownLevel(),
         notes: document.querySelectorAll('.sheet-system svg .vf-stavenote').length,
         lyrics: document.querySelectorAll('.sheet-lyric').length,
-        extenders: document.querySelectorAll('.sheet-extender').length
+        extenders: document.querySelectorAll('.sheet-extender').length,
+        // Browsers drop backgrounds on paper, so the line must be a border.
+        extenderBorder: document.querySelector('.sheet-extender')
+            ? getComputedStyle(/** @type {Element} */ (document.querySelector('.sheet-extender'))).borderTopWidth : ''
     }));
     await tab.click('[data-sheet-level="L1"]');
     const l1 = await tab.evaluate(() => ({
@@ -91,6 +94,7 @@ const WAIT = { timeout: 20000 };
         l2.level === 'L2' && l2.notes > 0 && l2.notes < pianoStaves && l2.lyrics === 46);
     // road (tied), ing, low, now and flows are each sung over more than one note.
     report.check(`syllables held over several notes get extender lines (${l2.extenders})`, l2.extenders === 5);
+    report.check(`extender lines are drawn with a border, so they print (${l2.extenderBorder})`, l2.extenderBorder === '1px');
     report.check(`L1 is chords over words: no staves, one line per lyric line (${l1.lines}), first chord ${l1.firstChord}`,
         l1.level === 'L1' && l1.systems === 0 && l1.lines === 6 && l1.firstChord === 'D/F#');
     report.check(`switching levels makes no request (${requests.length})`, requests.length === 0);
@@ -189,14 +193,20 @@ const WAIT = { timeout: 20000 };
     const print = await tab.evaluate(() => {
         const visible = (/** @type {string} */ selector) => Array.from(document.querySelectorAll(selector))
             .some(el => getComputedStyle(el).display !== 'none' && (/** @type {HTMLElement} */ (el)).offsetParent !== null);
+        const container = /** @type {HTMLElement} */ (document.querySelector('.container'));
         return {
             controls: visible('.sheet-controls') || visible('.sheet-transport') || visible('#siteHeader') || visible('.sheet-level-row'),
             sheet: visible('.sheet-system'),
-            width: document.querySelector('.sheet-system svg')?.getAttribute('width')
+            width: document.querySelector('.sheet-system svg')?.getAttribute('width'),
+            clipped: [document.body, container, document.querySelector('main')]
+                .some(el => el && getComputedStyle(el).overflow !== 'visible')
+                || container.getBoundingClientRect().height < document.querySelectorAll('.sheet-system').length * 100
         };
     });
     report.check(`print shows the sheet at paper width without any control (svg width ${print.width})`,
         !print.controls && print.sheet && print.width === '700');
+    // The site shell clips to the screen; on paper that cut the sheet to its first page.
+    report.check('print lets the sheet run onto further pages (no clipping container)', !print.clipped);
     await tab.emulateMedia({ media: 'screen' });
     await tab.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 

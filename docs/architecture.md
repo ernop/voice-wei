@@ -408,8 +408,13 @@ imports three modules:
   continuous sung MIDI value to the key-spelled staff step; the trace
   draws on a canvas over each system's vocal staff while playing.
 - **Printing.** `beforeprint` redraws at paper width (700 px, scale 1);
-  print CSS hides every control, the cursor and the trace; `afterprint`
-  restores the screen layout.
+  print CSS hides every control, the cursor and the trace, keeps each
+  system on one page, and undoes the site shell's screen clipping (body
+  and `.container` fit the viewport and `main` scrolls; on paper that cut
+  the sheet to one page). Lines that must print are borders, not
+  backgrounds (browsers drop backgrounds). `afterprint` restores the
+  screen layout. Checked by rendering the example to PDF in Chromium
+  (L3: three Letter pages, no system split).
 
 How the other modules line up with the document (audit 2026-12-09):
 
