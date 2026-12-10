@@ -384,13 +384,17 @@ imports three modules:
 - **Multi-bar rests.** `drawnBars` merges a run of two or more bars that
   are empty in every staff line into one drawn bar (VexFlow
   `MultiMeasureRest`, its count in a row of its own under the chord
-  names, since "Am" beside "13" read as Am13). A run breaks before any bar
-  that starts a chord, a section, or a key or meter change, so each stays
-  visible. The merged bar spans its bars' ticks; `xAtTick` / `tickAtX` map
-  ticks linearly across it, so the cursor and trace cross it evenly and a
-  click seeks to the bar under it. Lyrics-overlay's produced sheets of 60
-  real songs are 36% empty vocal bars at L2; merging takes 11% of L2
-  systems away (L3 rarely merges: the produced left hand plays each bar).
+  names, since "Am" beside "13" read as Am13, and above the treble staff
+  on L3). A run breaks before any bar that starts a chord, a section, or a
+  key or meter change, and leaves bars with mid-bar chord changes
+  (`tick > 0`) unmerged so every chord keeps its beat and spacing. Collapsed
+  rests still record in the vocal token stream so lyric extenders close
+  before them. The merged bar spans its bars' ticks; `xAtTick` /
+  `seekBarStartTick` map ticks linearly across it and clamp clicks to the
+  clicked system's bars, so the cursor and trace cross evenly and a click
+  seeks to the bar under it. Lyrics-overlay's produced sheets of 60 real
+  songs are 36% empty vocal bars at L2; merging takes 11% of L2 systems
+  away (L3 rarely merges: the produced left hand plays each bar).
 - **Text over staves.** Chord symbols, lyrics and section labels are HTML
   spans laid over each system's SVG, so they center exactly, scale with
   Size and print as text. A word-final syllable sung over more than one note (a

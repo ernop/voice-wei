@@ -13,7 +13,7 @@
 
 import { chordSymbol } from './lead-sheet.js';
 import {
-    barTimeline, timelineEndTick, notateSheet, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, tickAtX
+    barTimeline, timelineEndTick, notateSheet, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, seekBarStartTick
 } from './sheet-model.js';
 
 /** VexFlow staff line spacing (px, unscaled) and half of it. */
@@ -229,7 +229,9 @@ export function createSheetView(config) {
         drawnList = drawn;
         const barWidths = drawn.map(bar => ({
             number: bar.number,
-            minWidth: bar.barCount > 1 ? MULTI_REST_WIDTH : barMinWidth(bar, vocal, right, left, syllables, spans)
+            minWidth: bar.barCount > 1
+                ? multiRestMinWidth(bar, spans, bar.number === timeline[0].number)
+                : barMinWidth(bar, vocal, right, left, syllables, spans)
         }));
         const keyWidth = Math.abs(keyAccidentalCount(timeline[0].key)) * 10;
         const opening = 44 + keyWidth + BRACE_ROOM * (piano ? 1 : 0);
@@ -258,6 +260,21 @@ export function createSheetView(config) {
         const major = key.type === 'minor' ? (key.root + 3) % 12 : key.root;
         // Circle of fifths position of each major key's pitch class.
         return [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][major];
+    }
+
+    /**
+     * Minimum width of a multi-bar rest: room for the bar itself, any chord
+     * opening it, and any mid-piece key or meter signature drawn inside it.
+     * @param {DrawnBar} bar
+     * @param {Array<{ chord: import('./sheet-model.js').SheetChord, startTick: number }>} spans
+     * @param {boolean} isFirstOfSheet
+     */
+    function multiRestMinWidth(bar, spans, isFirstOfSheet) {
+        const span = spans.find(candidate => candidate.startTick === bar.startTick);
+        const chordWidth = span ? measure(chordName(span.chord, bar), 'chord') + 16 : 0;
+        const sigWidth = isFirstOfSheet ? 0
+            : (bar.keyChanged ? Math.abs(keyAccidentalCount(bar.key)) * 10 + 14 : 0) + (bar.meterChanged ? 28 : 0);
+        return Math.max(MULTI_REST_WIDTH, chordWidth) + sigWidth;
     }
 
     /**
@@ -409,7 +426,7 @@ export function createSheetView(config) {
         let trebleTop = 0;
         let bassTop = 0;
         if (piano) {
-            trebleTop = y + PIANO_GAP / 2 + above(rightSteps, TREBLE_BOTTOM_STEP + STAFF_STEPS, 0);
+            trebleTop = y + PIANO_GAP / 2 + above(rightSteps, TREBLE_BOTTOM_STEP + STAFF_STEPS, 0) + (hasMultiRest ? MULTI_REST_ROOM : 0);
             const trebleBottom = trebleTop + 4 * LINE_SPACE;
             bassTop = trebleBottom + Math.max(PIANO_GAP, below(rightSteps, TREBLE_BOTTOM_STEP, 0) + above(leftSteps, BASS_BOTTOM_STEP + STAFF_STEPS, 0));
             y = bassTop + 4 * LINE_SPACE + below(leftSteps, BASS_BOTTOM_STEP, 10);
@@ -472,8 +489,15 @@ export function createSheetView(config) {
             }
             if (piano) new VF.StaveConnector(trebleStave, bassStave).setType(VF.StaveConnector.type.SINGLE_RIGHT).setContext(context).draw();
             if (bar.barCount > 1) {
-                staves.forEach(stave => new VF.MultiMeasureRest(bar.barCount, { number_of_measures: bar.barCount, number_glyph_point: MULTI_REST_NUMBER_POINT })
-                    .setStave(stave).setContext(context).draw());
+                staves.forEach(stave => new VF.MultiMeasureRest(bar.barCount, {
+                    number_of_measures: bar.barCount,
+                    number_glyph_point: MULTI_REST_NUMBER_POINT,
+                    show_number: stave !== bassStave
+                }).setStave(stave).setContext(context).draw());
+                // Record the collapsed vocal rest so lyric extenders close before it.
+                for (const token of args.vocal.get(bar.number) || []) {
+                    sung.push({ token, x: noteStart });
+                }
                 ticks.push({ tick: bar.startTick, x: noteStart - 4 });
                 ticks.push({ tick: bar.startTick + bar.ticks, x: vocalStave.getX() + vocalStave.getWidth() - 4 });
                 x += width;
@@ -607,7 +631,7 @@ export function createSheetView(config) {
         element.addEventListener('click', event => {
             const rect = element.getBoundingClientRect();
             const unscaledX = (event.clientX - rect.left) / scale;
-            config.onSeek(barAt(tickAtX(dedup, unscaledX)).startTick);
+            config.onSeek(seekBarStartTick(timeline, dedup, systemEnd, unscaledX));
         });
 
         const vocalBottomLine = vocalBottom;

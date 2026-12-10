@@ -213,11 +213,19 @@ async function importModule(file, rewrite) {
     const quietChange = { ...quiet, chords: [...quiet.chords, { bar: 15, tick: 0, root: 2, quality: 'major', bass: null }] };
     report.check(`a chord change starts a new drawn bar, so it stays visible (${runsAt(quietChange, 'L2')})`,
         runsAt(quietChange, 'L2') === '13x2:192 15x2:192');
+    const quietMidBar = { ...quiet, chords: [...quiet.chords, { bar: 13, tick: 48, root: 2, quality: 'major', bass: null }] };
+    report.check(`a bar with a mid-bar chord stays unmerged while later empty bars still merge (${runsAt(quietMidBar, 'L2')})`,
+        runsAt(quietMidBar, 'L2') === '14x3:288');
     report.check(`bars where the piano plays are not rests at L3 (${runsAt(quiet, 'L3') || 'none'})`, runsAt(quiet, 'L3') === '');
     report.check('the example has no run of empty bars to merge', runsAt(example, 'L2') === '');
     const across = [{ tick: 1152, x: 40 }, { tick: 1536, x: 140 }];
     report.check('ticks map evenly across a multi-bar rest and back (a click there seeks to the bar under it)',
         M.xAtTick(across, 1344) === 90 && M.tickAtX(across, 115) === 1440 && M.tickAtX(across, 10) === 1152 && M.tickAtX(across, 500) === 1536);
+    const sys1Points = [{ tick: 0, x: 40 }, { tick: 384, x: 400 }];
+    report.check('clicking at or past a non-final system right edge stays on its last bar rather than jumping to the next system',
+        M.seekBarStartTick(exampleTimeline, sys1Points, 384, 400) === 288
+        && M.seekBarStartTick(exampleTimeline, sys1Points, 384, 900) === 288
+        && M.seekBarStartTick(exampleTimeline, across, 1536, 115) === 1440);
 
     //-------RESUMING MID-NOTE-------
     const resumeEvents = [

@@ -637,8 +637,9 @@ export function notateSheet(sheet, timeline) {
  * songs are about a third instrumental bars at L2). A run never hides
  * anything a reader needs: it breaks before a bar that starts a chord, a
  * section, or a key or meter change, so each of those still opens a drawn
- * bar. A merged bar spans its bars' ticks, so ticks map to x linearly
- * across it.
+ * bar, and a bar with a mid-bar chord change (tick > 0) stays unmerged so
+ * its chord timing remains readable and spaced. A merged bar spans its
+ * bars' ticks, so ticks map to x linearly across it.
  * @param {LeadSheet} sheet the sheet shown (chords and sections)
  * @param {TimelineBar[]} timeline
  * @param {SheetNotation} notation
@@ -646,6 +647,7 @@ export function notateSheet(sheet, timeline) {
  */
 export function drawnBars(sheet, timeline, notation) {
     const opensBar = new Set([...sheet.chords.map(chord => chord.bar), ...sheet.sections.map(section => section.bar)]);
+    const midBarChord = new Set(sheet.chords.filter(chord => chord.tick > 0).map(chord => chord.bar));
     /** @param {number} number */
     const silent = number => {
         const restOnly = (/** @type {Map<number, NotationToken[]>} */ line) => {
@@ -661,6 +663,7 @@ export function drawnBars(sheet, timeline, notation) {
     for (const bar of timeline) {
         const run = drawn[drawn.length - 1];
         const joins = run && silent(bar.number) && silent(run.number)
+            && !midBarChord.has(run.number)
             && !bar.meterChanged && !bar.keyChanged && !opensBar.has(bar.number);
         if (joins) {
             run.ticks += bar.ticks;
@@ -950,6 +953,7 @@ export function xAtTick(points, tick) {
  * @param {number} x
  */
 export function tickAtX(points, x) {
+    if (!points.length) return 0;
     if (x <= points[0].x) return points[0].tick;
     for (let i = 1; i < points.length; i++) {
         if (points[i].x >= x) {
@@ -959,6 +963,19 @@ export function tickAtX(points, x) {
         }
     }
     return points[points.length - 1].tick;
+}
+
+/**
+ * The timeline bar start under a click on a system. Clamps inside the
+ * system's half-open tick range so clicking at or past its right edge stays
+ * on that system's last bar rather than jumping to the next system.
+ * @param {TimelineBar[]} timeline
+ * @param {TickX[]} points sorted by tick, x ascending
+ * @param {number} systemEnd exclusive end tick of the clicked system
+ * @param {number} x
+ */
+export function seekBarStartTick(timeline, points, systemEnd, x) {
+    return barAtTick(timeline, Math.min(tickAtX(points, x), systemEnd - 1)).startTick;
 }
 
 /**

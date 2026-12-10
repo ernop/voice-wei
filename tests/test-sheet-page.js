@@ -239,8 +239,52 @@ const WAIT = { timeout: 20000 };
     const quietL3 = await tab.evaluate(() => window.sheetDebug.drawnBars().filter(bar => bar.barCount > 1));
     report.check(`four empty bars under one chord draw as one multi-bar rest at L2, not at L3 where the piano plays (${JSON.stringify(quietL2)})`,
         quietL2.length === 1 && quietL2[0].number === 13 && quietL2[0].barCount === 4 && quietL3.length === 0);
+    // Audit 2026-12-10: a lyric before a multi-bar rest must not extend across
+    // the collapsed rest onto a later wordless note.
+    const gapRaw = JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8'));
+    gapRaw.bars = gapRaw.bars.slice(0, 6);
+    gapRaw.sections = [];
+    gapRaw.chords = [{ bar: 1, tick: 0, root: 7, quality: 'major', bass: null }];
+    gapRaw.melody = [
+        { id: 'g1', bar: 1, tick: 0, durationTicks: 96, midi: 67 },
+        { id: 'g2', bar: 6, tick: 0, durationTicks: 96, midi: 69 }
+    ];
+    gapRaw.lyrics = [{ bar: 1, tick: 0, text: 'Hold', hyphenToNext: false, lineEnd: true }];
+    gapRaw.accompaniment = [{ id: 'a1', bar: 1, tick: 0, durationTicks: 96, hand: 'left', midis: [43, 50] }];
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), gapRaw);
+    await tab.click('[data-sheet-level="L2"]');
+    const gapL2 = await tab.evaluate(() => ({
+        rests: window.sheetDebug.drawnBars().filter(bar => bar.barCount > 1),
+        extenders: document.querySelectorAll('.sheet-extender').length
+    }));
+    await tab.click('[data-sheet-level="L3"]');
+    const gapL3 = await tab.evaluate(() => ({
+        rests: window.sheetDebug.drawnBars().filter(bar => bar.barCount > 1),
+        extenders: document.querySelectorAll('.sheet-extender').length
+    }));
+    report.check(`collapsed multi-bar rests break lyric extenders at L2 and L3 (L2 ${JSON.stringify(gapL2)}, L3 ${JSON.stringify(gapL3)})`,
+        gapL2.rests.length === 1 && gapL2.rests[0].barCount === 4 && gapL2.extenders === 0
+        && gapL3.rests.length === 1 && gapL3.rests[0].barCount === 4 && gapL3.extenders === 0);
     await tab.click('#exampleBtn');
     await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3' && window.sheetDebug.drawnBars().length === 16, null, WAIT);
+    // Audit 2026-12-10: clicking the right edge of a non-final system seeks to
+    // that system's last bar, not the first bar of the next system.
+    const edgeSeek = await tab.evaluate(() => {
+        const systems = document.querySelectorAll('.sheet-system');
+        if (systems.length < 2) return null;
+        const first = systems[0];
+        const second = systems[1];
+        const firstRect = first.getBoundingClientRect();
+        const secondRect = second.getBoundingClientRect();
+        second.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: secondRect.left + 1, clientY: secondRect.top + 10 }));
+        const secondStart = window.sheetDebug.positionTick();
+        first.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: firstRect.right - 1, clientY: firstRect.top + 10 }));
+        const firstEdge = window.sheetDebug.positionTick();
+        return { firstEdge, secondStart };
+    });
+    report.check(`clicking the right edge of system 1 stays on system 1's last bar (${JSON.stringify(edgeSeek)})`,
+        Boolean(edgeSeek) && edgeSeek.secondStart > 0 && edgeSeek.firstEdge === edgeSeek.secondStart - 96);
+    await tab.click('#stopBtn');
 
     //-------STOP WHILE PLAY IS STILL LOADING-------
     // Codex audit 2026-12-10: Play awaits the piano samples; Stop during
