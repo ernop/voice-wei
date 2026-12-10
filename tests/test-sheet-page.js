@@ -314,6 +314,99 @@ const WAIT = { timeout: 20000 };
         !afterStop.playing && afterStop.voices === 0 && afterStop.label === 'Play');
     await slow.close();
 
+    //-------IMPORT FROM LYRICS OVERLAY (window.postMessage)-------
+    // Ernest, 2026-12-10, option B: the overlay's page (http://127.0.0.1:8792)
+    // opens sheet.html?import=lyrics-overlay; Sheet says it is ready; the
+    // overlay sends the sheet; Sheet validates it like a file and answers.
+    // A routed stand-in page plays the overlay (and, on 8793, an impostor).
+    const OVERLAY_PAGE = `<!doctype html><title>overlay stand-in</title><script>
+        window.acks = []; window.readyFrom = null; window.toSend = null;
+        window.addEventListener('message', event => {
+            if (event.data && event.data.type === 'voice-wei-sheet-ready') {
+                window.readyFrom = event.origin;
+                if (window.toSend) event.source.postMessage(window.toSend, event.origin);
+            }
+            if (event.data && event.data.type === 'voice-wei-sheet-opened') window.acks.push(event.data);
+        });
+    </script>`;
+    const importCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    for (const port of [8792, 8793]) {
+        await importCtx.route(`http://127.0.0.1:${port}/**`, route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    }
+    const exampleSheet = JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8'));
+    const overlay = await importCtx.newPage();
+    await overlay.goto('http://127.0.0.1:8792/settings');
+    await overlay.evaluate(sheet => {
+        window.toSend = { type: 'voice-wei-lead-sheet', protocol: 1, name: 'Morning Lantern from the overlay', sheet };
+    }, exampleSheet);
+    const [imported] = await Promise.all([
+        importCtx.waitForEvent('page'),
+        overlay.evaluate(url => { window.sheetWindow = window.open(url, 'voice-wei-sheet'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(imported, 'sheet (import)', report.errors);
+    await imported.waitForFunction(() => Boolean(window.sheetDebug) && window.sheetDebug.shownLevel() === 'L3', null, WAIT);
+    await overlay.waitForFunction(() => window.acks.length === 1, null, WAIT);
+    const importState = {
+        readyFrom: await overlay.evaluate(() => window.readyFrom),
+        ack: await overlay.evaluate(() => window.acks[0]),
+        title: await imported.evaluate(() => document.getElementById('songTitle')?.textContent),
+        url: imported.url(),
+        noticeHidden: await imported.evaluate(() => document.getElementById('sheetNotice')?.hidden)
+    };
+    report.check(`"Open in Sheet": the page tells the overlay it is ready, opens the sheet it sends, and answers ok (ready from ${importState.readyFrom}, ack ${JSON.stringify(importState.ack)})`,
+        importState.readyFrom === new URL(BASE_URL).origin && importState.ack.ok === true
+        && importState.title === 'Morning Lantern' && importState.noticeHidden === true);
+    report.check(`after the import the address drops ?import, so a reload restores the saved sheet instead of waiting (${importState.url})`,
+        !importState.url.includes('import='));
+
+    const brokenSheet = { ...exampleSheet, melody: [{ ...exampleSheet.melody[0], midi: 200 }, ...exampleSheet.melody.slice(1)] };
+    await overlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Broken song', sheet }, '*'), brokenSheet);
+    await overlay.waitForFunction(() => window.acks.length === 2, null, WAIT);
+    const refusedAck = await overlay.evaluate(() => window.acks[1]);
+    const refusedState = await imported.evaluate(() => ({
+        notice: document.querySelector('.sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent),
+        title: document.getElementById('songTitle')?.textContent
+    }));
+    report.check(`a sheet the format refuses is checked like a file: the notice and the overlay's answer name the field, and the open sheet stays (${refusedAck.error})`,
+        refusedAck.ok === false && /melody\[0\]\.midi/.test(refusedAck.error) && /melody\[0\]\.midi/.test(refusedState.notice)
+        && refusedState.fixes.includes('Open a file') && refusedState.title === 'Morning Lantern');
+
+    // An impostor origin that opens Sheet itself: the ready message is addressed to the
+    // overlay's origin only, and a sheet it sends is refused, visibly and unanswered.
+    const impostorCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    await impostorCtx.route('http://127.0.0.1:8793/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    const impostor = await impostorCtx.newPage();
+    await impostor.goto('http://127.0.0.1:8793/settings');
+    const [target] = await Promise.all([
+        impostorCtx.waitForEvent('page'),
+        impostor.evaluate(url => { window.sheetWindow = window.open(url, 'voice-wei-sheet'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(target, 'sheet (impostor)', report.errors);
+    await target.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    await impostor.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Not from the overlay', sheet }, '*'), exampleSheet);
+    await target.waitForFunction(() => (document.querySelector('.sheet-notice-text')?.textContent || '').includes('8793'), null, WAIT);
+    const impostorState = {
+        shown: await target.evaluate(() => window.sheetDebug.shownLevel()),
+        heardReady: await impostor.evaluate(() => window.readyFrom),
+        acks: await impostor.evaluate(() => window.acks.length)
+    };
+    report.check(`a sheet from any other origin is refused with a notice naming it, and that page hears nothing (shown ${impostorState.shown}, ready ${impostorState.heardReady}, acks ${impostorState.acks})`,
+        impostorState.shown === null && impostorState.heardReady === null && impostorState.acks === 0);
+    await impostorCtx.close();
+
+    const orphan = await importCtx.newPage();
+    collectErrors(orphan, 'sheet (no opener)', report.errors);
+    await orphan.goto(`${BASE_URL}/sheet.html?import=lyrics-overlay`, { waitUntil: 'domcontentloaded' });
+    await orphan.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === false, null, WAIT);
+    const orphanNotice = await orphan.evaluate(() => ({
+        text: document.querySelector('.sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent)
+    }));
+    report.check('opened for an import with no link back to the overlay, the page says so at once and offers the file route',
+        orphanNotice.text.includes('no link back') && orphanNotice.fixes.includes('Open a file'));
+    await importCtx.close();
+
     //-------DISPLAY RULES, PRINT, PHONE-------
     await tab.evaluate(installGrayTextScan);
     const gray = await tab.evaluate(() => window.__scanGrayText());

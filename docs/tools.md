@@ -339,8 +339,10 @@ Read, hear and sing one lead sheet (`sheet.html`). A lead sheet is a
 `.json` file in the shared lead-sheet format (produced by the
 lyrics-overlay tools; [architecture](architecture.md), "The lead-sheet
 document"). Open one with **open file**, by dropping it on the page, or
-with **load example** (an original sixteen-bar song). The open sheet and
-its key are remembered for the next visit.
+with **load example** (an original sixteen-bar song), or press **Open in
+Sheet** in Lyrics Overlay's page on the same computer: the sheet arrives
+in this page's tab directly. The open sheet and its key are remembered for
+the next visit.
 
 - **Levels.** **L1 chords + words** shows each lyric line with its chords
   above the syllable where each changes, and chord-only lines (bars

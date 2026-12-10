@@ -442,6 +442,52 @@ imports three modules:
   screen layout. Checked by rendering the example to PDF in Chromium
   (L3: three Letter pages, no system split).
 
+#### Import from Lyrics Overlay (`window.postMessage`, protocol 1)
+
+Ernest chose this hand-off on 2026-12-10 (option B). The page is served
+from https://fuseki.net. Lyrics-overlay's service runs on loopback only,
+sends no CORS headers, and takes page requests only from its own origin.
+So the two pages talk window to window instead: no request crosses into the
+loopback service, and the Sheet page never needs to know whether that
+service is running. Sheet owns this protocol; lyrics-overlay implements the
+sender.
+
+1. The overlay's own page (origin `http://127.0.0.1:8792`, exactly) opens
+   `https://fuseki.net/voice-wei/sheet.html?import=lyrics-overlay` with
+   `window.open(url, 'voice-wei-sheet')`. The named window reuses one
+   Sheet tab. The call must keep the opener: no `noopener`.
+2. Sheet posts `{type: 'voice-wei-sheet-ready', protocol: 1}` to
+   `window.opener`, addressed to `http://127.0.0.1:8792`, so the browser
+   drops it for any other opener.
+3. The overlay checks that the ready message's `event.origin` is
+   `https://fuseki.net` (or the local dev server it opened), then replies to
+   `event.source` with that origin as the target:
+   `{type: 'voice-wei-lead-sheet', protocol: 1, name: <song name, non-empty>, sheet: <format v1 document>}`.
+4. Sheet ignores messages of other types. It refuses `voice-wei-lead-sheet`
+   messages from any origin but `http://127.0.0.1:8792` with a notice and
+   no reply. Otherwise it opens the document through the same `openSheet`
+   path as a file: validation, transposition fit, saving. It then answers
+   `{type: 'voice-wei-sheet-opened', protocol: 1, ok: true}` or
+   `{..., ok: false, error: <the notice text>}`, so the overlay can show
+   the outcome too. A sheet sent later to the same window opens the same
+   way.
+5. Failures the reader sees, each with the open-file fixes:
+   - opened for an import with no opener (by hand, or in a new tab);
+   - no sheet within 8 seconds (`IMPORT_WAIT_MS`);
+   - a sender from the wrong origin;
+   - a protocol mismatch;
+   - a document the format refuses.
+
+   Each failure logs a `console.warn` and records telemetry
+   `sheet.import.error` with a code. After the import (or a failure), the
+   page drops `?import` from its address, so a reload restores the saved
+   sheet.
+
+`tests/test-sheet-page.js` plays the overlay with a routed page at
+`http://127.0.0.1:8792`. It checks the handshake, the validation refusal
+and its reply, a stand-in impostor at `:8793` (refused, and it hears
+nothing), and the no-opener notice.
+
 How the other modules line up with the document (audit 2026-12-09):
 
 - `piano-core.js`: the document's pitch range (MIDI 21-108) is exactly the
