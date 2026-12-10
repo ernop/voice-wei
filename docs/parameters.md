@@ -231,6 +231,27 @@ Past Runs persist under `staff-sessions`: newest first, capped at 20,
 with sung traces kept on the 8 most recent. Load reopens a run's sheet
 and trace in page mode; Start after a load re-runs the same sheet.
 
+## Sheet (`sheet-settings`; the open sheet in `sheet-document`)
+
+| Setting | Default | Values | Behavior |
+|---------|---------|--------|----------|
+| level | L3 | L1, L2, L3; capped at the open sheet's own level | live-restart (redraw; if playing, the transport restarts at the same tick) |
+| rangeLow | 45 (A2) | MIDI 36..84, below rangeHigh | used by fit my range and when a sheet opens |
+| rangeHigh | 65 (F4) | MIDI 36..84, above rangeLow | used by fit my range and when a sheet opens |
+| speedPct | 100 | 50, 60, 70, 80, 90, 100, 110, 120, 130, 150 | live-restart |
+| playMelody | true | toggle; disabled at L1 (no melody shown) | live-restart |
+| playPiano | true | toggle: chords on L1/L2, the piano part on L3 | live-restart |
+| countIn | true | toggle: one bar of clicks before playing | next Play |
+| sizePct | 100 | 70, 85, 100, 120, 140, 170, 200 | redraw |
+| follow | true | toggle: scroll the sounding line into view | immediate |
+
+Per open sheet (`sheet-document`, saved with the document):
+
+| Setting | Default | Values | Behavior |
+|---------|---------|--------|----------|
+| keySemitones ("Key") | from fit my range | -6..+6, only values that keep every note on the piano | live-restart |
+| melodyOctaves ("Melody") | from fit my range | -2..+2 octaves, same limit | live-restart |
+
 ## Trace (`trace-settings`)
 
 Changing any key/guide setting also resets the trace (the chart is only

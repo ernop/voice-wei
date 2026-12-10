@@ -19,6 +19,7 @@ scales.html/js/css       # Scale practice
 intervals.html/js/css    # Interval drills
 phrases.html/js/css      # Phrase practice
 staff.html/js/css        # Scrolling grand-staff sight singing
+sheet.html/css + sheet-*.js # Lead sheets: read, play, sing (L1/L2/L3); the one ES-module page
 trace.html/js/css        # Free pitch trace
 pitch-meter.html/js/css  # Pitch: listen-only chart, scale finder, scored exercises
 ears.html/js/css         # Redirects to intervals.html?mode=ear
@@ -274,7 +275,7 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `music-constants.js` | Note math, scale patterns, frequency conversion, key-aware spelling (`scaleAccidentalPreference`, shared by the Scales keyboard and Pitch) | - |
 | `scale-finder.js` | Which keys fit a list of held notes: pitch-class shares, tuning offset, ranked scale candidates (pure; no audio or DOM) | - |
 | `history-list.js` | Capped newest-first history lists (pages provide renderItem) | - |
-| `notation-spelling.js` | Key signatures, VexFlow spellings, clef/staff-system choice | - |
+| `notation-spelling.js` | Key signatures, VexFlow spellings, clef/staff-system choice, staff steps for sung traces (`staffStep`, `continuousStaffStep`) | - |
 | `staff-view.js` | The Phrases snapshot staff (one phrase, formatter-spaced) | - |
 | `staff-scroll-view.js` | The Staff page's scrolling grand staff: continuous diatonic geometry, fixed clef/key header, now-line, dedicated sung-pitch band | - |
 | `shared-header.js` | Site header, nav, version label | - |
@@ -325,70 +326,106 @@ section owns how voice-wei holds and consumes it.
   so it is typechecked directly: no exclusion and no `types/*.d.ts` mirror
   (a second description of the same types could drift).
 - **It is an ES module.** It uses `export` (the same bytes run in GJS and
-  Node), so a page loads it with `<script type="module">` or imports it from
-  a module; a classic `<script src>` would throw. `tests/test-lead-sheet.js`
-  fails if any page loads it as a classic script. It is the first module in
-  this repo; the lead-sheet page will be a module page from its entry
-  script.
-- **Fixture.** `tests/fixtures/lead-sheet/lantern-road-l3.json` is a
+  Node), so a page imports it from a module; a classic `<script src>`
+  would throw. `tests/test-lead-sheet.js` fails if any page loads it as a
+  classic script.
+- **Fixtures.** `tests/fixtures/lead-sheet/lantern-road-l3.json` is a
   made-up four-bar L3 sheet (pickup, slash chord, a note tied over a
-  barline, a melisma-free lyric line, both hands). Renderer and player
-  tests use it rather than inventing shapes.
+  barline, both hands). `sheet-example.json` (served; the page's "load
+  example") is an original sixteen-bar song with an intro, an interlude
+  bar, dotted rhythms, a triplet, melismas and a simple L3 piano part.
+  Tests use these rather than inventing shapes.
 
-How the existing modules line up with it (audit 2026-12-09):
+#### The Sheet page (`sheet.html`)
 
-| Module | Fit | What the lead-sheet page needs |
-|--------|-----|--------------------------------|
-| `piano-core.js` | Direct | none for pitch |
-| `pitch-detect-core.js` | Direct | none |
-| `music-constants.js` | Direct | none |
-| `notation-spelling.js` | Partial | key from pitch class |
-| `staff-scroll-view.js` | Poor | its own engraving |
-| `stage-app.js` | Adjacent | bar seconds to video time |
+The page that reads, plays and sings a lead sheet. It is the repo's only
+module page: classic shared libraries load first (piano-core,
+pitch-detect-core, music-constants, notation-spelling, practice-controls,
+settings-store), then `sheet-app.js` as `<script type="module">`, which
+imports three modules:
+
+| Module | Owns |
+|--------|------|
+| `sheet-model.js` | Pure derivations: timeline, tempo map, transposition, notation tokens, playback events, L1 lines, line breaking |
+| `sheet-view.js` | Drawing: VexFlow staves, text layer, cursor, highlight, sung trace |
+| `sheet-app.js` | State, controls, file loading, transport, microphone, print |
+
+- **Import map.** `bump-version.sh` rewrites `?v=` only in HTML, so every
+  module import (`'./lead-sheet.js'` and the rest) is mapped in
+  `sheet.html`'s import map to a `?v=N` URL. `tests/test-sheet-page.js`
+  fails when a module import has no versioned entry.
+- **Notation tokens.** `notateLine` turns one non-overlapping voice into
+  per-bar tokens (note, rest, or invisible spacer for a second voice),
+  splitting at barlines and into written values (whole to 32nd, dotted,
+  triplet; fewest pieces, then fewest triplets) joined by ties. Every
+  bar's tokens sum exactly to the bar (tested on both sheets). A length
+  no written value reaches (1, 2 or 5 ticks) throws: the sheet is off the
+  notation grid and the page shows that error with an "L1" fix, rather
+  than rounding. Accompaniment hands split into layers: events with the
+  same start and length merge into one chord; an event overlapping every
+  layer opens a new one (a held bass under moving chords).
+- **Spacing.** VexFlow spaces by glyphs and durations only, so lyrics and
+  chord names collided. `sheet-view.js` keeps VexFlow's formatter for
+  modifiers and then sets every tick context's x itself
+  (`spaceColumns`): a duration-based base width, room for each glyph,
+  centered lyrics that never touch, and left-anchored chord names that
+  never touch. Text widths are measured in the text layer's font. Line
+  breaking packs bars by the same widths.
+- **Text over staves.** Chord symbols, lyrics and section labels are HTML
+  spans laid over each system's SVG, so they center exactly, scale with
+  Size and print as text. Low melodies (median below C4) are written an
+  octave up under a treble clef with an 8 below.
+- **Transposition = key shift + melody octave.** The document stays
+  concert pitch (it refuses unknown fields). The view's key shift
+  (-6..+6) moves notes, chord roots and basses and the key; the melody
+  octave (-2..+2) moves only the sung line, so a low voice sings a high
+  song an octave down while the piano part keeps its register.
+  `fitTransposition` picks the least overflow from the singer's range,
+  then the smallest key shift (the key stays whenever an octave move
+  alone fits), then the melody nearest mid-range.
+- **Timing.** Positions are bar + tick (`TICKS_PER_QUARTER = 24`);
+  `tempoMap` converts ticks to seconds under the tempo changes at a speed.
+  Bar seconds of a recording are not used yet (following a recording is a
+  later step).
+- **Playback.** `playbackEvents` plays the shown (transposed, reduced)
+  sheet: the melody, and the piano part on L3 or each chord on L1/L2
+  (`chordVoicing`: bass 36-47, chord 55-66, struck again at each barline).
+  The transport works like Staff's: a frame loop hands notes over ahead
+  by a margin plus the device latency through
+  `PianoCore.playMidiChordAudibleIn` (one onset and latency for a whole
+  chord). Any change while playing (level, key, melody octave, parts,
+  speed, seek) kills the sounding voices and reschedules from the same
+  tick: old-settings notes never sound after a change (the playback law).
+- **Sung trace.** `NotationSpelling.continuousStaffStep` (shared with the
+  Staff page's scroll view, which used to hold its own copy) maps a
+  continuous sung MIDI value to the key-spelled staff step; the trace
+  draws on a canvas over each system's vocal staff while playing.
+- **Printing.** `beforeprint` redraws at paper width (700 px, scale 1);
+  print CSS hides every control, the cursor and the trace; `afterprint`
+  restores the screen layout.
+
+How the other modules line up with the document (audit 2026-12-09):
 
 - `piano-core.js`: the document's pitch range (MIDI 21-108) is exactly the
-  sampler's A0-C8 (the test checks both ends). `playMidi`, `playMidiChord`
-  (accompaniment `midis`) and `playMidiAudibleIn` take the document's whole
-  MIDI numbers as they are. A transport-driven accompaniment needs a
-  chord form of `playMidiAudibleIn`; add it to piano-core rather than
-  looping single notes in the page, so the chord's notes share one onset
-  and one latency figure.
+  sampler's A0-C8 (`tests/test-lead-sheet.js` checks both ends).
 - `pitch-detect-core.js`: `PitchSample.midi` is continuous MIDI, the same
-  unit as melody `midi`; the sung overlay compares them directly (after
-  the view's transposition).
-- Timing: a document position is bar + tick (`TICKS_PER_QUARTER = 24`).
-  Without a recording, seconds come from `tempos`
-  (`ticks / 24 * 60 / quarterNotesPerMinute`); following a recording,
-  from each bar's `startSeconds`/`endSeconds`. The conversion lives in
-  one function in the lead-sheet page, not in each consumer.
-- Keys: the document stores `{root: pitch class, type: 'major' | 'minor'}`.
-  voice-wei's `KeyContext` wants `rootMidi` and a `SCALE_PATTERNS` id;
-  `major` and `minor` both exist there (`minor` is natural minor), so the
-  mapping is exact; `rootMidi` is chosen by the page (the pitch class in
-  the singer's range). `NotationSpelling.vexKeySignature(root, scaleType)`
-  then spells the signature.
+  unit as melody `midi`; the readout compares them directly.
+- Keys: the document stores `{root: pitch class, type: 'major' | 'minor'}`;
+  both types are `SCALE_PATTERNS` ids (`minor` is natural minor), so
+  `NotationSpelling` spells signatures and notes from them unchanged.
 - Chord names: `chordSymbol(chord, pitchClassName)` takes the namer, so
-  voice-wei passes its key-aware spelling (`scaleAccidentalPreference`);
-  the document never holds a symbol string.
-- Transposition for the singer's range is a view setting (the document
-  is concert pitch and refuses unknown fields): shift every `midi` and
-  `midis` by n semitones and every chord `root`/`bass` by n mod 12 at
-  render and play time; the key signature follows.
-- `staff-scroll-view.js` cannot draw a lead sheet: it fixes 4/4
-  (`BEATS_PER_MEASURE`), knows only eighth/quarter/half/whole durations,
-  takes scale-degree offsets rather than MIDI, and has no ties, dots,
-  triplets, lyrics, chord symbols or bar numbers. Bending it would make it
-  worse at the Staff page's job (sight-singing generated lines), so the
-  lead-sheet page gets its own engraving model built on VexFlow, reusing
-  the grand-staff geometry idea and the sung-trace overlay, not the
-  module.
+  the view passes key-aware spelling (`scaleAccidentalPreference`); the
+  document never holds a symbol string.
+- `staff-scroll-view.js` cannot draw a lead sheet: it fixes 4/4, knows
+  only eighth to whole durations, takes scale-degree offsets rather than
+  MIDI, and has no ties, dots, triplets, lyrics or chord symbols. Bending
+  it would make it worse at the Staff page's job, so the Sheet page has
+  its own engraving.
 - `stage-app.js` / `stage-store.js`: Stage keys tracks by an 11-character
   YouTube `videoId`, the same identity as a `{kind: 'youtube', videoId}`
-  source, and its LRCLIB lyrics are timed lines in seconds. A Stage track
-  can open its lead sheet by `videoId`, and bar seconds let the sheet
-  follow the playing video. The document's own `videoId` check is looser
-  (6-20 characters), so voice-wei validates it with Stage's rule before
-  looking a sheet up by it.
+  source, and bar seconds would let a sheet follow the playing video. The
+  document's own `videoId` check is looser (6-20 characters), so a lookup
+  by `videoId` must use Stage's rule.
 
 CSS: `style.css` (global shell) -> `practice-controls.css` (shared
 primitives: vf-btn chips, step fields, segment rows, display toggles,
@@ -1673,7 +1710,7 @@ lyrics, AI, curation, channel explorer, background continuation, and
 mobile display), plus the standing `test-books`, `test-controls`,
 `test-playback-engine`, `test-staff-view`, `test-staff-page`, `test-pages-load`,
 `test-player-startup`, `test-player-lifecycle`, `test-proxy`, `test-deploy`,
-`test-coolness`, `test-find-puzzle`, `test-media-player`, `test-lead-sheet` (the lead-sheet copy, fixture at every level, pitch range, module loading), `test-usage-stats`, `test-telemetry`, `test-syntax`,
+`test-coolness`, `test-find-puzzle`, `test-media-player`, `test-lead-sheet` (the lead-sheet copy, fixture at every level, pitch range, module loading), `test-sheet-model` (sheet-model.js in Node: notation fills every bar, transposition and range fitting, tempo, playback events, L1 lines), `test-sheet-page` (the Sheet page: levels, transposition, playback and the playback law, microphone, bad-file notices, print, phone width, import map), `test-usage-stats`, `test-telemetry`, `test-syntax`,
 `test-css-ownership`, `test-scales-keyboard` (the Scales keyboard model,
 view, and page round trips), `test-scales-patterns` (Scales note patterns
 in Node, against the documented examples), `test-pitch-detect` (the

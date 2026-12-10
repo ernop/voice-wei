@@ -208,6 +208,20 @@ const PianoCore = (function () {
                 const startAt = Math.max(now + 0.005, now + inSeconds - latency);
                 startVoice(midi, toSeconds(duration), startAt, latency);
             },
+            /**
+             * playMidiAudibleIn for a chord: every note shares one onset
+             * and one latency reading, so the chord never smears.
+             * @param {number[]} midis
+             * @param {ToneDuration} duration
+             * @param {number} inSeconds
+             */
+            playMidiChordAudibleIn(midis, duration, inSeconds) {
+                const latency = audibleLatencySeconds();
+                const now = Tone.context.currentTime;
+                const startAt = Math.max(now + 0.005, now + inSeconds - latency);
+                const seconds = toSeconds(duration);
+                midis.forEach(midi => startVoice(midi, seconds, startAt, latency));
+            },
             audibleLatencySeconds,
             /**
              * @param {number[]} midis - Notes played simultaneously

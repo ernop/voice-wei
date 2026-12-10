@@ -6,6 +6,7 @@ const HEADER_PAGES = [
     { id: "intervals", href: "intervals.html", label: "Intervals" },
     { id: "phrases", href: "phrases.html", label: "Phrases" },
     { id: "staff", href: "staff.html", label: "Staff" },
+    { id: "sheet", href: "sheet.html", label: "Sheet" },
     { id: "trace", href: "trace.html", label: "Trace" },
     { id: "pitch", href: "pitch-meter.html", label: "Pitch" },
     { id: "music", href: "player.html", label: "Lyrics" },

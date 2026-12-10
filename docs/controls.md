@@ -133,6 +133,14 @@ dialect is introduced.
   line, `.selected` on the open puzzle) and one `secondary-btn` (Clear
   letters). The right column and the left cells are `text-input`s sized
   as single letters. A left cell edits the right letter its line touches.
+- `sheet.html`: the transport row (`stop-button`, `play-button`,
+  `repeat-button` for Listen, amber while listening) with the sung /
+  target / off-by readout; a `segment-row` of `vf-btn` level chips
+  (disabled = dashed outline, with a line saying why); `step-field`
+  steppers (Key, Melody, My low, My high, Speed, Size); `display-toggle`
+  checkboxes (melody, piano, count-in, follow); `vf-btn` actions (fit my
+  range, full screen, print, open file, load example); a red
+  `sheet-notice` with `vf-btn` fixes.
 - `deploys.html`: one `quick-action-btn` (Refresh) - retires with the
   player's class into `secondary-btn`.
 - `shared-header.js`: emits `settings-btn` and `footer-btn` (site chrome).

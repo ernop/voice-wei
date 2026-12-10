@@ -1,0 +1,1654 @@
+{
+ "format": "lead-sheet",
+ "version": 1,
+ "level": "L3",
+ "song": {
+  "title": "Morning Lantern",
+  "artist": null
+ },
+ "source": {
+  "kind": "song-artist"
+ },
+ "provenance": {
+  "generator": "voice-wei example (original song)",
+  "generatedAt": "2026-12-09T00:00:00Z"
+ },
+ "pickupTicks": 0,
+ "bars": [
+  {
+   "number": 1,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 2,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 3,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 4,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 5,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 6,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 7,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 8,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 9,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 10,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 11,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 12,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 13,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 14,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 15,
+   "startSeconds": null,
+   "endSeconds": null
+  },
+  {
+   "number": 16,
+   "startSeconds": null,
+   "endSeconds": null
+  }
+ ],
+ "meters": [
+  {
+   "bar": 1,
+   "numerator": 4,
+   "denominator": 4
+  }
+ ],
+ "keys": [
+  {
+   "bar": 1,
+   "root": 7,
+   "type": "major"
+  }
+ ],
+ "tempos": [
+  {
+   "bar": 1,
+   "quarterNotesPerMinute": 92
+  }
+ ],
+ "sections": [
+  {
+   "bar": 1,
+   "label": "Intro"
+  },
+  {
+   "bar": 3,
+   "label": "Verse"
+  },
+  {
+   "bar": 13,
+   "label": "Chorus"
+  }
+ ],
+ "chords": [
+  {
+   "bar": 1,
+   "tick": 0,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 2,
+   "tick": 0,
+   "root": 2,
+   "quality": "major",
+   "bass": 6
+  },
+  {
+   "bar": 3,
+   "tick": 0,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 4,
+   "tick": 0,
+   "root": 0,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 4,
+   "tick": 48,
+   "root": 2,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 5,
+   "tick": 0,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 6,
+   "tick": 0,
+   "root": 4,
+   "quality": "minor",
+   "bass": null
+  },
+  {
+   "bar": 6,
+   "tick": 48,
+   "root": 0,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 7,
+   "tick": 0,
+   "root": 2,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 8,
+   "tick": 0,
+   "root": 4,
+   "quality": "minor7",
+   "bass": null
+  },
+  {
+   "bar": 9,
+   "tick": 0,
+   "root": 0,
+   "quality": "major7",
+   "bass": null
+  },
+  {
+   "bar": 9,
+   "tick": 48,
+   "root": 2,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 10,
+   "tick": 0,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 11,
+   "tick": 0,
+   "root": 0,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 11,
+   "tick": 48,
+   "root": 9,
+   "quality": "minor7",
+   "bass": null
+  },
+  {
+   "bar": 12,
+   "tick": 0,
+   "root": 2,
+   "quality": "dominant7",
+   "bass": null
+  },
+  {
+   "bar": 12,
+   "tick": 48,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 13,
+   "tick": 0,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 14,
+   "tick": 0,
+   "root": 0,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 15,
+   "tick": 0,
+   "root": 2,
+   "quality": "sus4",
+   "bass": null
+  },
+  {
+   "bar": 15,
+   "tick": 48,
+   "root": 2,
+   "quality": "major",
+   "bass": null
+  },
+  {
+   "bar": 16,
+   "tick": 0,
+   "root": 7,
+   "quality": "major",
+   "bass": null
+  }
+ ],
+ "lyrics": [
+  {
+   "bar": 2,
+   "tick": 72,
+   "text": "In",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 2,
+   "tick": 84,
+   "text": "the",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 3,
+   "tick": 0,
+   "text": "mor",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 3,
+   "tick": 24,
+   "text": "ning",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 3,
+   "tick": 48,
+   "text": "light",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 3,
+   "tick": 84,
+   "text": "I",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 4,
+   "tick": 0,
+   "text": "walk",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 4,
+   "tick": 24,
+   "text": "the",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 4,
+   "tick": 48,
+   "text": "road",
+   "hyphenToNext": false,
+   "lineEnd": true
+  },
+  {
+   "bar": 5,
+   "tick": 48,
+   "text": "car",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 5,
+   "tick": 60,
+   "text": "ry",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 5,
+   "tick": 72,
+   "text": "ing",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 5,
+   "tick": 84,
+   "text": "a",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 6,
+   "tick": 0,
+   "text": "lan",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 6,
+   "tick": 36,
+   "text": "tern",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 6,
+   "tick": 48,
+   "text": "sing",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 6,
+   "tick": 56,
+   "text": "ing",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 6,
+   "tick": 72,
+   "text": "low",
+   "hyphenToNext": false,
+   "lineEnd": true
+  },
+  {
+   "bar": 8,
+   "tick": 48,
+   "text": "ev",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 8,
+   "tick": 60,
+   "text": "ery",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 8,
+   "tick": 72,
+   "text": "step",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 8,
+   "tick": 84,
+   "text": "a",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 9,
+   "tick": 0,
+   "text": "lit",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 9,
+   "tick": 24,
+   "text": "tle",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 9,
+   "tick": 36,
+   "text": "bright",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 9,
+   "tick": 48,
+   "text": "er",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 9,
+   "tick": 72,
+   "text": "now",
+   "hyphenToNext": false,
+   "lineEnd": true
+  },
+  {
+   "bar": 10,
+   "tick": 84,
+   "text": "home",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 11,
+   "tick": 0,
+   "text": "is",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 11,
+   "tick": 18,
+   "text": "wait",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 11,
+   "tick": 24,
+   "text": "ing",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 11,
+   "tick": 48,
+   "text": "just",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 11,
+   "tick": 72,
+   "text": "be",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 12,
+   "tick": 0,
+   "text": "yond",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 12,
+   "tick": 24,
+   "text": "the",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 12,
+   "tick": 48,
+   "text": "hill",
+   "hyphenToNext": false,
+   "lineEnd": true
+  },
+  {
+   "bar": 13,
+   "tick": 0,
+   "text": "Oh,",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 13,
+   "tick": 48,
+   "text": "the",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 13,
+   "tick": 72,
+   "text": "lan",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 14,
+   "tick": 0,
+   "text": "tern",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 14,
+   "tick": 24,
+   "text": "glows",
+   "hyphenToNext": false,
+   "lineEnd": true
+  },
+  {
+   "bar": 15,
+   "tick": 24,
+   "text": "and",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 15,
+   "tick": 48,
+   "text": "the",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 15,
+   "tick": 72,
+   "text": "ri",
+   "hyphenToNext": true,
+   "lineEnd": false
+  },
+  {
+   "bar": 16,
+   "tick": 0,
+   "text": "ver",
+   "hyphenToNext": false,
+   "lineEnd": false
+  },
+  {
+   "bar": 16,
+   "tick": 24,
+   "text": "flows",
+   "hyphenToNext": false,
+   "lineEnd": true
+  }
+ ],
+ "melody": [
+  {
+   "id": "m1",
+   "bar": 2,
+   "tick": 72,
+   "durationTicks": 12,
+   "midi": 62
+  },
+  {
+   "id": "m2",
+   "bar": 2,
+   "tick": 84,
+   "durationTicks": 12,
+   "midi": 62
+  },
+  {
+   "id": "m3",
+   "bar": 3,
+   "tick": 0,
+   "durationTicks": 24,
+   "midi": 67
+  },
+  {
+   "id": "m4",
+   "bar": 3,
+   "tick": 24,
+   "durationTicks": 24,
+   "midi": 69
+  },
+  {
+   "id": "m5",
+   "bar": 3,
+   "tick": 48,
+   "durationTicks": 36,
+   "midi": 71
+  },
+  {
+   "id": "m6",
+   "bar": 3,
+   "tick": 84,
+   "durationTicks": 12,
+   "midi": 69
+  },
+  {
+   "id": "m7",
+   "bar": 4,
+   "tick": 0,
+   "durationTicks": 24,
+   "midi": 67
+  },
+  {
+   "id": "m8",
+   "bar": 4,
+   "tick": 24,
+   "durationTicks": 24,
+   "midi": 64
+  },
+  {
+   "id": "m9",
+   "bar": 4,
+   "tick": 48,
+   "durationTicks": 72,
+   "midi": 62
+  },
+  {
+   "id": "m10",
+   "bar": 5,
+   "tick": 48,
+   "durationTicks": 12,
+   "midi": 62
+  },
+  {
+   "id": "m11",
+   "bar": 5,
+   "tick": 60,
+   "durationTicks": 12,
+   "midi": 64
+  },
+  {
+   "id": "m12",
+   "bar": 5,
+   "tick": 72,
+   "durationTicks": 12,
+   "midi": 67
+  },
+  {
+   "id": "m13",
+   "bar": 5,
+   "tick": 84,
+   "durationTicks": 12,
+   "midi": 69
+  },
+  {
+   "id": "m14",
+   "bar": 6,
+   "tick": 0,
+   "durationTicks": 36,
+   "midi": 71
+  },
+  {
+   "id": "m15",
+   "bar": 6,
+   "tick": 36,
+   "durationTicks": 12,
+   "midi": 69
+  },
+  {
+   "id": "m16",
+   "bar": 6,
+   "tick": 48,
+   "durationTicks": 8,
+   "midi": 67
+  },
+  {
+   "id": "m17",
+   "bar": 6,
+   "tick": 56,
+   "durationTicks": 8,
+   "midi": 69
+  },
+  {
+   "id": "m18",
+   "bar": 6,
+   "tick": 64,
+   "durationTicks": 8,
+   "midi": 71
+  },
+  {
+   "id": "m19",
+   "bar": 6,
+   "tick": 72,
+   "durationTicks": 24,
+   "midi": 69
+  },
+  {
+   "id": "m20",
+   "bar": 7,
+   "tick": 0,
+   "durationTicks": 72,
+   "midi": 67
+  },
+  {
+   "id": "m21",
+   "bar": 8,
+   "tick": 48,
+   "durationTicks": 12,
+   "midi": 62
+  },
+  {
+   "id": "m22",
+   "bar": 8,
+   "tick": 60,
+   "durationTicks": 12,
+   "midi": 64
+  },
+  {
+   "id": "m23",
+   "bar": 8,
+   "tick": 72,
+   "durationTicks": 12,
+   "midi": 67
+  },
+  {
+   "id": "m24",
+   "bar": 8,
+   "tick": 84,
+   "durationTicks": 12,
+   "midi": 69
+  },
+  {
+   "id": "m25",
+   "bar": 9,
+   "tick": 0,
+   "durationTicks": 24,
+   "midi": 71
+  },
+  {
+   "id": "m26",
+   "bar": 9,
+   "tick": 24,
+   "durationTicks": 12,
+   "midi": 71
+  },
+  {
+   "id": "m27",
+   "bar": 9,
+   "tick": 36,
+   "durationTicks": 12,
+   "midi": 72
+  },
+  {
+   "id": "m28",
+   "bar": 9,
+   "tick": 48,
+   "durationTicks": 24,
+   "midi": 74
+  },
+  {
+   "id": "m29",
+   "bar": 9,
+   "tick": 72,
+   "durationTicks": 24,
+   "midi": 71
+  },
+  {
+   "id": "m30",
+   "bar": 10,
+   "tick": 0,
+   "durationTicks": 48,
+   "midi": 69
+  },
+  {
+   "id": "m31",
+   "bar": 10,
+   "tick": 84,
+   "durationTicks": 12,
+   "midi": 62
+  },
+  {
+   "id": "m32",
+   "bar": 11,
+   "tick": 0,
+   "durationTicks": 18,
+   "midi": 67
+  },
+  {
+   "id": "m33",
+   "bar": 11,
+   "tick": 18,
+   "durationTicks": 6,
+   "midi": 69
+  },
+  {
+   "id": "m34",
+   "bar": 11,
+   "tick": 24,
+   "durationTicks": 24,
+   "midi": 71
+  },
+  {
+   "id": "m35",
+   "bar": 11,
+   "tick": 48,
+   "durationTicks": 24,
+   "midi": 69
+  },
+  {
+   "id": "m36",
+   "bar": 11,
+   "tick": 72,
+   "durationTicks": 24,
+   "midi": 67
+  },
+  {
+   "id": "m37",
+   "bar": 12,
+   "tick": 0,
+   "durationTicks": 24,
+   "midi": 64
+  },
+  {
+   "id": "m38",
+   "bar": 12,
+   "tick": 24,
+   "durationTicks": 24,
+   "midi": 62
+  },
+  {
+   "id": "m39",
+   "bar": 12,
+   "tick": 48,
+   "durationTicks": 48,
+   "midi": 67
+  },
+  {
+   "id": "m40",
+   "bar": 13,
+   "tick": 0,
+   "durationTicks": 48,
+   "midi": 74
+  },
+  {
+   "id": "m41",
+   "bar": 13,
+   "tick": 48,
+   "durationTicks": 24,
+   "midi": 71
+  },
+  {
+   "id": "m42",
+   "bar": 13,
+   "tick": 72,
+   "durationTicks": 24,
+   "midi": 72
+  },
+  {
+   "id": "m43",
+   "bar": 14,
+   "tick": 0,
+   "durationTicks": 24,
+   "midi": 74
+  },
+  {
+   "id": "m44",
+   "bar": 14,
+   "tick": 24,
+   "durationTicks": 72,
+   "midi": 71
+  },
+  {
+   "id": "m45",
+   "bar": 15,
+   "tick": 24,
+   "durationTicks": 24,
+   "midi": 69
+  },
+  {
+   "id": "m46",
+   "bar": 15,
+   "tick": 48,
+   "durationTicks": 24,
+   "midi": 67
+  },
+  {
+   "id": "m47",
+   "bar": 15,
+   "tick": 72,
+   "durationTicks": 24,
+   "midi": 69
+  },
+  {
+   "id": "m48",
+   "bar": 16,
+   "tick": 0,
+   "durationTicks": 24,
+   "midi": 71
+  },
+  {
+   "id": "m49",
+   "bar": 16,
+   "tick": 24,
+   "durationTicks": 24,
+   "midi": 69
+  },
+  {
+   "id": "m50",
+   "bar": 16,
+   "tick": 48,
+   "durationTicks": 48,
+   "midi": 67
+  }
+ ],
+ "accompaniment": [
+  {
+   "id": "a1",
+   "bar": 1,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a2",
+   "bar": 1,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a3",
+   "bar": 1,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a4",
+   "bar": 1,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a5",
+   "bar": 2,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    42
+   ]
+  },
+  {
+   "id": "a6",
+   "bar": 2,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a7",
+   "bar": 2,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    42
+   ]
+  },
+  {
+   "id": "a8",
+   "bar": 2,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a9",
+   "bar": 3,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a10",
+   "bar": 3,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a11",
+   "bar": 3,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a12",
+   "bar": 3,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a13",
+   "bar": 4,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    48
+   ]
+  },
+  {
+   "id": "a14",
+   "bar": 4,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a15",
+   "bar": 4,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a16",
+   "bar": 4,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a17",
+   "bar": 5,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a18",
+   "bar": 5,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a19",
+   "bar": 5,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a20",
+   "bar": 5,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a21",
+   "bar": 6,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    40
+   ]
+  },
+  {
+   "id": "a22",
+   "bar": 6,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    64
+   ]
+  },
+  {
+   "id": "a23",
+   "bar": 6,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    48
+   ]
+  },
+  {
+   "id": "a24",
+   "bar": 6,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a25",
+   "bar": 7,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a26",
+   "bar": 7,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a27",
+   "bar": 7,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    45
+   ]
+  },
+  {
+   "id": "a28",
+   "bar": 7,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a29",
+   "bar": 8,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    40
+   ]
+  },
+  {
+   "id": "a30",
+   "bar": 8,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62,
+    64
+   ]
+  },
+  {
+   "id": "a31",
+   "bar": 8,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    47
+   ]
+  },
+  {
+   "id": "a32",
+   "bar": 8,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62,
+    64
+   ]
+  },
+  {
+   "id": "a33",
+   "bar": 9,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    48
+   ]
+  },
+  {
+   "id": "a34",
+   "bar": 9,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a35",
+   "bar": 9,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a36",
+   "bar": 9,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a37",
+   "bar": 10,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a38",
+   "bar": 10,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a39",
+   "bar": 10,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a40",
+   "bar": 10,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a41",
+   "bar": 11,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    48
+   ]
+  },
+  {
+   "id": "a42",
+   "bar": 11,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a43",
+   "bar": 11,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    45
+   ]
+  },
+  {
+   "id": "a44",
+   "bar": 11,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    57,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a45",
+   "bar": 12,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a46",
+   "bar": 12,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    60,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a47",
+   "bar": 12,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a48",
+   "bar": 12,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a49",
+   "bar": 13,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a50",
+   "bar": 13,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a51",
+   "bar": 13,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a52",
+   "bar": 13,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  },
+  {
+   "id": "a53",
+   "bar": 14,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    48
+   ]
+  },
+  {
+   "id": "a54",
+   "bar": 14,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a55",
+   "bar": 14,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a56",
+   "bar": 14,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    60,
+    64
+   ]
+  },
+  {
+   "id": "a57",
+   "bar": 15,
+   "tick": 0,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a58",
+   "bar": 15,
+   "tick": 24,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    55,
+    57,
+    62
+   ]
+  },
+  {
+   "id": "a59",
+   "bar": 15,
+   "tick": 48,
+   "durationTicks": 48,
+   "hand": "left",
+   "midis": [
+    50
+   ]
+  },
+  {
+   "id": "a60",
+   "bar": 15,
+   "tick": 72,
+   "durationTicks": 24,
+   "hand": "right",
+   "midis": [
+    57,
+    62,
+    66
+   ]
+  },
+  {
+   "id": "a61",
+   "bar": 16,
+   "tick": 0,
+   "durationTicks": 96,
+   "hand": "left",
+   "midis": [
+    43
+   ]
+  },
+  {
+   "id": "a62",
+   "bar": 16,
+   "tick": 0,
+   "durationTicks": 96,
+   "hand": "right",
+   "midis": [
+    55,
+    59,
+    62
+   ]
+  }
+ ]
+}

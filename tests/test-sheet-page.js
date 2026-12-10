@@ -1,0 +1,214 @@
+// @ts-check
+// Sheet page (sheet.html): opens the example and checks what the singer
+// sees and hears.
+// - L3 / L2 / L1 switch locally (no request) and draw piano staves,
+//   the vocal staff, or chords over words
+// - the key and melody-octave steppers transpose what is drawn and played
+// - Play sounds piano voices and moves the cursor; a key change while
+//   playing kills the old notes before new ones start; Stop kills
+// - Listen accepts the (fake) microphone; a bad file shows a notice with
+//   one-tap fixes; print hides every control
+// - module imports all carry the release version (import map)
+// - no gray text, no sideways scrolling on a phone
+
+const fs = require('fs');
+const path = require('path');
+const { BASE_URL, launchWithMic, collectErrors, instrumentVoices, installGrayTextScan, createReporter } = require('./helpers');
+
+const ROOT = path.join(__dirname, '..');
+const WAIT = { timeout: 20000 };
+
+(async () => {
+    const report = createReporter('sheet page');
+
+    //-------IMPORT MAP-------
+    // bump-version.sh rewrites ?v= in HTML only, so every module the page
+    // imports must be mapped there to a versioned URL.
+    const html = fs.readFileSync(path.join(ROOT, 'sheet.html'), 'utf8');
+    const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+    /** @type {Record<string, string>} */
+    const imports = mapMatch ? JSON.parse(mapMatch[1]).imports : {};
+    const specifiers = new Set();
+    for (const file of fs.readdirSync(ROOT).filter(name => /^sheet-.*\.js$/.test(name))) {
+        for (const match of fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/from '(\.\/[^']+)'/g)) specifiers.add(match[1]);
+    }
+    const unmapped = [...specifiers].filter(specifier => !/\?v=\d+$/.test(imports[specifier] || ''));
+    report.check(`every module import is in the import map with ?v= (${[...specifiers].join(', ')})`, specifiers.size > 0 && unmapped.length === 0);
+    unmapped.forEach(specifier => report.errors.push(`sheet.html import map lacks a versioned entry for ${specifier}`));
+
+    const browser = await launchWithMic();
+    const tab = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+    collectErrors(tab, 'sheet', report.errors);
+    await tab.addInitScript(() => {
+        localStorage.clear();
+        // An A2-F4 singer: the example (D4-D5) fits an octave down, same key.
+        localStorage.setItem('voice-wei:sheet-settings', JSON.stringify({
+            v: 'test', data: { level: 'L3', rangeLow: 45, rangeHigh: 65, speedPct: 150, playMelody: true, playPiano: true, countIn: false, sizePct: 100, follow: false }
+        }));
+    });
+    await tab.goto(`${BASE_URL}/sheet.html`, { waitUntil: 'domcontentloaded' });
+    await tab.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    report.check('with nothing saved, the page says how to open a sheet',
+        await tab.evaluate(() => (document.querySelector('.sheet-empty')?.textContent || '').includes('load the example')));
+
+    await tab.click('#exampleBtn');
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3', null, WAIT);
+    const opened = await tab.evaluate(() => ({
+        title: document.getElementById('songTitle')?.textContent,
+        transposition: window.sheetDebug.transposition(),
+        melodyValue: document.getElementById('melodyOctaveValue')?.textContent,
+        systems: window.sheetDebug.systemCount(),
+        staves: document.querySelectorAll('.sheet-system').length,
+        lyrics: document.querySelectorAll('.sheet-lyric').length,
+        chords: document.querySelectorAll('.sheet-chord').length
+    }));
+    report.check(`the example opens at L3 fitted to the range: same key, melody an octave down (${JSON.stringify(opened.transposition)})`,
+        opened.title === 'Morning Lantern' && opened.transposition?.keySemitones === 0 && opened.transposition?.melodyOctaves === -1
+        && opened.melodyValue === '-1 oct');
+    report.check(`L3 draws systems with every syllable and chord (${opened.systems} systems, ${opened.lyrics} syllables, ${opened.chords} chords)`,
+        opened.systems > 0 && opened.lyrics === 46 && opened.chords === 22);
+    const pianoStaves = await tab.evaluate(() => document.querySelectorAll('.sheet-system svg .vf-stavenote').length);
+
+    //-------LEVELS (local, instant)-------
+    /** @type {string[]} */
+    const requests = [];
+    tab.on('request', request => requests.push(request.url()));
+    await tab.click('[data-sheet-level="L2"]');
+    const l2 = await tab.evaluate(() => ({
+        level: window.sheetDebug.shownLevel(),
+        notes: document.querySelectorAll('.sheet-system svg .vf-stavenote').length,
+        lyrics: document.querySelectorAll('.sheet-lyric').length
+    }));
+    await tab.click('[data-sheet-level="L1"]');
+    const l1 = await tab.evaluate(() => ({
+        level: window.sheetDebug.shownLevel(),
+        systems: document.querySelectorAll('.sheet-system').length,
+        lines: document.querySelectorAll('.sheet-line-lyrics').length,
+        firstChord: document.querySelector('.sheet-line-lyrics .sheet-word-chord')?.textContent
+    }));
+    report.check(`L2 drops the piano staves but keeps the melody and words (${pianoStaves} -> ${l2.notes} notes and rests)`,
+        l2.level === 'L2' && l2.notes > 0 && l2.notes < pianoStaves && l2.lyrics === 46);
+    report.check(`L1 is chords over words: no staves, one line per lyric line (${l1.lines}), first chord ${l1.firstChord}`,
+        l1.level === 'L1' && l1.systems === 0 && l1.lines === 6 && l1.firstChord === 'D/F#');
+    report.check(`switching levels makes no request (${requests.length})`, requests.length === 0);
+    await tab.click('[data-sheet-level="L3"]');
+
+    //-------TRANSPOSITION-------
+    await tab.click('[data-step-key="keyShift"][data-step-delta="1"]');
+    await tab.click('[data-step-key="keyShift"][data-step-delta="1"]');
+    const up2 = await tab.evaluate(() => ({
+        keyRoot: window.sheetDebug.keyRoot(),
+        key: document.getElementById('keyValue')?.textContent,
+        value: document.getElementById('keyShiftValue')?.textContent,
+        firstChord: document.querySelector('.sheet-chord')?.textContent
+    }));
+    report.check(`Key +2 moves G major to A major, chords included (${up2.key}, first chord ${up2.firstChord})`,
+        up2.keyRoot === 9 && up2.key === 'A major' && up2.value === '+2' && up2.firstChord === 'A');
+    await tab.click('#fitRangeBtn');
+    report.check('fit my range goes back to the fitted transposition',
+        await tab.evaluate(() => JSON.stringify(window.sheetDebug.transposition()) === JSON.stringify({ keySemitones: 0, melodyOctaves: -1 })));
+    const stored = await tab.evaluate(() => JSON.parse(localStorage.getItem('voice-wei:sheet-document') || 'null'));
+    report.check('the open sheet and its transposition are saved', Boolean(stored && stored.data && stored.data.sheet && stored.data.transposition));
+
+    //-------PLAYBACK-------
+    await tab.evaluate(instrumentVoices);
+    await tab.click('#playBtn');
+    await tab.waitForFunction(() => window.__voiceStarts >= 3 && window.sheetDebug.positionTick() > 48, null, WAIT);
+    const playing = await tab.evaluate(() => ({
+        playing: window.sheetDebug.playing(),
+        cursor: Array.from(document.querySelectorAll('.sheet-cursor')).some(el => !(/** @type {HTMLElement} */ (el)).hidden),
+        sounding: document.querySelectorAll('.sheet-sounding').length,
+        events: window.sheetDebug.events(),
+        label: document.querySelector('#playBtn .button-text')?.textContent
+    }));
+    report.check('Play sounds the piano and moves a visible cursor over sounding notes',
+        playing.playing && playing.cursor && playing.sounding > 0 && playing.label === 'Pause');
+    report.check('L3 plays the melody (an octave down, as fitted) and the piano part',
+        playing.events.some(event => event.part === 'melody' && event.midis[0] === 50)
+        && playing.events.some(event => event.part === 'piano'));
+    const changeIdx = await tab.evaluate(() => {
+        const idx = window.__trace.length;
+        window.__trace.push({ t: performance.now(), type: 'change' });
+        /** @type {HTMLElement} */ (document.querySelector('[data-step-key="keyShift"][data-step-delta="1"]')).click();
+        return idx;
+    });
+    await tab.waitForFunction(idx => window.__trace.slice(idx + 1).some(entry => entry.type === 'voice-start'), changeIdx, WAIT);
+    const afterChange = await tab.evaluate(idx => window.__trace.slice(idx + 1), changeIdx);
+    const firstStart = afterChange.findIndex(entry => entry.type === 'voice-start');
+    const firstKill = afterChange.findIndex(entry => entry.type === 'kill');
+    report.check(`a key change while playing kills the old notes before any new one starts (kill ${firstKill}, start ${firstStart})`,
+        firstKill !== -1 && firstKill < firstStart && await tab.evaluate(() => window.sheetDebug.playing()));
+    const killsBefore = await tab.evaluate(() => window.__trace.filter(entry => entry.type === 'kill').length);
+    await tab.click('#stopBtn');
+    const stopped = await tab.evaluate(() => ({
+        playing: window.sheetDebug.playing(),
+        position: window.sheetDebug.positionTick(),
+        kills: window.__trace.filter(entry => entry.type === 'kill').length
+    }));
+    report.check('Stop kills the sounding voices and goes back to the start',
+        !stopped.playing && stopped.position === 0 && stopped.kills > killsBefore);
+
+    //-------MICROPHONE-------
+    await tab.click('#listenBtn');
+    await tab.waitForFunction(() => document.getElementById('listenBtn')?.getAttribute('aria-pressed') === 'true', null, WAIT);
+    report.check('Listen starts the microphone', true);
+    await tab.click('#listenBtn');
+
+    //-------BAD FILES-------
+    await tab.setInputFiles('#sheetFileInput', { name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{ not json') });
+    await tab.waitForFunction(() => !document.getElementById('sheetNotice')?.hidden, null, WAIT);
+    const jsonNotice = await tab.evaluate(() => ({
+        text: document.querySelector('.sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent)
+    }));
+    report.check(`a file that is not JSON names itself and offers fixes (${jsonNotice.fixes.join(', ')})`,
+        jsonNotice.text.includes('broken.json is not JSON') && jsonNotice.fixes.includes('Load the example'));
+    const wrong = JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8'));
+    wrong.melody[0].midi = 200;
+    await tab.setInputFiles('#sheetFileInput', { name: 'wrong.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(wrong)) });
+    await tab.waitForFunction(() => (document.querySelector('.sheet-notice-text')?.textContent || '').includes('wrong.json'), null, WAIT);
+    const schemaNotice = await tab.evaluate(() => document.querySelector('.sheet-notice-text')?.textContent || '');
+    report.check('a sheet that breaks the format names the field', /melody\[0\]\.midi/.test(schemaNotice));
+    report.check('the sheet that was open stays open after a refused file',
+        await tab.evaluate(() => window.sheetDebug.shownLevel() === 'L3' && document.querySelectorAll('.sheet-system').length > 0));
+    await tab.click('.sheet-notice-fix:has-text("Load the example")');
+    await tab.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === true, null, WAIT);
+    report.check('the one-tap fix loads the example and clears the notice', true);
+
+    //-------DISPLAY RULES, PRINT, PHONE-------
+    await tab.evaluate(installGrayTextScan);
+    const gray = await tab.evaluate(() => window.__scanGrayText());
+    report.check(`no gray text (${gray.length})`, gray.length === 0);
+    gray.slice(0, 5).forEach(item => report.errors.push(`gray text: ${JSON.stringify(item)}`));
+
+    await tab.emulateMedia({ media: 'print' });
+    await tab.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    const print = await tab.evaluate(() => {
+        const visible = (/** @type {string} */ selector) => Array.from(document.querySelectorAll(selector))
+            .some(el => getComputedStyle(el).display !== 'none' && (/** @type {HTMLElement} */ (el)).offsetParent !== null);
+        return {
+            controls: visible('.sheet-controls') || visible('.sheet-transport') || visible('#siteHeader') || visible('.sheet-level-row'),
+            sheet: visible('.sheet-system'),
+            width: document.querySelector('.sheet-system svg')?.getAttribute('width')
+        };
+    });
+    report.check(`print shows the sheet at paper width without any control (svg width ${print.width})`,
+        !print.controls && print.sheet && print.width === '700');
+    await tab.emulateMedia({ media: 'screen' });
+    await tab.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await tab.waitForFunction(() => {
+        const svg = document.querySelector('.sheet-system svg');
+        return Boolean(svg) && Number(svg?.getAttribute('width')) <= 390;
+    }, null, WAIT);
+    const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    report.check(`on a phone the sheet reflows to the screen, no sideways scrolling (${overflow}px over)`, overflow <= 0);
+    await tab.waitForTimeout(300);
+    const monitored = await tab.evaluate(() => window.__voiceWeiErrors || []);
+    report.check(`the page's error monitor saw nothing (${monitored.length})`, monitored.length === 0);
+    monitored.forEach(error => report.errors.push(`monitor: ${error.type}: ${error.message}`));
+
+    await browser.close();
+    report.finish();
+})();

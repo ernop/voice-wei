@@ -333,6 +333,49 @@ shape settings (style, lesson, algorithm, anchors, range, lengths, note
 values, rest span) apply from the next generated content - the next
 press of Next, or the next stretch the scroll generates.
 
+## Sheet
+
+Read, hear and sing one lead sheet (`sheet.html`). A lead sheet is a
+`.json` file in the shared lead-sheet format (produced by the
+lyrics-overlay tools; [architecture](architecture.md), "The lead-sheet
+document"). Open one with **open file**, by dropping it on the page, or
+with **load example** (an original sixteen-bar song). The open sheet and
+its key are remembered for the next visit.
+
+- **Levels.** **L1 chords + words** shows each lyric line with its chords
+  above the syllable where each changes, and chord-only lines (bars
+  between barlines) for the intro and instrumental stretches. **L2
+  melody** shows the sung melody on a staff with chord names above and
+  the words under their notes. **L3 piano** adds the piano part on a
+  grand staff. A sheet that holds less than L3 disables the higher
+  buttons and says so.
+- **Key and range.** **My low** / **My high** set the singer's comfortable
+  range; **fit my range** (also applied when a sheet opens) picks the
+  transposition. **Key** moves the whole song, piano included, by
+  semitones; **Melody** moves only the sung line by octaves ("-1 oct" for a
+  low voice singing a high melody), leaving the piano where it is. A low
+  melody is written with an "8" under the treble clef (sung an octave
+  lower than written).
+- **Play.** Play sounds the piano: **melody** plays the sung line,
+  **piano** plays the chords (L1, L2) or the piano part (L3).
+  **count-in** gives one bar of clicks first. **Speed** slows or speeds
+  the written tempo. A red cursor and orange noteheads (yellow words on
+  L1) follow what is sounding; **follow** scrolls to keep it in view.
+  Click a bar (or a word on L1) to play from there. Stop goes back to the
+  start; Pause stays.
+- **Listen.** With the microphone on, the readout shows the sung note,
+  the melody note at the cursor, and how far off the singing is (cents
+  within a semitone, whole semitones beyond, so a wrong octave reads
+  "-12 st");
+  while playing, the sung pitch draws as a blue line on the vocal staff.
+- **Group singing and print.** **Size** draws the whole sheet larger for
+  reading at a distance; **full screen** gives it the screen. **print**
+  prints the sheet as shown (level and key) without any control.
+- **Errors.** A file that is not JSON, or not a valid lead sheet, shows a
+  red notice naming the problem (for a bad sheet, the first wrong field)
+  with **Open a file** and **Load the example**; the sheet that was open
+  stays open.
+
 ## Trace
 
 Free singing inside a selected key while watching the pitch line. Separate

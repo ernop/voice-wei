@@ -1,0 +1,735 @@
+// @ts-check
+//-----------------------------------------------------------------------
+// SHEET MODEL
+// Pure functions from a validated lead-sheet document (lead-sheet.js) to
+// what the Sheet page draws and plays: the bar timeline, the tempo map,
+// transposition, notation tokens (notes, rests, ties, tuplets per bar),
+// piano playback events, and the L1 chords-over-words lines. No DOM, no
+// VexFlow, no audio: tests/test-sheet-model.js runs it in Node.
+// docs/architecture.md, "The lead-sheet document".
+//-----------------------------------------------------------------------
+
+import { CHORD_QUALITIES, TICKS_PER_QUARTER, ticksPerBar } from './lead-sheet.js';
+
+/**
+ * @typedef {{ numerator: number, denominator: number }} SheetMeter
+ * @typedef {{ root: number, type: 'major' | 'minor' }} SheetKey
+ * @typedef {{ bar: number, tick: number, root: number | null, quality: string, bass: number | null }} SheetChord
+ * @typedef {{ bar: number, tick: number, text: string, hyphenToNext: boolean, lineEnd: boolean }} SheetSyllable
+ * @typedef {{ id: string, bar: number, tick: number, durationTicks: number, midi: number }} SheetMelodyNote
+ * @typedef {{ id: string, bar: number, tick: number, durationTicks: number, hand: 'left' | 'right', midis: number[] }} SheetHandEvent
+ * @typedef {{
+ *   format: string, version: number, level: 'L1' | 'L2' | 'L3',
+ *   song: { title: string | null, artist: string | null },
+ *   source: Record<string, any>, provenance: Record<string, any>,
+ *   pickupTicks: number,
+ *   bars: Array<{ number: number, startSeconds: number | null, endSeconds: number | null }>,
+ *   meters: Array<{ bar: number } & SheetMeter>,
+ *   keys: Array<{ bar: number } & SheetKey>,
+ *   tempos: Array<{ bar: number, quarterNotesPerMinute: number }>,
+ *   sections: Array<{ bar: number, label: string }>,
+ *   chords: SheetChord[], lyrics: SheetSyllable[],
+ *   melody: SheetMelodyNote[], accompaniment: SheetHandEvent[]
+ * }} LeadSheet
+ *
+ * @typedef {{ number: number, startTick: number, ticks: number, meter: SheetMeter, key: SheetKey,
+ *   meterChanged: boolean, keyChanged: boolean }} TimelineBar
+ */
+
+export const MIDI_MIN = 21;
+export const MIDI_MAX = 108;
+/** Key shifts reach every key within a tritone, so the piano never leaves its register. */
+export const KEY_SHIFT_LIMIT = 6;
+/** The sung line may move up to two octaves away from the piano. */
+export const MELODY_OCTAVE_LIMIT = 2;
+
+//-------------------------------------------------------------------
+// Timeline
+//-------------------------------------------------------------------
+
+/**
+ * Every bar with its absolute start tick, length, meter and key. Bar 0
+ * (the pickup) takes the first meter; a change list's entry applies from
+ * its bar on.
+ * @param {LeadSheet} sheet
+ * @returns {TimelineBar[]}
+ */
+export function barTimeline(sheet) {
+    let cursor = 0;
+    let meterIndex = 0;
+    let keyIndex = 0;
+    /** @type {TimelineBar | null} */
+    let previous = null;
+    return sheet.bars.map(bar => {
+        while (meterIndex + 1 < sheet.meters.length && sheet.meters[meterIndex + 1].bar <= bar.number) meterIndex++;
+        while (keyIndex + 1 < sheet.keys.length && sheet.keys[keyIndex + 1].bar <= bar.number) keyIndex++;
+        const meterEntry = sheet.meters[meterIndex];
+        const keyEntry = sheet.keys[keyIndex];
+        const meter = { numerator: meterEntry.numerator, denominator: meterEntry.denominator };
+        const key = { root: keyEntry.root, type: keyEntry.type };
+        const ticks = bar.number === 0 ? sheet.pickupTicks : ticksPerBar(meter);
+        /** @type {TimelineBar} */
+        const entry = {
+            number: bar.number,
+            startTick: cursor,
+            ticks,
+            meter,
+            key,
+            meterChanged: previous === null || previous.meter.numerator !== meter.numerator
+                || previous.meter.denominator !== meter.denominator,
+            keyChanged: previous === null || previous.key.root !== key.root || previous.key.type !== key.type
+        };
+        cursor += ticks;
+        previous = entry;
+        return entry;
+    });
+}
+
+/** @param {TimelineBar[]} timeline */
+export function timelineEndTick(timeline) {
+    const last = timeline[timeline.length - 1];
+    return last.startTick + last.ticks;
+}
+
+/**
+ * @param {TimelineBar[]} timeline
+ * @param {number} barNumber
+ */
+export function barStartTick(timeline, barNumber) {
+    const first = timeline[0].number;
+    const bar = timeline[barNumber - first];
+    if (!bar || bar.number !== barNumber) throw new Error(`bar ${barNumber} is not on the timeline`);
+    return bar.startTick;
+}
+
+/**
+ * The bar holding an absolute tick (the last bar for the end tick).
+ * @param {TimelineBar[]} timeline
+ * @param {number} tick
+ */
+export function barAtTick(timeline, tick) {
+    let low = 0;
+    let high = timeline.length - 1;
+    while (low < high) {
+        const mid = (low + high + 1) >> 1;
+        if (timeline[mid].startTick <= tick) low = mid;
+        else high = mid - 1;
+    }
+    return timeline[low];
+}
+
+/**
+ * @param {TimelineBar[]} timeline
+ * @param {{ bar: number, tick: number }} position
+ */
+export function absoluteTick(timeline, position) {
+    return barStartTick(timeline, position.bar) + position.tick;
+}
+
+//-------------------------------------------------------------------
+// Tempo map (nominal timing; bar seconds of a recording are separate)
+//-------------------------------------------------------------------
+
+/**
+ * Seconds for ticks under the sheet's tempo changes, at a playback speed
+ * (1 = as written).
+ * @param {LeadSheet} sheet
+ * @param {TimelineBar[]} timeline
+ * @param {number} speed
+ */
+export function tempoMap(sheet, timeline, speed) {
+    if (!(speed > 0)) throw new Error(`tempoMap needs a positive speed, got ${speed}`);
+    /** @type {Array<{ startTick: number, startSeconds: number, secondsPerTick: number }>} */
+    const segments = [];
+    let seconds = 0;
+    sheet.tempos.forEach(tempo => {
+        const startTick = barStartTick(timeline, tempo.bar);
+        const previous = segments[segments.length - 1];
+        if (previous) seconds = previous.startSeconds + (startTick - previous.startTick) * previous.secondsPerTick;
+        segments.push({
+            startTick,
+            startSeconds: seconds,
+            secondsPerTick: 60 / (tempo.quarterNotesPerMinute * TICKS_PER_QUARTER * speed)
+        });
+    });
+    /** @param {number} tick */
+    function segmentForTick(tick) {
+        let found = segments[0];
+        for (const segment of segments) {
+            if (segment.startTick <= tick) found = segment;
+            else break;
+        }
+        return found;
+    }
+    /** @param {number} tick */
+    function tickToSeconds(tick) {
+        const segment = segmentForTick(tick);
+        return segment.startSeconds + (tick - segment.startTick) * segment.secondsPerTick;
+    }
+    /** @param {number} secondsValue */
+    function secondsToTick(secondsValue) {
+        let found = segments[0];
+        for (const segment of segments) {
+            if (segment.startSeconds <= secondsValue) found = segment;
+            else break;
+        }
+        return found.startTick + (secondsValue - found.startSeconds) / found.secondsPerTick;
+    }
+    return {
+        tickToSeconds,
+        secondsToTick,
+        /** Seconds per quarter note at a tick, for the count-in. @param {number} tick */
+        secondsPerQuarterAt: tick => segmentForTick(tick).secondsPerTick * TICKS_PER_QUARTER,
+        totalSeconds: tickToSeconds(timelineEndTick(timeline))
+    };
+}
+
+//-------------------------------------------------------------------
+// Transposition (a view setting: the document stays concert pitch)
+//-------------------------------------------------------------------
+
+/** @param {number} pitchClass @param {number} semitones */
+function shiftPitchClass(pitchClass, semitones) {
+    return ((pitchClass + semitones) % 12 + 12) % 12;
+}
+
+/**
+ * How the view moves a song: the key shift moves everything (notes,
+ * chords, keys); the melody octave moves only the sung line, so a low
+ * voice can sing a high song an octave down while the piano stays put.
+ * @typedef {{ keySemitones: number, melodyOctaves: number }} Transposition
+ */
+
+/** @type {Transposition} */
+export const NO_TRANSPOSITION = Object.freeze({ keySemitones: 0, melodyOctaves: 0 });
+
+/**
+ * Whether a transposition is in bounds and keeps every pitch on the
+ * piano (MIDI 21-108).
+ * @param {LeadSheet} sheet
+ * @param {Transposition} t
+ */
+export function transpositionFits(sheet, t) {
+    if (!Number.isInteger(t.keySemitones) || !Number.isInteger(t.melodyOctaves)) return false;
+    if (Math.abs(t.keySemitones) > KEY_SHIFT_LIMIT || Math.abs(t.melodyOctaves) > MELODY_OCTAVE_LIMIT) return false;
+    const melodyShift = t.keySemitones + 12 * t.melodyOctaves;
+    const inRange = (/** @type {number} */ midi) => midi >= MIDI_MIN && midi <= MIDI_MAX;
+    return sheet.melody.every(note => inRange(note.midi + melodyShift))
+        && sheet.accompaniment.every(event => event.midis.every(midi => inRange(midi + t.keySemitones)));
+}
+
+/**
+ * The same sheet as the singer sees and hears it.
+ * @param {LeadSheet} sheet
+ * @param {Transposition} t
+ * @returns {LeadSheet}
+ */
+export function transposeSheet(sheet, t) {
+    if (!transpositionFits(sheet, t)) {
+        throw new Error(`transposeSheet: key ${t.keySemitones}, melody octave ${t.melodyOctaves} does not fit this sheet`);
+    }
+    if (t.keySemitones === 0 && t.melodyOctaves === 0) return sheet;
+    const key = t.keySemitones;
+    const melodyShift = key + 12 * t.melodyOctaves;
+    return {
+        ...sheet,
+        keys: sheet.keys.map(entry => ({ ...entry, root: shiftPitchClass(entry.root, key) })),
+        chords: sheet.chords.map(chord => ({
+            ...chord,
+            root: chord.root === null ? null : shiftPitchClass(chord.root, key),
+            bass: chord.bass === null ? null : shiftPitchClass(chord.bass, key)
+        })),
+        melody: sheet.melody.map(note => ({ ...note, midi: note.midi + melodyShift })),
+        accompaniment: sheet.accompaniment.map(event => ({ ...event, midis: event.midis.map(midi => midi + key) }))
+    };
+}
+
+/**
+ * The transposition that puts the melody inside the singer's range: the
+ * least overflow, then the smallest key shift (the song keeps its key
+ * whenever an octave move alone fits), then the melody nearest the
+ * middle of the range, then the smallest octave move. Null when the
+ * sheet has no melody to fit.
+ * @param {LeadSheet} sheet
+ * @param {{ lowMidi: number, highMidi: number }} range
+ * @returns {Transposition | null}
+ */
+export function fitTransposition(sheet, range) {
+    if (!sheet.melody.length) return null;
+    if (range.lowMidi >= range.highMidi) throw new Error(`fitTransposition needs low < high, got ${range.lowMidi}..${range.highMidi}`);
+    const melodyMidis = sheet.melody.map(note => note.midi);
+    const low = Math.min(...melodyMidis);
+    const high = Math.max(...melodyMidis);
+    const rangeCenter = (range.lowMidi + range.highMidi) / 2;
+    /** @type {Transposition | null} */
+    let best = null;
+    /** @type {number[]} */
+    let bestScore = [];
+    for (let key = -KEY_SHIFT_LIMIT; key <= KEY_SHIFT_LIMIT; key++) {
+        for (let octaves = -MELODY_OCTAVE_LIMIT; octaves <= MELODY_OCTAVE_LIMIT; octaves++) {
+            const candidate = { keySemitones: key, melodyOctaves: octaves };
+            if (!transpositionFits(sheet, candidate)) continue;
+            const shift = key + 12 * octaves;
+            const score = [
+                Math.max(0, range.lowMidi - (low + shift)) + Math.max(0, (high + shift) - range.highMidi),
+                Math.abs(key),
+                Math.abs((low + high) / 2 + shift - rangeCenter),
+                Math.abs(octaves)
+            ];
+            if (!best || lexicallyLess(score, bestScore)) {
+                best = candidate;
+                bestScore = score;
+            }
+        }
+    }
+    return best;
+}
+
+/** @param {number[]} a @param {number[]} b */
+function lexicallyLess(a, b) {
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return a[i] < b[i];
+    }
+    return false;
+}
+
+//-------------------------------------------------------------------
+// Notation tokens
+//-------------------------------------------------------------------
+
+/**
+ * @typedef {{ ticks: number, duration: 'w' | 'h' | 'q' | '8' | '16' | '32', dots: number, tuplet: boolean }} NoteValue
+ * @typedef {{
+ *   kind: 'note' | 'rest' | 'space',
+ *   bar: number, startTick: number, ticks: number,
+ *   value: NoteValue, fullBar: boolean,
+ *   midis: number[], eventId: string | null,
+ *   tieToNext: boolean, tieFromPrevious: boolean
+ * }} NotationToken
+ * @typedef {{ id: string, startTick: number, durationTicks: number, midis: number[] }} LineEvent
+ */
+
+/** Written values, longest first; tuplets are triplets (three in the time of two). */
+export const NOTE_VALUES = Object.freeze(/** @type {NoteValue[]} */ ([
+    { ticks: 144, duration: 'w', dots: 1, tuplet: false },
+    { ticks: 96, duration: 'w', dots: 0, tuplet: false },
+    { ticks: 72, duration: 'h', dots: 1, tuplet: false },
+    { ticks: 48, duration: 'h', dots: 0, tuplet: false },
+    { ticks: 36, duration: 'q', dots: 1, tuplet: false },
+    { ticks: 24, duration: 'q', dots: 0, tuplet: false },
+    { ticks: 18, duration: '8', dots: 1, tuplet: false },
+    { ticks: 16, duration: 'q', dots: 0, tuplet: true },
+    { ticks: 12, duration: '8', dots: 0, tuplet: false },
+    { ticks: 9, duration: '16', dots: 1, tuplet: false },
+    { ticks: 8, duration: '8', dots: 0, tuplet: true },
+    { ticks: 6, duration: '16', dots: 0, tuplet: false },
+    { ticks: 4, duration: '16', dots: 0, tuplet: true },
+    { ticks: 3, duration: '32', dots: 0, tuplet: false }
+]));
+
+/** @type {Map<number, NoteValue[] | null>} */
+const splitCache = new Map([[0, []]]);
+
+/**
+ * Written values that add up to a length: fewest pieces, then fewest
+ * tuplets, then the longest first piece. Throws for a length no written
+ * value sum reaches (1, 2 and 5 ticks): the sheet is off the grid.
+ * @param {number} ticks
+ * @returns {NoteValue[]}
+ */
+export function splitTicks(ticks) {
+    const pieces = splitOrNull(ticks);
+    if (!pieces) throw new Error(`${ticks} ticks cannot be written with notes down to 32nds and triplets`);
+    return pieces;
+}
+
+/** @param {number} ticks @returns {NoteValue[] | null} */
+function splitOrNull(ticks) {
+    const cached = splitCache.get(ticks);
+    if (cached !== undefined) return cached;
+    // Fill the table bottom-up so long lengths never recurse deeply.
+    for (let n = 1; n <= ticks; n++) {
+        if (splitCache.has(n)) continue;
+        /** @type {NoteValue[] | null} */
+        let best = null;
+        for (const value of NOTE_VALUES) {
+            if (value.ticks > n) continue;
+            const rest = splitCache.get(n - value.ticks);
+            if (!rest) continue;
+            const candidate = [value, ...rest];
+            if (!best || better(candidate, best)) best = candidate;
+        }
+        splitCache.set(n, best);
+    }
+    return splitCache.get(ticks) ?? null;
+}
+
+/** @param {NoteValue[]} a @param {NoteValue[]} b */
+function better(a, b) {
+    if (a.length !== b.length) return a.length < b.length;
+    const tupletsA = a.filter(value => value.tuplet).length;
+    const tupletsB = b.filter(value => value.tuplet).length;
+    if (tupletsA !== tupletsB) return tupletsA < tupletsB;
+    return a[0].ticks > b[0].ticks;
+}
+
+/**
+ * One voice's notation, bar by bar: events become notes (split at
+ * barlines and into written values, joined by ties), and the time between
+ * them becomes rests (`gap: 'rest'`) or invisible spacers (`gap: 'space'`,
+ * for a second voice on the same staff). Events must not overlap.
+ * @param {LineEvent[]} events sorted by startTick
+ * @param {TimelineBar[]} timeline
+ * @param {'rest' | 'space'} gap
+ * @returns {Map<number, NotationToken[]>} bar number -> tokens
+ */
+export function notateLine(events, timeline, gap) {
+    /** @type {Map<number, NotationToken[]>} */
+    const byBar = new Map();
+    let eventIndex = 0;
+    for (let i = 1; i < events.length; i++) {
+        if (events[i].startTick < events[i - 1].startTick + events[i - 1].durationTicks) {
+            throw new Error(`notateLine: event ${events[i].id} overlaps ${events[i - 1].id}`);
+        }
+    }
+    for (const bar of timeline) {
+        const barEnd = bar.startTick + bar.ticks;
+        /** @type {NotationToken[]} */
+        const tokens = [];
+        let cursor = bar.startTick;
+        /** @param {number} from @param {number} to */
+        const pushGap = (from, to) => {
+            if (to <= from) return;
+            if (from === bar.startTick && to === barEnd && gap === 'rest' && bar.number !== 0) {
+                tokens.push(makeToken('rest', bar.number, from, bar.ticks,
+                    { ticks: bar.ticks, duration: 'w', dots: 0, tuplet: false }, true, [], null, false, false));
+                return;
+            }
+            let at = from;
+            for (const value of splitTicks(to - from)) {
+                tokens.push(makeToken(gap, bar.number, at, value.ticks, value, false, [], null, false, false));
+                at += value.ticks;
+            }
+        };
+        while (eventIndex < events.length && events[eventIndex].startTick + events[eventIndex].durationTicks <= bar.startTick) {
+            eventIndex++;
+        }
+        for (let i = eventIndex; i < events.length && events[i].startTick < barEnd; i++) {
+            const event = events[i];
+            const eventEnd = event.startTick + event.durationTicks;
+            const from = Math.max(event.startTick, bar.startTick);
+            const to = Math.min(eventEnd, barEnd);
+            pushGap(cursor, from);
+            const pieces = splitTicks(to - from);
+            let at = from;
+            pieces.forEach((value, index) => {
+                const last = index === pieces.length - 1;
+                tokens.push(makeToken('note', bar.number, at, value.ticks, value, false, event.midis, event.id,
+                    !last || eventEnd > barEnd,
+                    index > 0 || event.startTick < bar.startTick));
+                at += value.ticks;
+            });
+            cursor = to;
+        }
+        pushGap(cursor, barEnd);
+        byBar.set(bar.number, tokens);
+    }
+    return byBar;
+}
+
+/**
+ * @param {NotationToken['kind']} kind @param {number} bar @param {number} startTick @param {number} ticks
+ * @param {NoteValue} value @param {boolean} fullBar @param {number[]} midis @param {string | null} eventId
+ * @param {boolean} tieToNext @param {boolean} tieFromPrevious
+ * @returns {NotationToken}
+ */
+function makeToken(kind, bar, startTick, ticks, value, fullBar, midis, eventId, tieToNext, tieFromPrevious) {
+    return { kind, bar, startTick, ticks, value, fullBar, midis, eventId, tieToNext, tieFromPrevious };
+}
+
+/**
+ * The melody as one notated line.
+ * @param {LeadSheet} sheet
+ * @param {TimelineBar[]} timeline
+ */
+export function melodyEvents(sheet, timeline) {
+    return sheet.melody.map(note => ({
+        id: note.id,
+        startTick: absoluteTick(timeline, note),
+        durationTicks: note.durationTicks,
+        midis: [note.midi]
+    }));
+}
+
+/**
+ * One hand's accompaniment as non-overlapping layers (each a staff
+ * voice). Events with the same start and length merge into one chord;
+ * an event that overlaps every existing layer opens a new one.
+ * @param {LeadSheet} sheet
+ * @param {TimelineBar[]} timeline
+ * @param {'left' | 'right'} hand
+ * @returns {LineEvent[][]}
+ */
+export function handLayers(sheet, timeline, hand) {
+    /** @type {LineEvent[]} */
+    const merged = [];
+    for (const event of sheet.accompaniment) {
+        if (event.hand !== hand) continue;
+        const startTick = absoluteTick(timeline, event);
+        const same = merged.find(other => other.startTick === startTick && other.durationTicks === event.durationTicks);
+        if (same) {
+            same.midis = [...new Set([...same.midis, ...event.midis])].sort((a, b) => a - b);
+            same.id = `${same.id}+${event.id}`;
+        } else {
+            merged.push({ id: event.id, startTick, durationTicks: event.durationTicks, midis: [...event.midis] });
+        }
+    }
+    merged.sort((a, b) => a.startTick - b.startTick);
+    /** @type {LineEvent[][]} */
+    const layers = [];
+    for (const event of merged) {
+        const layer = layers.find(candidate => {
+            const last = candidate[candidate.length - 1];
+            return last.startTick + last.durationTicks <= event.startTick;
+        });
+        if (layer) layer.push(event);
+        else layers.push([event]);
+    }
+    return layers;
+}
+
+//-------------------------------------------------------------------
+// Chords
+//-------------------------------------------------------------------
+
+/**
+ * A close piano voicing: the bass (or slash bass) in MIDI 36-47, the
+ * chord tones in 55-66. Null for no-chord.
+ * @param {SheetChord} chord
+ * @returns {number[] | null}
+ */
+export function chordVoicing(chord) {
+    if (chord.quality === 'no-chord' || chord.root === null) return null;
+    const quality = /** @type {Record<string, { intervals: readonly number[] }>} */ (CHORD_QUALITIES)[chord.quality];
+    if (!quality) throw new Error(`chordVoicing: unknown quality ${chord.quality}`);
+    const root = chord.root;
+    const bass = 36 + (chord.bass ?? root);
+    const upper = quality.intervals.map(interval => 55 + shiftPitchClass(root + interval, -7));
+    return [bass, ...[...new Set(upper)].sort((a, b) => a - b)];
+}
+
+/**
+ * Chords with absolute ticks and where each one stops sounding.
+ * @param {LeadSheet} sheet
+ * @param {TimelineBar[]} timeline
+ */
+export function chordSpans(sheet, timeline) {
+    const end = timelineEndTick(timeline);
+    const starts = sheet.chords.map(chord => absoluteTick(timeline, chord));
+    return sheet.chords.map((chord, index) => ({
+        chord,
+        startTick: starts[index],
+        endTick: index + 1 < starts.length ? starts[index + 1] : end
+    }));
+}
+
+//-------------------------------------------------------------------
+// Playback
+//-------------------------------------------------------------------
+
+/**
+ * @typedef {{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'piano' }} PlaybackEvent
+ */
+
+/**
+ * What the piano plays, in start order. The melody part plays the sung
+ * line; the piano part plays the accompaniment when the sheet (at its
+ * shown level) has one, and otherwise each chord, struck again at every
+ * barline it lasts across.
+ * @param {LeadSheet} sheet transposed and reduced to the shown level
+ * @param {TimelineBar[]} timeline
+ * @param {{ melody: boolean, piano: boolean }} parts
+ * @returns {PlaybackEvent[]}
+ */
+export function playbackEvents(sheet, timeline, parts) {
+    /** @type {PlaybackEvent[]} */
+    const events = [];
+    if (parts.melody) {
+        for (const note of sheet.melody) {
+            events.push({ startTick: absoluteTick(timeline, note), durationTicks: note.durationTicks, midis: [note.midi], part: 'melody' });
+        }
+    }
+    if (parts.piano && sheet.accompaniment.length) {
+        for (const event of sheet.accompaniment) {
+            events.push({ startTick: absoluteTick(timeline, event), durationTicks: event.durationTicks, midis: event.midis, part: 'piano' });
+        }
+    } else if (parts.piano) {
+        for (const span of chordSpans(sheet, timeline)) {
+            const voicing = chordVoicing(span.chord);
+            if (!voicing) continue;
+            let at = span.startTick;
+            while (at < span.endTick) {
+                const bar = barAtTick(timeline, at);
+                const strikeEnd = Math.min(span.endTick, bar.startTick + bar.ticks);
+                events.push({ startTick: at, durationTicks: strikeEnd - at, midis: voicing, part: 'piano' });
+                at = strikeEnd;
+            }
+        }
+    }
+    events.sort((a, b) => a.startTick - b.startTick);
+    return events;
+}
+
+//-------------------------------------------------------------------
+// L1: chords over words
+//-------------------------------------------------------------------
+
+/**
+ * @typedef {{ tick: number, chord: SheetChord }} PlacedChord
+ * @typedef {{ tick: number, text: string, hyphenToNext: boolean, chords: PlacedChord[] }} LyricItem
+ * @typedef {{ bar: number, startTick: number, chords: PlacedChord[], sounding: SheetChord | null }} ChordBar
+ * @typedef {{ kind: 'lyrics', section: string | null, startTick: number, endTick: number, items: LyricItem[] }
+ *   | { kind: 'chords', section: string | null, startTick: number, endTick: number, bars: ChordBar[] }} SheetLine
+ */
+
+const CHORD_LINE_BARS = 4;
+
+/**
+ * The L1 layout: one line per lyric line (its chords placed over the
+ * syllable sounding when each changes), and chord-only lines, four bars
+ * each, for the stretches without words (intro, interludes, an
+ * instrumental). A chord less than a bar before a lyric line starts is
+ * that line's opening chord rather than a one-bar interlude.
+ * @param {LeadSheet} sheet
+ * @param {TimelineBar[]} timeline
+ * @returns {SheetLine[]}
+ */
+export function sheetLines(sheet, timeline) {
+    const end = timelineEndTick(timeline);
+    const chords = chordSpans(sheet, timeline);
+    /** @type {Array<{ startTick: number, syllables: Array<SheetSyllable & { at: number }> }>} */
+    const lyricGroups = [];
+    /** @type {Array<SheetSyllable & { at: number }>} */
+    let current = [];
+    for (const syllable of sheet.lyrics) {
+        current.push({ ...syllable, at: absoluteTick(timeline, syllable) });
+        if (syllable.lineEnd) {
+            lyricGroups.push({ startTick: current[0].at, syllables: current });
+            current = [];
+        }
+    }
+    if (current.length) lyricGroups.push({ startTick: current[0].at, syllables: current });
+
+    /** @type {Array<{ kind: 'lyrics', startTick: number, endTick: number, syllables: Array<SheetSyllable & { at: number }> }
+     *   | { kind: 'chords', startTick: number, endTick: number }>} */
+    const ranges = [];
+    let cursor = 0;
+    lyricGroups.forEach((group, index) => {
+        const lastSyllable = group.syllables[group.syllables.length - 1].at;
+        const nextStart = index + 1 < lyricGroups.length ? lyricGroups[index + 1].startTick : end;
+        const lastBar = barAtTick(timeline, lastSyllable);
+        let lineEnd = Math.min(nextStart, lastBar.startTick + lastBar.ticks);
+        // A lead-in chord just before the line belongs to it.
+        const leadIn = chords.filter(span => span.startTick >= cursor && span.startTick < group.startTick
+            && group.startTick - span.startTick < barAtTick(timeline, group.startTick).ticks);
+        const lineStart = leadIn.length ? leadIn[0].startTick : group.startTick;
+        if (lineStart > cursor) ranges.push({ kind: 'chords', startTick: cursor, endTick: lineStart });
+        if (index + 1 === lyricGroups.length && !chords.some(span => span.startTick >= lineEnd)) lineEnd = end;
+        ranges.push({ kind: 'lyrics', startTick: lineStart, endTick: lineEnd, syllables: group.syllables });
+        cursor = lineEnd;
+    });
+    if (cursor < end) ranges.push({ kind: 'chords', startTick: cursor, endTick: end });
+
+    const sectionStarts = sheet.sections.map(section => ({ label: section.label, tick: barStartTick(timeline, section.bar) }));
+    let sectionIndex = 0;
+    // A section label heads the first line that reaches its bar; when
+    // two start within one line, the later one names it.
+    /** @param {number} endTick */
+    const takeSection = endTick => {
+        /** @type {string | null} */
+        let label = null;
+        while (sectionIndex < sectionStarts.length && sectionStarts[sectionIndex].tick < endTick) {
+            label = sectionStarts[sectionIndex].label;
+            sectionIndex++;
+        }
+        return label;
+    };
+
+    /** @type {SheetLine[]} */
+    const lines = [];
+    for (const range of ranges) {
+        const inRange = chords.filter(span => span.startTick >= range.startTick && span.startTick < range.endTick);
+        if (range.kind === 'lyrics') {
+            const items = range.syllables.map(syllable => ({
+                tick: syllable.at, text: syllable.text, hyphenToNext: syllable.hyphenToNext,
+                chords: /** @type {PlacedChord[]} */ ([])
+            }));
+            for (const span of inRange) {
+                let target = items[0];
+                for (const item of items) {
+                    if (item.tick <= span.startTick) target = item;
+                    else break;
+                }
+                target.chords.push({ tick: span.startTick, chord: span.chord });
+            }
+            lines.push({ kind: 'lyrics', section: takeSection(range.endTick),
+                startTick: range.startTick, endTick: range.endTick, items });
+            continue;
+        }
+        const bars = timeline.filter(bar => bar.startTick + bar.ticks > range.startTick && bar.startTick < range.endTick);
+        for (let i = 0; i < bars.length; i += CHORD_LINE_BARS) {
+            const chunk = bars.slice(i, i + CHORD_LINE_BARS);
+            const chunkStart = Math.max(range.startTick, chunk[0].startTick);
+            const last = chunk[chunk.length - 1];
+            const chunkEnd = Math.min(range.endTick, last.startTick + last.ticks);
+            const chordBars = chunk.map(bar => {
+                const from = Math.max(bar.startTick, range.startTick);
+                const to = Math.min(bar.startTick + bar.ticks, range.endTick);
+                const sounding = chords.filter(span => span.startTick <= from && span.endTick > from);
+                return {
+                    bar: bar.number,
+                    startTick: from,
+                    chords: chords.filter(span => span.startTick >= from && span.startTick < to)
+                        .map(span => ({ tick: span.startTick, chord: span.chord })),
+                    sounding: sounding.length ? sounding[0].chord : null
+                };
+            });
+            if (!chordBars.some(bar => bar.chords.length || bar.sounding)) continue;
+            lines.push({ kind: 'chords', section: takeSection(chunkEnd),
+                startTick: chunkStart, endTick: chunkEnd, bars: chordBars });
+        }
+    }
+    return lines;
+}
+
+//-------------------------------------------------------------------
+// Systems (bars per staff line)
+//-------------------------------------------------------------------
+
+/**
+ * Greedy line breaking: each system takes bars while their minimum widths
+ * (plus the opening clef/key width) fit; a bar wider than the line gets a
+ * system to itself.
+ * @param {Array<{ number: number, minWidth: number }>} bars
+ * @param {number} lineWidth
+ * @param {number} openingWidth
+ * @returns {number[][]} bar numbers per system
+ */
+export function packSystems(bars, lineWidth, openingWidth) {
+    /** @type {number[][]} */
+    const systems = [];
+    /** @type {number[]} */
+    let current = [];
+    let used = openingWidth;
+    for (const bar of bars) {
+        if (current.length && used + bar.minWidth > lineWidth) {
+            systems.push(current);
+            current = [];
+            used = openingWidth;
+        }
+        current.push(bar.number);
+        used += bar.minWidth;
+    }
+    if (current.length) systems.push(current);
+    return systems;
+}

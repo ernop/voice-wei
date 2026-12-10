@@ -156,6 +156,14 @@ function globRegExp(glob) {
         }
     }
     const fetched = new Set();
+    // A page may hand a script a data URL in a data-*-url attribute, so
+    // bump-version.sh versions it with the page (sheet.html's example).
+    for (const page of pages) {
+        for (const match of read(page).matchAll(/data-[a-z-]+-url\s*=\s*["']([A-Za-z0-9_.-]+\.(?:json|jsonl))(?:\?[^"']*)?["']/g)) {
+            fetched.add(match[1]);
+            if (!shippedSet.has(match[1])) missing.add(`${page} -> ${match[1]}`);
+        }
+    }
     for (const script of shipped.filter(relative => relative.endsWith('.js'))) {
         for (const match of read(script).matchAll(/fetch(?:Json)?\(\s*[`'"]([A-Za-z0-9_.-]+\.(?:json|jsonl|php|js|css|svg|html))/g)) {
             fetched.add(match[1]);

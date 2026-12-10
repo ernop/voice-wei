@@ -61,6 +61,35 @@ const NotationSpelling = (function () {
     }
 
     /**
+     * Diatonic staff step of a note as the key spells it: octave * 7 +
+     * letter (C = 0 ... B = 6), so E4 is 30. Staff y is linear in it.
+     * @param {number} midi
+     * @param {number} rootMidi
+     * @param {string} scaleType
+     */
+    function staffStep(midi, rootMidi, scaleType) {
+        const key = midiToVexKeyForScale(Math.round(midi), rootMidi, scaleType);
+        const steps = { c: 0, d: 1, e: 2, f: 3, g: 4, a: 5, b: 6 };
+        const letter = /** @type {keyof typeof steps} */ (key[0]);
+        return Number(key.split('/')[1]) * 7 + steps[letter];
+    }
+
+    /**
+     * Staff step for a continuous MIDI value (cents in the fraction), for
+     * sung-pitch traces: interpolated between the spelled steps of the
+     * neighboring semitones, so the line never jumps at a black key.
+     * @param {number} midiFloat
+     * @param {number} rootMidi
+     * @param {string} scaleType
+     */
+    function continuousStaffStep(midiFloat, rootMidi, scaleType) {
+        const lower = Math.floor(midiFloat);
+        const frac = midiFloat - lower;
+        const low = staffStep(lower, rootMidi, scaleType);
+        return frac > 0 ? low + (staffStep(lower + 1, rootMidi, scaleType) - low) * frac : low;
+    }
+
+    /**
      * Pick the clef whose five staff lines need the fewest ledger lines
      * for the phrase; ties fall back to the pitch-center threshold.
      * @param {number} rootMidi
@@ -123,6 +152,8 @@ const NotationSpelling = (function () {
         vexKeySignature,
         midiToVexKey,
         midiToVexKeyForScale,
+        staffStep,
+        continuousStaffStep,
         clefForPhrase,
         staffSystemForPhrase,
         clefForNote,

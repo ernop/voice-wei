@@ -28,6 +28,9 @@ const StorageKeys = Object.freeze({
     PLAYER_LYRICS_CACHE: 'voice-wei:player-lyrics-cache',
     PLAYER_LYRICS_VIEW: 'voice-wei:player-lyrics-view',
     STAGE_SETTINGS: 'voice-wei:stage-settings',
+    SHEET_SETTINGS: 'voice-wei:sheet-settings',
+    // The open lead sheet and its transposition (one document at a time).
+    SHEET_DOCUMENT: 'voice-wei:sheet-document',
     EBOOK_SETTINGS: 'voice-wei:ebook-settings',
     EBOOK_VOICES: 'voice-wei:ebook-voices',
     // Retired with the Articles tab (removed 2026-10-06). The key remains

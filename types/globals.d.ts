@@ -95,6 +95,8 @@ interface Window {
             scaleType: string,
             accidentalPreference?: '#' | 'b' | null
         ) => string;
+        staffStep: (midi: number, rootMidi: number, scaleType: string) => number;
+        continuousStaffStep: (midiFloat: number, rootMidi: number, scaleType: string) => number;
         clefForPhrase: (rootMidi: number, midis: number[]) => 'treble' | 'bass';
         staffSystemForPhrase: (rootMidi: number, midis: number[]) => 'treble' | 'bass' | 'grand';
         clefForNote: (midi: number) => 'treble' | 'bass';
@@ -132,6 +134,18 @@ interface Window {
     };
 
     // Named state inspection for the test suite (staff page)
+    /** Sheet page state inspection for tests (sheet-app.js). */
+    sheetDebug?: {
+        shownLevel: () => string | null;
+        transposition: () => { keySemitones: number, melodyOctaves: number } | null;
+        keyRoot: () => number | null;
+        systemCount: () => number;
+        playing: () => boolean;
+        positionTick: () => number;
+        events: () => Array<{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'piano' }>;
+        traceCount: () => number;
+        openRaw: (raw: unknown) => boolean;
+    };
     staffDebug?: {
         events: () => StaffStreamEvent[];
         timedEvents: () => TimedSequenceEvent[];

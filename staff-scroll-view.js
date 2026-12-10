@@ -146,28 +146,14 @@ const StaffScrollView = (function () {
             return true;
         }
 
-        /** Continuous diatonic staff position for a spelled note. @param {number} midi */
-        function diatonicIndex(midi) {
-            const keyContext = config.key();
-            const key = NotationSpelling.midiToVexKeyForScale(
-                Math.round(midi), keyContext.rootMidi, keyContext.scaleType);
-            const letter = key[0];
-            const octave = Number(key.split('/')[1]);
-            const steps = { c: 0, d: 1, e: 2, f: 3, g: 4, a: 5, b: 6 }[letter] ?? 0;
-            return octave * 7 + steps;
-        }
-
         /**
          * Y for a continuous MIDI value (cents in the fraction), on the
-         * shared diatonic grid. Interpolates between the spelled
-         * positions of the neighboring semitones.
+         * shared diatonic grid.
          * @param {number} midiFloat
          */
         function yForMidi(midiFloat) {
-            const lower = Math.floor(midiFloat);
-            const frac = midiFloat - lower;
-            const dLow = diatonicIndex(lower);
-            const d = frac > 0 ? dLow + (diatonicIndex(lower + 1) - dLow) * frac : dLow;
+            const keyContext = config.key();
+            const d = NotationSpelling.continuousStaffStep(midiFloat, keyContext.rootMidi, keyContext.scaleType);
             return trebleBottomLineY - (d - DIATONIC_E4) * HALF_SPACE;
         }
 

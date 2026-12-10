@@ -27,6 +27,7 @@ const PARALLEL_SUITES = [
     'test-telemetry.js',
     'test-staff-page.js',
     'test-staff-view.js',
+    'test-sheet-page.js',
     'test-player-live.js',
     'test-pages-load.js',
     'test-player-playlist.js',
@@ -52,7 +53,8 @@ const PARALLEL_SUITES = [
     'test-trace-session.js',
     'test-scale-finder.js',
     'test-media-player.js',
-    'test-lead-sheet.js'
+    'test-lead-sheet.js',
+    'test-sheet-model.js'
 ];
 
 // Enough workers to hide per-suite waits without starving the CPUs that

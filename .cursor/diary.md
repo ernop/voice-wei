@@ -2140,3 +2140,22 @@ For future mei:
 - During in-memory rescue after a wipe, copy each `Blob` via
   `await blob.arrayBuffer()` inside per-item try/catch (`readFreshBlob`) so a
   single unlinked IDB blob does not abort rescuing the rest of the book.
+
+## 2026-12-10 - Sheet page (lead sheets L1/L2/L3)
+
+Built `sheet.html` on the shared lead-sheet format: `sheet-model.js` (pure,
+tested in Node), `sheet-view.js` (VexFlow + HTML text layer), `sheet-app.js`.
+
+For future mei:
+- VexFlow's formatter spaces by glyphs and durations only; lyrics and chord
+  names collided. The view keeps the formatter for modifiers, then sets each
+  tick context's x from `spaceColumns` (measured text widths). Line breaking
+  must use the same widths or bars overflow.
+- The page is an ES module. `bump-version.sh` versions `?v=` in HTML only,
+  so every module import goes through `sheet.html`'s import map;
+  `tests/test-sheet-page.js` fails on an unmapped import.
+- Transposition is two numbers (key shift, melody octave): one number moved
+  the piano down an octave whenever a low voice was fitted.
+- Redraw from a ResizeObserver callback in the next animation frame; drawing
+  inside the callback changed the observed size and raised "ResizeObserver
+  loop completed" in the error monitor.

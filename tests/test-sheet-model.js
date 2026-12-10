@@ -1,0 +1,170 @@
+// @ts-check
+// sheet-model.js in Node (docs/architecture.md, "The lead-sheet
+// document"): the bar timeline, written-value splitting, notation that
+// fills every bar exactly, transposition and range fitting, the tempo
+// map, piano playback events, the L1 chords-over-words lines and system
+// packing. Runs on the served example and the small test fixture.
+
+const fs = require('fs');
+const path = require('path');
+const { createReporter } = require('./helpers');
+
+const ROOT = path.join(__dirname, '..');
+
+/** Loads an ES module from the root by its bytes (package.json stays CommonJS). @param {string} file @param {Record<string, string>} rewrite */
+async function importModule(file, rewrite) {
+    let source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    for (const [from, to] of Object.entries(rewrite)) source = source.split(from).join(to);
+    return import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+}
+
+(async () => {
+    const report = createReporter('sheet model');
+    const leadSheetUrl = `data:text/javascript;base64,${fs.readFileSync(path.join(ROOT, 'lead-sheet.js')).toString('base64')}`;
+    const LeadSheet = await import(leadSheetUrl);
+    const M = await importModule('sheet-model.js', { "'./lead-sheet.js'": `'${leadSheetUrl}'` });
+    const example = LeadSheet.validateLeadSheet(JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8')));
+    const fixture = LeadSheet.validateLeadSheet(JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'lead-sheet', 'lantern-road-l3.json'), 'utf8')));
+
+    //-------TIMELINE-------
+    const fixtureTimeline = M.barTimeline(fixture);
+    report.check('a pickup bar is as long as pickupTicks and the rest follow it',
+        fixtureTimeline[0].number === 0 && fixtureTimeline[0].ticks === 24 && fixtureTimeline[1].startTick === 24
+        && fixtureTimeline[1].ticks === 96);
+    report.check('barAtTick finds the bar holding a tick', M.barAtTick(fixtureTimeline, 24).number === 1
+        && M.barAtTick(fixtureTimeline, 23).number === 0 && M.barAtTick(fixtureTimeline, 1000).number === 4);
+
+    //-------WRITTEN VALUES-------
+    const written = (/** @type {number} */ ticks) => M.splitTicks(ticks).map(value =>
+        `${value.duration}${'.'.repeat(value.dots)}${value.tuplet ? 't' : ''}`).join(' ');
+    report.check('whole lengths take one written value (96 w, 72 h., 36 q., 8 triplet eighth)',
+        written(96) === 'w' && written(72) === 'h.' && written(36) === 'q.' && written(8) === '8t');
+    report.check('other lengths take the fewest tied values, then the fewest triplets (30 = q 16, 20 = 8 8t)',
+        written(30) === 'q 16' && written(20) === '8 8t');
+    let offGrid = '';
+    try { M.splitTicks(5); } catch (error) { offGrid = String(error); }
+    report.check('a length no written value reaches is refused loudly (5 ticks)', /5 ticks cannot be written/.test(offGrid));
+
+    //-------NOTATION FILLS EVERY BAR-------
+    for (const [label, sheet] of [['example', example], ['fixture', fixture]]) {
+        const timeline = M.barTimeline(sheet);
+        const lines = [
+            { name: 'melody', line: M.notateLine(M.melodyEvents(sheet, timeline), timeline, 'rest') },
+            ...['left', 'right'].flatMap(hand => M.handLayers(sheet, timeline, hand)
+                .map((layer, index) => ({ name: `${hand} hand layer ${index}`, line: M.notateLine(layer, timeline, index ? 'space' : 'rest') })))
+        ];
+        const bad = [];
+        for (const { name, line } of lines) {
+            for (const bar of timeline) {
+                const tokens = line.get(bar.number) || [];
+                const sum = tokens.reduce((total, token) => total + token.ticks, 0);
+                const contiguous = tokens.every((token, i) => i === 0 ? token.startTick === bar.startTick
+                    : token.startTick === tokens[i - 1].startTick + tokens[i - 1].ticks);
+                if (sum !== bar.ticks || !contiguous) bad.push(`${name} bar ${bar.number}: ${sum}/${bar.ticks}`);
+            }
+        }
+        report.check(`${label}: every voice fills every bar exactly, without gaps (${bad.join('; ') || 'all bars'})`, bad.length === 0);
+    }
+    const fixtureMelody = M.notateLine(M.melodyEvents(fixture, fixtureTimeline), fixtureTimeline, 'rest');
+    const held = [...(fixtureMelody.get(2) || []), ...(fixtureMelody.get(3) || [])].filter(token => token.eventId === 'm4');
+    report.check('a note held across a barline is tied into the next bar (m4: whole, then tied half)',
+        held.length === 2 && held[0].tieToNext && !held[0].tieFromPrevious && held[1].tieFromPrevious && !held[1].tieToNext
+        && held[0].value.duration === 'w' && held[1].value.duration === 'h');
+    const exampleTimeline = M.barTimeline(example);
+    const exampleMelody = M.notateLine(M.melodyEvents(example, exampleTimeline), exampleTimeline, 'rest');
+    const intro = exampleMelody.get(1) || [];
+    report.check('an empty bar is one whole-bar rest', intro.length === 1 && intro[0].fullBar && intro[0].kind === 'rest');
+    report.check('the example writes its triplet as three triplet eighths (bar 6)',
+        (exampleMelody.get(6) || []).filter(token => token.value.tuplet).length === 3);
+    let overlap = '';
+    try {
+        M.notateLine([{ id: 'a', startTick: 0, durationTicks: 48, midis: [60] }, { id: 'b', startTick: 24, durationTicks: 24, midis: [62] }], exampleTimeline, 'rest');
+    } catch (error) { overlap = String(error); }
+    report.check('one voice refuses overlapping events', /overlaps/.test(overlap));
+    const layered = M.handLayers({ ...fixture, accompaniment: [
+        { id: 'x1', bar: 1, tick: 0, durationTicks: 96, hand: 'left', midis: [43] },
+        { id: 'x2', bar: 1, tick: 0, durationTicks: 24, hand: 'left', midis: [50, 55] },
+        { id: 'x3', bar: 1, tick: 0, durationTicks: 24, hand: 'left', midis: [59] },
+        { id: 'x4', bar: 1, tick: 24, durationTicks: 24, hand: 'left', midis: [50, 55] }
+    ] }, fixtureTimeline, 'left');
+    report.check('a hand with a held bass under moving chords splits into two layers; same-start same-length events merge',
+        layered.length === 2 && layered[0].length === 1 && layered[1].length === 2
+        && layered[1][0].midis.join() === '50,55,59');
+
+    //-------TRANSPOSITION-------
+    const up2 = M.transposeSheet(fixture, { keySemitones: 2, melodyOctaves: 0 });
+    report.check('a key shift moves notes, chord roots and basses, and the key (G -> A, D/F# -> E/G#)',
+        up2.melody[0].midi === fixture.melody[0].midi + 2 && up2.keys[0].root === 9
+        && up2.chords[2].root === 4 && up2.chords[2].bass === 8 && up2.accompaniment[0].midis[0] === fixture.accompaniment[0].midis[0] + 2);
+    const down8 = M.transposeSheet(fixture, { keySemitones: 0, melodyOctaves: -1 });
+    report.check('a melody octave moves only the sung line',
+        down8.melody[0].midi === fixture.melody[0].midi - 12 && down8.accompaniment[0].midis[0] === fixture.accompaniment[0].midis[0]
+        && down8.keys[0].root === fixture.keys[0].root);
+    report.check('no transposition returns the same document', M.transposeSheet(fixture, M.NO_TRANSPOSITION) === fixture);
+    report.check('transpositions beyond a tritone of key or two octaves of melody do not fit',
+        !M.transpositionFits(fixture, { keySemitones: 7, melodyOctaves: 0 }) && !M.transpositionFits(fixture, { keySemitones: 0, melodyOctaves: 3 }));
+    const highSheet = { ...fixture, melody: fixture.melody.map(note => ({ ...note, midi: note.midi + 36 })) };
+    report.check('a transposition that would push a note off the piano does not fit',
+        !M.transpositionFits(highSheet, { keySemitones: 0, melodyOctaves: 1 }));
+    // The example melody spans D4-D5 (62-74).
+    const baritone = M.fitTransposition(example, { lowMidi: 45, highMidi: 65 });
+    report.check('a low range keeps the key and drops the melody an octave (A2-F4: key 0, -1 octave)',
+        Boolean(baritone) && baritone.keySemitones === 0 && baritone.melodyOctaves === -1);
+    const soprano = M.fitTransposition(example, { lowMidi: 60, highMidi: 79 });
+    report.check('a range the melody already fits changes nothing (C4-G5)',
+        Boolean(soprano) && soprano.keySemitones === 0 && soprano.melodyOctaves === 0);
+    const narrow = M.fitTransposition(example, { lowMidi: 64, highMidi: 76 });
+    report.check('a range the melody fits only in another key moves the key (E4-E5: +2)',
+        Boolean(narrow) && narrow.keySemitones === 2 && narrow.melodyOctaves === 0);
+    report.check('a sheet without a melody has nothing to fit', M.fitTransposition(LeadSheet.reduceToLevel(example, 'L1'), { lowMidi: 45, highMidi: 65 }) === null);
+
+    //-------TEMPO-------
+    const tempo = M.tempoMap(example, exampleTimeline, 1);
+    const quarter = 60 / 92;
+    report.check('ticks map to seconds at the written tempo (92 per minute) and back',
+        Math.abs(tempo.tickToSeconds(24) - quarter) < 1e-9 && Math.abs(tempo.secondsToTick(tempo.tickToSeconds(500)) - 500) < 1e-6
+        && Math.abs(tempo.totalSeconds - 64 * quarter) < 1e-9);
+    const half = M.tempoMap(example, exampleTimeline, 0.5);
+    report.check('half speed doubles every time', Math.abs(half.totalSeconds - 2 * tempo.totalSeconds) < 1e-9);
+    const changing = { ...example, tempos: [{ bar: 1, quarterNotesPerMinute: 60 }, { bar: 2, quarterNotesPerMinute: 120 }] };
+    const changingMap = M.tempoMap(changing, exampleTimeline, 1);
+    report.check('a tempo change applies from its bar (bar 1 at 60, then 120)',
+        Math.abs(changingMap.tickToSeconds(96) - 4) < 1e-9 && Math.abs(changingMap.tickToSeconds(96 + 24) - 4.5) < 1e-9);
+
+    //-------PLAYBACK-------
+    const l2 = LeadSheet.reduceToLevel(example, 'L2');
+    const chordsOnly = M.playbackEvents(l2, exampleTimeline, { melody: false, piano: true });
+    const bar7 = chordsOnly.filter(event => event.startTick >= 7 * 96 - 96 && event.startTick < 7 * 96);
+    report.check('without a piano part, chords play and strike again at each barline they last across',
+        chordsOnly.length > 0 && bar7.length === 1 && bar7[0].durationTicks === 96 && chordsOnly.every(event => event.part === 'piano'));
+    report.check('chord voicings put the bass in 36-47 and the chord in 55-66 (D/F# = F#2 + D A F#)',
+        JSON.stringify(M.chordVoicing({ bar: 1, tick: 0, root: 2, quality: 'major', bass: 6 })) === JSON.stringify([42, 57, 62, 66]));
+    report.check('no-chord plays nothing', M.chordVoicing({ bar: 1, tick: 0, root: null, quality: 'no-chord', bass: null }) === null);
+    const l3Events = M.playbackEvents(example, exampleTimeline, { melody: true, piano: true });
+    report.check('with a piano part, the piano plays it (not chord blocks) alongside the melody',
+        l3Events.filter(event => event.part === 'piano').length === example.accompaniment.length
+        && l3Events.filter(event => event.part === 'melody').length === example.melody.length
+        && l3Events.every((event, i) => i === 0 || l3Events[i - 1].startTick <= event.startTick));
+
+    //-------L1 LINES-------
+    const lines = M.sheetLines(LeadSheet.reduceToLevel(example, 'L1'), exampleTimeline);
+    const lyricLines = lines.filter(line => line.kind === 'lyrics');
+    report.check('one L1 line per lyric line (6), with chord-only lines for the intro and the bar-7 interlude',
+        lyricLines.length === 6 && lines[0].kind === 'chords' && lines[0].section === 'Intro'
+        && lines.some(line => line.kind === 'chords' && line.bars.some(bar => bar.bar === 7)));
+    const firstLine = lyricLines[0];
+    report.check('a chord less than a bar before a line opens that line (D/F# over "In")',
+        firstLine.kind === 'lyrics' && firstLine.items[0].text === 'In' && firstLine.items[0].chords[0].chord.bass === 6
+        && firstLine.section === 'Verse');
+    const lastLine = lyricLines[lyricLines.length - 1];
+    report.check('two chords in one syllable both sit over it (Dsus4 then D on "and", "the")',
+        lastLine.kind === 'lyrics' && lastLine.items[0].chords.map(placed => placed.chord.quality).join() === 'sus4'
+        && lastLine.items[1].chords.map(placed => placed.chord.quality).join() === 'major');
+
+    //-------SYSTEMS-------
+    const packed = M.packSystems([{ number: 1, minWidth: 300 }, { number: 2, minWidth: 300 }, { number: 3, minWidth: 900 }, { number: 4, minWidth: 100 }], 800, 100);
+    report.check('systems take bars while they fit; an over-wide bar gets its own line',
+        JSON.stringify(packed) === JSON.stringify([[1, 2], [3], [4]]));
+
+    report.finish();
+})();
