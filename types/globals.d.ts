@@ -140,6 +140,7 @@ interface Window {
         transposition: () => { keySemitones: number, melodyOctaves: number } | null;
         keyRoot: () => number | null;
         systemCount: () => number;
+        drawnBars: () => Array<{ number: number, barCount: number }>;
         playing: () => boolean;
         pianoLoaded: () => boolean;
         positionTick: () => number;

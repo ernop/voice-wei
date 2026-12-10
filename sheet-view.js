@@ -13,7 +13,7 @@
 
 import { chordSymbol } from './lead-sheet.js';
 import {
-    barTimeline, timelineEndTick, notateSheet, chordSpans, sheetLines, packSystems
+    barTimeline, timelineEndTick, notateSheet, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, tickAtX
 } from './sheet-model.js';
 
 /** VexFlow staff line spacing (px, unscaled) and half of it. */
@@ -30,14 +30,23 @@ const SECTION_ROW = 20;
 const LYRIC_ROW = 22;
 const PIANO_GAP = 26;
 const TUPLET_ROOM = 18;
+/** Width of a multi-bar rest (unscaled px, before stretching to the line). */
+const MULTI_REST_WIDTH = 90;
+/**
+ * A multi-bar rest's count gets its own row under the chord names: in the
+ * chord row, "Am" next to "13" read as an Am13 chord.
+ */
+const MULTI_REST_ROOM = 20;
+const MULTI_REST_NUMBER_POINT = 30;
 /** Trace samples further apart than this many ticks are separate strokes. */
 const TRACE_BREAK_TICKS = 18;
 
 /**
  * @typedef {import('./sheet-model.js').LeadSheet} LeadSheet
  * @typedef {import('./sheet-model.js').TimelineBar} TimelineBar
+ * @typedef {import('./sheet-model.js').DrawnBar} DrawnBar
  * @typedef {import('./sheet-model.js').NotationToken} NotationToken
- * @typedef {{ tick: number, x: number }} TickX
+ * @typedef {import('./sheet-model.js').TickX} TickX
  * @typedef {{
  *   element: HTMLElement, canvas: HTMLCanvasElement | null, cursor: HTMLElement,
  *   startTick: number, endTick: number, ticks: TickX[],
@@ -71,6 +80,8 @@ export function createSheetView(config) {
     let keyFrame = { rootMidi: 60, scaleType: 'major' };
     /** @type {TraceSample[]} */
     let trace = [];
+    /** @type {DrawnBar[]} */
+    let drawnList = [];
 
     /**
      * @param {LeadSheet} shown transposed and reduced to the level shown
@@ -86,6 +97,7 @@ export function createSheetView(config) {
         systems = [];
         marks = [];
         lit = [];
+        drawnList = [];
         host.dataset.level = shown.level;
         if (shown.level === 'L1') renderWords(shown);
         else renderStaves(shown, layout.width / scale);
@@ -213,7 +225,12 @@ export function createSheetView(config) {
         const syllables = new Map(shown.lyrics.map(syllable => [startOf(syllable), syllable]));
         const spans = chordSpans(shown, timeline);
 
-        const barWidths = timeline.map(bar => ({ number: bar.number, minWidth: barMinWidth(bar, vocal, right, left, syllables, spans) }));
+        const drawn = drawnBars(shown, timeline, { vocal, right, left });
+        drawnList = drawn;
+        const barWidths = drawn.map(bar => ({
+            number: bar.number,
+            minWidth: bar.barCount > 1 ? MULTI_REST_WIDTH : barMinWidth(bar, vocal, right, left, syllables, spans)
+        }));
         const keyWidth = Math.abs(keyAccidentalCount(timeline[0].key)) * 10;
         const opening = 44 + keyWidth + BRACE_ROOM * (piano ? 1 : 0);
         const available = lineWidth - SYSTEM_SIDE_PAD * 2;
@@ -223,7 +240,7 @@ export function createSheetView(config) {
         /** The syllable still being sung where a system ends (its extender continues on the next). */
         const held = { syllable: /** @type {import('./sheet-model.js').SheetSyllable | null} */ (null) };
         groups.forEach((numbers, index) => {
-            const bars = numbers.map(number => /** @type {TimelineBar} */ (timeline.find(bar => bar.number === number)));
+            const bars = numbers.map(number => /** @type {DrawnBar} */ (drawn.find(bar => bar.number === number)));
             renderSystem({
                 VF, bars, first: index === 0, last: index === groups.length - 1, piano, vocal, right, left,
                 vocalShift, syllables, spans, lineWidth, available, opening, barWidths, tieFrom, held
@@ -355,7 +372,7 @@ export function createSheetView(config) {
 
     /**
      * @param {{
-     *   VF: any, bars: TimelineBar[], first: boolean, last: boolean, piano: boolean,
+     *   VF: any, bars: DrawnBar[], first: boolean, last: boolean, piano: boolean,
      *   vocal: Map<number, NotationToken[]>, right: Array<Map<number, NotationToken[]>>, left: Array<Map<number, NotationToken[]>>,
      *   vocalShift: number, syllables: Map<number, import('./sheet-model.js').SheetSyllable>,
      *   spans: Array<{ chord: import('./sheet-model.js').SheetChord, startTick: number, endTick: number }>,
@@ -382,7 +399,10 @@ export function createSheetView(config) {
         y += CHORD_ROW;
         // Tuplet brackets sit above the stems, between the staff and the chord row.
         const hasTuplets = bars.some(bar => (args.vocal.get(bar.number) || []).some(token => token.value.tuplet));
-        const vocalTop = y + above(vocalSteps, TREBLE_BOTTOM_STEP + STAFF_STEPS, 6) + (hasTuplets ? TUPLET_ROOM : 0);
+        const hasMultiRest = bars.some(bar => bar.barCount > 1);
+        // Tuplet brackets and multi-bar rest counts share the band above the staff.
+        const band = Math.max(hasTuplets ? TUPLET_ROOM : 0, hasMultiRest ? MULTI_REST_ROOM : 0);
+        const vocalTop = y + above(vocalSteps, TREBLE_BOTTOM_STEP + STAFF_STEPS, 6) + band;
         const vocalBottom = vocalTop + 4 * LINE_SPACE;
         const lyricTop = vocalBottom + below(vocalSteps, TREBLE_BOTTOM_STEP, 10);
         y = lyricTop + LYRIC_ROW;
@@ -451,6 +471,14 @@ export function createSheetView(config) {
                 new VF.StaveConnector(trebleStave, bassStave).setType(VF.StaveConnector.type.SINGLE_LEFT).setContext(context).draw();
             }
             if (piano) new VF.StaveConnector(trebleStave, bassStave).setType(VF.StaveConnector.type.SINGLE_RIGHT).setContext(context).draw();
+            if (bar.barCount > 1) {
+                staves.forEach(stave => new VF.MultiMeasureRest(bar.barCount, { number_of_measures: bar.barCount, number_glyph_point: MULTI_REST_NUMBER_POINT })
+                    .setStave(stave).setContext(context).draw());
+                ticks.push({ tick: bar.startTick, x: noteStart - 4 });
+                ticks.push({ tick: bar.startTick + bar.ticks, x: vocalStave.getX() + vocalStave.getWidth() - 4 });
+                x += width;
+                return;
+            }
 
             /** @type {Array<{ stave: any, clef: string, shift: number, layers: Array<NotationToken[]>, kind: string }>} */
             const parts = [{ stave: vocalStave, clef: 'treble', shift: vocalShift, layers: [args.vocal.get(bar.number) || []], kind: 'vocal' }];
@@ -530,7 +558,7 @@ export function createSheetView(config) {
         });
         ticks.sort((a, b) => a.tick - b.tick || a.x - b.x);
         const dedup = ticks.filter((entry, index) => index === 0 || entry.tick !== ticks[index - 1].tick);
-        const tickToX = (/** @type {number} */ tick) => interpolate(dedup, tick);
+        const tickToX = (/** @type {number} */ tick) => xAtTick(dedup, tick);
 
         // Text layers: sections, chords, lyrics.
         const textLayer = document.createElement('div');
@@ -579,7 +607,7 @@ export function createSheetView(config) {
         element.addEventListener('click', event => {
             const rect = element.getBoundingClientRect();
             const unscaledX = (event.clientX - rect.left) / scale;
-            config.onSeek(barStartForX(dedup, bars, unscaledX));
+            config.onSeek(barAt(tickAtX(dedup, unscaledX)).startTick);
         });
 
         const vocalBottomLine = vocalBottom;
@@ -784,35 +812,6 @@ export function createSheetView(config) {
         return note.getAbsoluteX() + (note.getGlyphWidth ? note.getGlyphWidth() / 2 : 5);
     }
 
-    /** @param {TickX[]} points @param {number} tick */
-    function interpolate(points, tick) {
-        if (!points.length) return 0;
-        if (tick <= points[0].tick) return points[0].x;
-        for (let i = 1; i < points.length; i++) {
-            if (points[i].tick >= tick) {
-                const a = points[i - 1];
-                const b = points[i];
-                return a.x + (b.x - a.x) * (tick - a.tick) / (b.tick - a.tick);
-            }
-        }
-        return points[points.length - 1].x;
-    }
-
-    /**
-     * The bar start under a click (seeking lands on barlines).
-     * @param {TickX[]} points @param {TimelineBar[]} bars @param {number} x
-     */
-    function barStartForX(points, bars, x) {
-        let tick = points[0].tick;
-        for (const point of points) {
-            if (point.x <= x) tick = point.tick;
-        }
-        let start = bars[0].startTick;
-        for (const bar of bars) {
-            if (bar.startTick <= tick) start = bar.startTick;
-        }
-        return start;
-    }
 
     //-------------------------------------------------------------------
     // Cursor, highlight, trace
@@ -837,7 +836,7 @@ export function createSheetView(config) {
         const system = systemAt(tick);
         if (system) {
             system.cursor.hidden = false;
-            system.cursor.style.left = `${interpolate(system.ticks, tick) * scale}px`;
+            system.cursor.style.left = `${xAtTick(system.ticks, tick) * scale}px`;
             if (options.follow) followElement(system.element);
         } else if (options.follow && lit.length) {
             followElement(/** @type {HTMLElement} */ (lit[0]));
@@ -883,7 +882,7 @@ export function createSheetView(config) {
             let previous = null;
             for (const sample of trace) {
                 if (sample.tick < system.startTick || sample.tick >= system.endTick) { previous = null; continue; }
-                const x = interpolate(system.ticks, sample.tick);
+                const x = xAtTick(system.ticks, sample.tick);
                 const step = NotationSpelling.continuousStaffStep(sample.midi + system.writtenShift, keyFrame.rootMidi, keyFrame.scaleType);
                 const y = system.vocalStepToY(step);
                 if (previous && sample.tick - previous.tick <= TRACE_BREAK_TICKS) ctx.lineTo(x, y);
@@ -900,6 +899,8 @@ export function createSheetView(config) {
         setTrace,
         /** Systems drawn (for tests and diagnostics). */
         systemCount: () => systems.length,
+        /** Bars drawn at L2/L3, a multi-bar rest counting as one (for tests and diagnostics). */
+        drawnBars: () => drawnList.map(bar => ({ number: bar.number, barCount: bar.barCount })),
         endTick: () => (timeline.length ? timelineEndTick(timeline) : 0)
     };
 }

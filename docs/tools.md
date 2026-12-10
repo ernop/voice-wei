@@ -347,7 +347,8 @@ its key are remembered for the next visit.
   between barlines) for the intro and instrumental stretches. **L2
   melody** shows the sung melody on a staff with chord names above and
   the words under their notes (a line after a word held over several
-  notes). **L3 piano** adds the piano part on a
+  notes). Several empty bars under one chord show as one bar with their
+  count above it. **L3 piano** adds the piano part on a
   grand staff. A sheet that holds less than L3 disables the higher
   buttons and says so; so does a sheet whose rhythm cannot be written in
   notes (a length off the 32nd/triplet grid), naming the bar and beat.

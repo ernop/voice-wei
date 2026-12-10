@@ -194,6 +194,31 @@ async function importModule(file, rewrite) {
         && l3Events.filter(event => event.part === 'melody').length === example.melody.length
         && l3Events.every((event, i) => i === 0 || l3Events[i - 1].startTick <= event.startTick));
 
+    //-------MULTI-BAR RESTS-------
+    // The example with nothing sung after bar 12 and one chord (G) holding from bar 13.
+    const quiet = LeadSheet.validateLeadSheet({
+        ...example,
+        melody: example.melody.filter(note => note.bar < 13),
+        lyrics: example.lyrics.filter(syllable => syllable.bar < 13),
+        chords: example.chords.filter(chord => chord.bar < 14)
+    });
+    const runsAt = (/** @type {any} */ sheet, /** @type {string} */ level) => {
+        const reduced = LeadSheet.reduceToLevel(sheet, level);
+        const timeline = M.barTimeline(reduced);
+        return M.drawnBars(reduced, timeline, M.notateSheet(reduced, timeline))
+            .filter(bar => bar.barCount > 1).map(bar => `${bar.number}x${bar.barCount}:${bar.ticks}`).join(' ');
+    };
+    report.check(`empty bars under one chord draw as one multi-bar rest spanning their ticks (L2: ${runsAt(quiet, 'L2')})`,
+        runsAt(quiet, 'L2') === '13x4:384');
+    const quietChange = { ...quiet, chords: [...quiet.chords, { bar: 15, tick: 0, root: 2, quality: 'major', bass: null }] };
+    report.check(`a chord change starts a new drawn bar, so it stays visible (${runsAt(quietChange, 'L2')})`,
+        runsAt(quietChange, 'L2') === '13x2:192 15x2:192');
+    report.check(`bars where the piano plays are not rests at L3 (${runsAt(quiet, 'L3') || 'none'})`, runsAt(quiet, 'L3') === '');
+    report.check('the example has no run of empty bars to merge', runsAt(example, 'L2') === '');
+    const across = [{ tick: 1152, x: 40 }, { tick: 1536, x: 140 }];
+    report.check('ticks map evenly across a multi-bar rest and back (a click there seeks to the bar under it)',
+        M.xAtTick(across, 1344) === 90 && M.tickAtX(across, 115) === 1440 && M.tickAtX(across, 10) === 1152 && M.tickAtX(across, 500) === 1536);
+
     //-------RESUMING MID-NOTE-------
     const resumeEvents = [
         { startTick: 0, durationTicks: 96, midis: [48], part: 'piano' },

@@ -817,6 +817,7 @@ function init() {
         transposition: () => (open ? { ...open.transposition } : null),
         keyRoot: () => (shown ? timeline[0].key.root : null),
         systemCount: () => view.systemCount(),
+        drawnBars: () => view.drawnBars(),
         playing: () => playing,
         pianoLoaded: () => piano !== null,
         positionTick: () => positionTick,

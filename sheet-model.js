@@ -628,6 +628,51 @@ export function notateSheet(sheet, timeline) {
 }
 
 /**
+ * @typedef {TimelineBar & { barCount: number }} DrawnBar
+ */
+
+/**
+ * The bars as drawn: each timeline bar, except that a run of two or more
+ * bars that are empty in every staff line becomes one multi-bar rest (real
+ * songs are about a third instrumental bars at L2). A run never hides
+ * anything a reader needs: it breaks before a bar that starts a chord, a
+ * section, or a key or meter change, so each of those still opens a drawn
+ * bar. A merged bar spans its bars' ticks, so ticks map to x linearly
+ * across it.
+ * @param {LeadSheet} sheet the sheet shown (chords and sections)
+ * @param {TimelineBar[]} timeline
+ * @param {SheetNotation} notation
+ * @returns {DrawnBar[]}
+ */
+export function drawnBars(sheet, timeline, notation) {
+    const opensBar = new Set([...sheet.chords.map(chord => chord.bar), ...sheet.sections.map(section => section.bar)]);
+    /** @param {number} number */
+    const silent = number => {
+        const restOnly = (/** @type {Map<number, NotationToken[]>} */ line) => {
+            const tokens = line.get(number) || [];
+            return tokens.length === 1 && tokens[0].fullBar;
+        };
+        const spaceOnly = (/** @type {Map<number, NotationToken[]>} */ line) => (line.get(number) || []).every(token => token.kind === 'space');
+        const hand = (/** @type {Array<Map<number, NotationToken[]>>} */ layers) => layers.every((line, index) => index === 0 ? restOnly(line) : spaceOnly(line));
+        return restOnly(notation.vocal) && hand(notation.right) && hand(notation.left);
+    };
+    /** @type {DrawnBar[]} */
+    const drawn = [];
+    for (const bar of timeline) {
+        const run = drawn[drawn.length - 1];
+        const joins = run && silent(bar.number) && silent(run.number)
+            && !bar.meterChanged && !bar.keyChanged && !opensBar.has(bar.number);
+        if (joins) {
+            run.ticks += bar.ticks;
+            run.barCount += 1;
+        } else {
+            drawn.push({ ...bar, barCount: 1 });
+        }
+    }
+    return drawn;
+}
+
+/**
  * The highest level of a valid sheet that notation can write, and why
  * the next level up cannot (null when the sheet's own level can be
  * drawn). L1 is words and chord names, so it always can. Transposition
@@ -872,6 +917,49 @@ export function sheetLines(sheet, timeline) {
 //-------------------------------------------------------------------
 // Systems (bars per staff line)
 //-------------------------------------------------------------------
+
+/**
+ * @typedef {{ tick: number, x: number }} TickX
+ */
+
+/**
+ * x of a tick on a drawn system: linear between the system's known points
+ * (notes, rests, barlines), so a multi-bar rest maps its ticks evenly
+ * across its width.
+ * @param {TickX[]} points sorted by tick, ticks distinct
+ * @param {number} tick
+ */
+export function xAtTick(points, tick) {
+    if (!points.length) return 0;
+    if (tick <= points[0].tick) return points[0].x;
+    for (let i = 1; i < points.length; i++) {
+        if (points[i].tick >= tick) {
+            const a = points[i - 1];
+            const b = points[i];
+            return a.x + (b.x - a.x) * (tick - a.tick) / (b.tick - a.tick);
+        }
+    }
+    return points[points.length - 1].x;
+}
+
+/**
+ * The inverse of xAtTick: the tick under an x. A click seeks to the start
+ * of the timeline bar holding it, which inside a multi-bar rest is the bar
+ * under the click, not the first of the run.
+ * @param {TickX[]} points sorted by tick, x ascending
+ * @param {number} x
+ */
+export function tickAtX(points, x) {
+    if (x <= points[0].x) return points[0].tick;
+    for (let i = 1; i < points.length; i++) {
+        if (points[i].x >= x) {
+            const a = points[i - 1];
+            const b = points[i];
+            return b.x === a.x ? a.tick : a.tick + (b.tick - a.tick) * (x - a.x) / (b.x - a.x);
+        }
+    }
+    return points[points.length - 1].tick;
+}
 
 /**
  * Greedy line breaking: each system takes bars while their minimum widths

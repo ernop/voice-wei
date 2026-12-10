@@ -226,6 +226,22 @@ const WAIT = { timeout: 20000 };
     await tab.click('#exampleBtn');
     await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3', null, WAIT);
 
+    //-------MULTI-BAR RESTS-------
+    // Real produced songs are about a third instrumental bars at L2.
+    const quietRaw = JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8'));
+    quietRaw.melody = quietRaw.melody.filter((/** @type {{ bar: number }} */ note) => note.bar < 13);
+    quietRaw.lyrics = quietRaw.lyrics.filter((/** @type {{ bar: number }} */ syllable) => syllable.bar < 13);
+    quietRaw.chords = quietRaw.chords.filter((/** @type {{ bar: number }} */ chord) => chord.bar < 14);
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), quietRaw);
+    await tab.click('[data-sheet-level="L2"]');
+    const quietL2 = await tab.evaluate(() => window.sheetDebug.drawnBars().filter(bar => bar.barCount > 1));
+    await tab.click('[data-sheet-level="L3"]');
+    const quietL3 = await tab.evaluate(() => window.sheetDebug.drawnBars().filter(bar => bar.barCount > 1));
+    report.check(`four empty bars under one chord draw as one multi-bar rest at L2, not at L3 where the piano plays (${JSON.stringify(quietL2)})`,
+        quietL2.length === 1 && quietL2[0].number === 13 && quietL2[0].barCount === 4 && quietL3.length === 0);
+    await tab.click('#exampleBtn');
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3' && window.sheetDebug.drawnBars().length === 16, null, WAIT);
+
     //-------STOP WHILE PLAY IS STILL LOADING-------
     // Codex audit 2026-12-10: Play awaits the piano samples; Stop during
     // that wait did not cancel it, so the sheet started after Stop.
