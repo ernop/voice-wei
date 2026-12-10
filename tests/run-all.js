@@ -51,7 +51,8 @@ const PARALLEL_SUITES = [
     'test-pitch-detect.js',
     'test-trace-session.js',
     'test-scale-finder.js',
-    'test-media-player.js'
+    'test-media-player.js',
+    'test-lead-sheet.js'
 ];
 
 // Enough workers to hide per-suite waits without starving the CPUs that
