@@ -357,8 +357,13 @@ imports three modules:
 - **Notation tokens.** `notateLine` turns one non-overlapping voice into
   per-bar tokens (note, rest, or invisible spacer for a second voice),
   splitting at barlines and into written values (whole to 32nd, dotted,
-  triplet; fewest pieces, then fewest triplets) joined by ties. Every
-  bar's tokens sum exactly to the bar (tested on both sheets). A length
+  triplet; fewest pieces, then fewest triplets) joined by ties. Two
+  metric rules keep the beat visible: rests never span a beat boundary
+  (`beatTicks`: the denominator's note, or a dotted note in compound
+  meters), except that in 4/4 either half of the bar takes one half rest;
+  and in 4/4 a note that starts off the beat and crosses the middle of the
+  bar is tied there. Every bar's tokens sum exactly to the bar (tested on
+  both sheets). A length
   no written value reaches (1, 2 or 5 ticks) throws: the sheet is off the
   notation grid and the page shows that error with an "L1" fix, rather
   than rounding. Accompaniment hands split into layers: events with the
@@ -373,7 +378,9 @@ imports three modules:
   breaking packs bars by the same widths.
 - **Text over staves.** Chord symbols, lyrics and section labels are HTML
   spans laid over each system's SVG, so they center exactly, scale with
-  Size and print as text. Low melodies (median below C4) are written an
+  Size and print as text. A word-final syllable sung over more than one note (a
+  melisma or a tie) gets an extender line to its last note, continued
+  across a system break. Low melodies (median below C4) are written an
   octave up under a treble clef with an 8 below.
 - **Transposition = key shift + melody octave.** The document stays
   concert pitch (it refuses unknown fields). The view's key shift

@@ -77,7 +77,8 @@ const WAIT = { timeout: 20000 };
     const l2 = await tab.evaluate(() => ({
         level: window.sheetDebug.shownLevel(),
         notes: document.querySelectorAll('.sheet-system svg .vf-stavenote').length,
-        lyrics: document.querySelectorAll('.sheet-lyric').length
+        lyrics: document.querySelectorAll('.sheet-lyric').length,
+        extenders: document.querySelectorAll('.sheet-extender').length
     }));
     await tab.click('[data-sheet-level="L1"]');
     const l1 = await tab.evaluate(() => ({
@@ -88,6 +89,8 @@ const WAIT = { timeout: 20000 };
     }));
     report.check(`L2 drops the piano staves but keeps the melody and words (${pianoStaves} -> ${l2.notes} notes and rests)`,
         l2.level === 'L2' && l2.notes > 0 && l2.notes < pianoStaves && l2.lyrics === 46);
+    // road (tied), ing, low, now and flows are each sung over more than one note.
+    report.check(`syllables held over several notes get extender lines (${l2.extenders})`, l2.extenders === 5);
     report.check(`L1 is chords over words: no staves, one line per lyric line (${l1.lines}), first chord ${l1.firstChord}`,
         l1.level === 'L1' && l1.systems === 0 && l1.lines === 6 && l1.firstChord === 'D/F#');
     report.check(`switching levels makes no request (${requests.length})`, requests.length === 0);

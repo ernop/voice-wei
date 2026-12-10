@@ -76,6 +76,26 @@ async function importModule(file, rewrite) {
     report.check('an empty bar is one whole-bar rest', intro.length === 1 && intro[0].fullBar && intro[0].kind === 'rest');
     report.check('the example writes its triplet as three triplet eighths (bar 6)',
         (exampleMelody.get(6) || []).filter(token => token.value.tuplet).length === 3);
+    //-------METRIC RULES-------
+    const shape = (/** @type {any[]} */ tokens) => tokens.map(token =>
+        `${token.kind === 'note' ? 'n' : 'r'}${token.value.duration}${'.'.repeat(token.value.dots)}${token.tieToNext ? '~' : ''}`).join(' ');
+    report.check(`rests show the beats in 4/4: three beats from beat 1 are a half and a quarter (bar 2: ${shape(exampleMelody.get(2) || [])})`,
+        shape(exampleMelody.get(2) || []) === 'rh rq n8 n8');
+    report.check(`a rest from beat 3 to the last eighth is a quarter and an eighth, not a dotted quarter (bar 10: ${shape(exampleMelody.get(10) || [])})`,
+        shape(exampleMelody.get(10) || []) === 'nh rq r8 n8');
+    const oneBar = (/** @type {number} */ numerator, /** @type {number} */ denominator) => M.barTimeline({
+        ...fixture, pickupTicks: 0, bars: [{ number: 1, startSeconds: null, endSeconds: null }],
+        meters: [{ bar: 1, numerator, denominator }], keys: [{ bar: 1, root: 0, type: 'major' }]
+    });
+    const offBeat = M.notateLine([{ id: 'o', startTick: 12, durationTicks: 48, midis: [60] }], oneBar(4, 4), 'rest').get(1) || [];
+    report.check(`in 4/4 an off-beat note crossing the middle of the bar is tied there (${shape(offBeat)})`,
+        shape(offBeat) === 'r8 nq.~ n8 r8 rq');
+    const onBeat = M.notateLine([{ id: 'b', startTick: 24, durationTicks: 48, midis: [60] }], oneBar(4, 4), 'rest').get(1) || [];
+    report.check(`a note on beat 2 may cross the middle as one half note (${shape(onBeat)})`, shape(onBeat) === 'rq nh rq');
+    const compound = M.notateLine([{ id: 'c', startTick: 0, durationTicks: 12, midis: [60] }], oneBar(6, 8), 'rest').get(1) || [];
+    report.check(`in 6/8 rests fill out the dotted-quarter beat, then rest a whole beat (${shape(compound)})`,
+        M.beatTicks({ numerator: 6, denominator: 8 }) === 36 && shape(compound) === 'n8 rq rq.');
+
     let overlap = '';
     try {
         M.notateLine([{ id: 'a', startTick: 0, durationTicks: 48, midis: [60] }, { id: 'b', startTick: 24, durationTicks: 24, midis: [62] }], exampleTimeline, 'rest');

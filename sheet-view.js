@@ -224,11 +224,13 @@ export function createSheetView(config) {
         const groups = packSystems(barWidths, available, opening + 30);
         /** @type {Map<string, any>} */
         const tieFrom = new Map();
+        /** The syllable still being sung where a system ends (its extender continues on the next). */
+        const held = { syllable: /** @type {import('./sheet-model.js').SheetSyllable | null} */ (null) };
         groups.forEach((numbers, index) => {
             const bars = numbers.map(number => /** @type {TimelineBar} */ (timeline.find(bar => bar.number === number)));
             renderSystem({
                 VF, bars, first: index === 0, last: index === groups.length - 1, piano, vocal, right, left,
-                vocalShift, syllables, spans, lineWidth, available, opening, barWidths, tieFrom
+                vocalShift, syllables, spans, lineWidth, available, opening, barWidths, tieFrom, held
             });
         });
     }
@@ -362,7 +364,8 @@ export function createSheetView(config) {
      *   vocalShift: number, syllables: Map<number, import('./sheet-model.js').SheetSyllable>,
      *   spans: Array<{ chord: import('./sheet-model.js').SheetChord, startTick: number, endTick: number }>,
      *   lineWidth: number, available: number, opening: number,
-     *   barWidths: Array<{ number: number, minWidth: number }>, tieFrom: Map<string, any>
+     *   barWidths: Array<{ number: number, minWidth: number }>, tieFrom: Map<string, any>,
+     *   held: { syllable: import('./sheet-model.js').SheetSyllable | null }
      * }} args
      */
     function renderSystem(args) {
@@ -422,6 +425,8 @@ export function createSheetView(config) {
         const pendingMarks = [];
         /** @type {any[]} */
         const lyricsToPlace = [];
+        /** @type {Array<{ token: NotationToken, x: number }>} */
+        const sung = [];
 
         bars.forEach((bar, barIndex) => {
             const opening = barIndex === 0;
@@ -517,6 +522,7 @@ export function createSheetView(config) {
                 if (entry.kind === 'vocal') {
                     for (const { note, token } of entry.notes) {
                         if (token.kind === 'rest') ticks.push({ tick: token.startTick, x: noteCenterX(note) });
+                        sung.push({ token, x: noteCenterX(note) });
                         const syllable = token.kind === 'note' && !token.tieFromPrevious ? args.syllables.get(token.startTick) : undefined;
                         if (syllable) lyricsToPlace.push({ syllable, x: noteCenterX(note) });
                     }
@@ -550,6 +556,14 @@ export function createSheetView(config) {
         lyricsToPlace.forEach(entry => {
             placeText(textLayer, 'sheet-lyric', lyricText(entry.syllable), entry.x, lyricTop + LYRIC_ROW - 6, 'center');
         });
+        for (const extender of extenderLines(sung, args.syllables, args.held)) {
+            const line = document.createElement('span');
+            line.className = 'sheet-extender';
+            line.style.left = `${extender.fromX * scale}px`;
+            line.style.top = `${(lyricTop + LYRIC_ROW - 7) * scale}px`;
+            line.style.width = `${(extender.toX - extender.fromX) * scale}px`;
+            textLayer.appendChild(line);
+        }
         element.appendChild(textLayer);
 
         const canvas = document.createElement('canvas');
@@ -613,6 +627,56 @@ export function createSheetView(config) {
             context.setX(at);
             at += spacing.spaces[index] * factor;
         });
+    }
+
+    /**
+     * Extender lines: a word-final syllable sung over more than one note
+     * (a melisma, or a note tied on) gets a line from the end of the word
+     * to the last of its notes. A syllable still held at the end of a
+     * system continues on the next one (`held` carries it).
+     * @param {Array<{ token: NotationToken, x: number }>} sung vocal tokens in order
+     * @param {Map<number, import('./sheet-model.js').SheetSyllable>} syllables
+     * @param {{ syllable: import('./sheet-model.js').SheetSyllable | null }} held
+     */
+    function extenderLines(sung, syllables, held) {
+        /** @type {Array<{ fromX: number, toX: number }>} */
+        const lines = [];
+        /** @type {{ fromX: number, toX: number, notes: number, continued: boolean, syllable: import('./sheet-model.js').SheetSyllable } | null} */
+        let open = null;
+        let current = held.syllable;
+        const close = () => {
+            if (open && (open.notes > 1 || open.continued) && !open.syllable.hyphenToNext && open.toX - open.fromX > 4) {
+                lines.push({ fromX: open.fromX, toX: open.toX });
+            }
+            open = null;
+        };
+        for (const { token, x } of sung) {
+            if (token.kind !== 'note') {
+                close();
+                current = null;
+                continue;
+            }
+            const syllable = token.tieFromPrevious ? undefined : syllables.get(token.startTick);
+            if (syllable) {
+                close();
+                current = syllable;
+                open = { fromX: x + measure(lyricText(syllable), 'lyric') / 2 + 3, toX: x, notes: 1, continued: false, syllable };
+                continue;
+            }
+            if (!current) continue;
+            if (!open) open = { fromX: x - 10, toX: x, notes: 0, continued: true, syllable: current };
+            open.toX = x + 6;
+            open.notes++;
+        }
+        // A note tied over the system's end keeps its syllable sounding past the edge.
+        const last = sung[sung.length - 1];
+        if (open && last && last.token.kind === 'note' && last.token.tieToNext) {
+            open.continued = true;
+            open.toX = Math.max(open.toX, last.x + 14);
+        }
+        close();
+        held.syllable = current;
+        return lines;
     }
 
     /**

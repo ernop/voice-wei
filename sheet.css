@@ -179,6 +179,11 @@
     transform: translate(-50%, -85%);
 }
 
+.sheet-system-text > .sheet-extender {
+    height: 1px;
+    background: #000;
+}
+
 .sheet-chord {
     font-size: 1.15em;
     font-weight: 700;

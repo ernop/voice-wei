@@ -405,10 +405,9 @@ export function notateLine(events, timeline, gap) {
                     { ticks: bar.ticks, duration: 'w', dots: 0, tuplet: false }, true, [], null, false, false));
                 return;
             }
-            let at = from;
-            for (const value of splitTicks(to - from)) {
-                tokens.push(makeToken(gap, bar.number, at, value.ticks, value, false, [], null, false, false));
-                at += value.ticks;
+            const pieces = gap === 'rest' ? restPieces(bar, from, to) : piecesBetween(from, to);
+            for (const piece of pieces) {
+                tokens.push(makeToken(gap, bar.number, piece.at, piece.value.ticks, piece.value, false, [], null, false, false));
             }
         };
         while (eventIndex < events.length && events[eventIndex].startTick + events[eventIndex].durationTicks <= bar.startTick) {
@@ -420,14 +419,12 @@ export function notateLine(events, timeline, gap) {
             const from = Math.max(event.startTick, bar.startTick);
             const to = Math.min(eventEnd, barEnd);
             pushGap(cursor, from);
-            const pieces = splitTicks(to - from);
-            let at = from;
-            pieces.forEach((value, index) => {
+            const pieces = notePieces(bar, from, to);
+            pieces.forEach((piece, index) => {
                 const last = index === pieces.length - 1;
-                tokens.push(makeToken('note', bar.number, at, value.ticks, value, false, event.midis, event.id,
+                tokens.push(makeToken('note', bar.number, piece.at, piece.value.ticks, piece.value, false, event.midis, event.id,
                     !last || eventEnd > barEnd,
                     index > 0 || event.startTick < bar.startTick));
-                at += value.ticks;
             });
             cursor = to;
         }
@@ -435,6 +432,90 @@ export function notateLine(events, timeline, gap) {
         byBar.set(bar.number, tokens);
     }
     return byBar;
+}
+
+//-------------------------------------------------------------------
+// Metric rules: written values that show the beat
+//-------------------------------------------------------------------
+
+/**
+ * The beat a meter is felt in: the denominator's note in simple meters,
+ * a dotted note in compound ones (6/8, 9/8, 12/8, 6/16 ...).
+ * @param {SheetMeter} meter
+ */
+export function beatTicks(meter) {
+    const unit = 96 / meter.denominator;
+    const compound = meter.denominator >= 8 && meter.numerator % 3 === 0 && meter.numerator > 3;
+    return compound ? unit * 3 : unit;
+}
+
+/**
+ * Where a tick sits within a full bar of the bar's meter. A pickup is the
+ * end of a bar, so its beats count back from the barline after it.
+ * @param {TimelineBar} bar
+ * @param {number} tick
+ */
+function positionInBar(bar, tick) {
+    return ticksPerBar(bar.meter) - bar.ticks + (tick - bar.startTick);
+}
+
+/** @param {TimelineBar} bar */
+function isCommonTime(bar) {
+    return bar.meter.numerator === 4 && bar.meter.denominator === 4;
+}
+
+/**
+ * @param {number} from @param {number} to
+ * @returns {Array<{ at: number, value: NoteValue }>}
+ */
+function piecesBetween(from, to) {
+    /** @type {Array<{ at: number, value: NoteValue }>} */
+    const pieces = [];
+    let at = from;
+    for (const value of splitTicks(to - from)) {
+        pieces.push({ at, value });
+        at += value.ticks;
+    }
+    return pieces;
+}
+
+/**
+ * Rests show every beat: a rest never spans a beat boundary, except that
+ * in 4/4 the two beats of either half of the bar take one half rest (so
+ * three beats from beat 1 are a half and a quarter, never a dotted half,
+ * and beats 2-3 are two quarters, never a half).
+ * @param {TimelineBar} bar @param {number} from @param {number} to
+ */
+function restPieces(bar, from, to) {
+    const beat = beatTicks(bar.meter);
+    /** @type {Array<[number, number]>} */
+    const spans = [];
+    let at = from;
+    while (at < to) {
+        const position = positionInBar(bar, at);
+        const halfBarRest = isCommonTime(bar) && position % 48 === 0 && at + 48 <= to;
+        const next = halfBarRest ? at + 48 : Math.min(to, at + beat - (position % beat));
+        spans.push([at, next]);
+        at = next;
+    }
+    return spans.flatMap(([start, end]) => piecesBetween(start, end));
+}
+
+/**
+ * Notes keep their length where it reads clearly; in 4/4 a note that
+ * starts off the beat and crosses the middle of the bar is tied there,
+ * so the half bar stays visible.
+ * @param {TimelineBar} bar @param {number} from @param {number} to
+ */
+function notePieces(bar, from, to) {
+    if (isCommonTime(bar)) {
+        const start = positionInBar(bar, from);
+        const middle = from + (48 - start);
+        if (start % 24 !== 0 && start < 48 && middle < to) {
+            return [...piecesBetween(from, middle), ...piecesBetween(middle, to)];
+        }
+    }
+    return piecesBetween(from, to);
 }
 
 /**

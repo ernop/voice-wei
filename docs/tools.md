@@ -346,7 +346,8 @@ its key are remembered for the next visit.
   above the syllable where each changes, and chord-only lines (bars
   between barlines) for the intro and instrumental stretches. **L2
   melody** shows the sung melody on a staff with chord names above and
-  the words under their notes. **L3 piano** adds the piano part on a
+  the words under their notes (a line after a word held over several
+  notes). **L3 piano** adds the piano part on a
   grand staff. A sheet that holds less than L3 disables the higher
   buttons and says so.
 - **Key and range.** **My low** / **My high** set the singer's comfortable
