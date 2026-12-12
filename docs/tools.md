@@ -346,7 +346,10 @@ the next visit.
 
 - **Levels.** **L1 chords + words** shows each lyric line with its chords
   above the syllable where each changes, and chord-only lines (bars
-  between barlines) for the intro and instrumental stretches. **L2
+  between barlines) for the intro and instrumental stretches. L1 writes
+  chords plain, as beginners play them: C7 as C, Am7 as Am, D/F# as D
+  (the shared lead-sheet module's L1 rule); L2 and L3 keep them as
+  written. **L2
   melody** shows the sung melody on a staff with chord names above and
   the words under their notes (a line after a word held over several
   notes). Several empty bars under one chord show as one bar with their

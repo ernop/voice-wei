@@ -95,8 +95,9 @@ const WAIT = { timeout: 20000 };
     // road (tied), ing, low, now and flows are each sung over more than one note.
     report.check(`syllables held over several notes get extender lines (${l2.extenders})`, l2.extenders === 5);
     report.check(`extender lines are drawn with a border, so they print (${l2.extenderBorder})`, l2.extenderBorder === '1px');
+    // L1 writes chords plain (lead-sheet.js reduceToLevel; owner, 2026-12-11): D/F# is D.
     report.check(`L1 is chords over words: no staves, one line per lyric line (${l1.lines}), first chord ${l1.firstChord}`,
-        l1.level === 'L1' && l1.systems === 0 && l1.lines === 6 && l1.firstChord === 'D/F#');
+        l1.level === 'L1' && l1.systems === 0 && l1.lines === 6 && l1.firstChord === 'D');
     report.check(`switching levels makes no request (${requests.length})`, requests.length === 0);
     await tab.click('[data-sheet-level="L3"]');
 

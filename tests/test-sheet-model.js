@@ -334,8 +334,13 @@ async function importModule(file, rewrite) {
         lyricLines.length === 6 && lines[0].kind === 'chords' && lines[0].section === 'Intro'
         && lines.some(line => line.kind === 'chords' && line.bars.some(bar => bar.bar === 7)));
     const firstLine = lyricLines[0];
-    report.check('a chord less than a bar before a line opens that line (D/F# over "In")',
-        firstLine.kind === 'lyrics' && firstLine.items[0].text === 'In' && firstLine.items[0].chords[0].chord.bass === 6
+    // L1 writes chords plain (lead-sheet.js reduceToLevel; owner, 2026-12-11): the
+    // example's D/F# is D there, and L2 keeps the slash bass.
+    const l2Slash = LeadSheet.reduceToLevel(example, 'L2').chords.find(chord => chord.bar === 2);
+    report.check('a chord less than a bar before a line opens that line (D over "In"; D/F# at L2)',
+        firstLine.kind === 'lyrics' && firstLine.items[0].text === 'In'
+        && firstLine.items[0].chords[0].chord.root === 2 && firstLine.items[0].chords[0].chord.bass === null
+        && l2Slash?.root === 2 && l2Slash?.bass === 6
         && firstLine.section === 'Verse');
     const lastLine = lyricLines[lyricLines.length - 1];
     report.check('two chords in one syllable both sit over it (Dsus4 then D on "and", "the")',
