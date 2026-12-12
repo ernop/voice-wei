@@ -461,9 +461,49 @@ export function beatTicks(meter) {
     return isCompound(meter) ? unit * 3 : unit;
 }
 
+/**
+ * One beat as a fraction of a whole note (`numerator / denominator`),
+ * matching `beatTicks`: 1/4 in 4/4, 3/8 in 6/8, 3/16 in 6/16, etc.
+ * Used by VexFlow beam grouping so beams always agree with the model.
+ * @param {SheetMeter} meter
+ * @returns {{ numerator: number, denominator: number }}
+ */
+export function beatFraction(meter) {
+    return isCompound(meter)
+        ? { numerator: 3, denominator: meter.denominator }
+        : { numerator: 1, denominator: meter.denominator };
+}
+
 /** @param {SheetMeter} meter */
 function isCompound(meter) {
     return meter.denominator >= 8 && meter.numerator % 3 === 0 && meter.numerator > 3;
+}
+
+/**
+ * Metric splitting refines readability and must never turn a writable
+ * span into an unwritable fragment (1, 2 or 5 ticks). Drops only the
+ * boundary next to an unwritable piece; if the whole span itself is
+ * unwritable, one span remains for piecesBetween to reject loudly.
+ * @param {Array<[number, number]>} spans contiguous non-empty spans
+ * @returns {Array<[number, number]>}
+ */
+function keepWritableSpans(spans) {
+    if (spans.length <= 1) return spans;
+    /** @type {Array<[number, number]>} */
+    const out = spans.map(([start, end]) => [start, end]);
+    let i = 0;
+    while (i < out.length && out.length > 1) {
+        if (splitOrNull(out[i][1] - out[i][0])) { i++; continue; }
+        if (i + 1 < out.length) {
+            out[i][1] = out[i + 1][1];
+            out.splice(i + 1, 1);
+        } else {
+            out[i - 1][1] = out[i][1];
+            out.splice(i, 1);
+            i--;
+        }
+    }
+    return out;
 }
 
 /**
@@ -524,7 +564,7 @@ function restPieces(bar, from, to, part) {
         spans.push([at, next]);
         at = next;
     }
-    return spans.flatMap(([start, end]) => piecesBetween(bar, start, end, `${part} rest`));
+    return keepWritableSpans(spans).flatMap(([start, end]) => piecesBetween(bar, start, end, `${part} rest`));
 }
 
 /**
@@ -541,24 +581,21 @@ function notePieces(bar, from, to, part) {
         const start = positionInBar(bar, from);
         const middle = from + (48 - start);
         if (start % 24 !== 0 && start < 48 && middle < to) {
-            return [...piecesBetween(bar, from, middle, `${part} note`), ...piecesBetween(bar, middle, to, `${part} note`)];
+            return keepWritableSpans([[from, middle], [middle, to]])
+                .flatMap(([s, e]) => piecesBetween(bar, s, e, `${part} note`));
         }
     }
     return piecesBetween(bar, from, to, `${part} note`);
 }
 
-/** Whole-beat runs written as one value where one exists: 4 beats (12/8 bar), 2, 1. */
-const COMPOUND_BEAT_RUNS = [4, 2, 1];
-
 /**
  * In compound meters the dotted beat is what a reader counts, and a note
  * that hides it reads as the wrong rhythm. Unlike simple meters, where a
  * syncopation across the beat is normal, a note is tied at the first beat
- * it crosses from off the beat; its whole beats are dotted values; what is
- * left after its last beat is tied on. In 6/8, four eighths from beat 1
- * are a dotted quarter tied to an eighth (never a half note), and a full
- * 9/8 bar is a dotted half tied to a dotted quarter (never a whole note
- * tied to an eighth).
+ * it crosses from off the beat; its whole beats are dotted values (from
+ * NOTE_VALUES, covering /8 and /16 runs up to a dotted whole); what is
+ * left after its last beat is tied on. A boundary is skipped when it would
+ * cut an unwritable fragment (1, 2 or 5 ticks) off a writable note.
  * @param {TimelineBar} bar @param {number} from @param {number} to
  * @returns {Array<[number, number]>}
  */
@@ -569,19 +606,30 @@ function compoundNoteSpans(bar, from, to) {
     let at = from;
     const offset = positionInBar(bar, at) % beat;
     if (offset !== 0) {
-        const next = Math.min(to, at + beat - offset);
-        spans.push([at, next]);
-        at = next;
+        const firstBeat = at + beat - offset;
+        if (firstBeat >= to) return [[from, to]];
+        if (splitOrNull(firstBeat - at)) {
+            spans.push([at, firstBeat]);
+            at = firstBeat;
+        } else if (firstBeat + beat < to) {
+            spans.push([at, firstBeat + beat]);
+            at = firstBeat + beat;
+        } else {
+            return [[from, to]];
+        }
     }
-    const lastBeat = at + Math.floor((to - at) / beat) * beat;
+    let lastBeat = at + Math.floor((to - at) / beat) * beat;
+    if (lastBeat < to && !splitOrNull(to - lastBeat) && lastBeat > at) {
+        lastBeat -= beat;
+    }
     while (at < lastBeat) {
-        const run = COMPOUND_BEAT_RUNS.find(beats => at + beats * beat <= lastBeat
-            && NOTE_VALUES.some(value => value.ticks === beats * beat)) ?? 1;
-        spans.push([at, at + run * beat]);
-        at += run * beat;
+        const runValue = NOTE_VALUES.find(value => !value.tuplet && value.ticks % beat === 0 && at + value.ticks <= lastBeat);
+        const step = runValue ? runValue.ticks : beat;
+        spans.push([at, at + step]);
+        at += step;
     }
     if (at < to) spans.push([at, to]);
-    return spans;
+    return keepWritableSpans(spans);
 }
 
 /**

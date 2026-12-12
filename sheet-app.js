@@ -165,6 +165,7 @@ const OPEN_FIXES = () => [
  * @returns {OpenResult}
  */
 function openSheet(raw, origin, name, transposition) {
+    if (origin !== 'stored') endImportWait();
     /** @type {LeadSheet} */
     let sheet;
     try {
@@ -179,20 +180,30 @@ function openSheet(raw, origin, name, transposition) {
         return reportLoadError(origin, 'schema', `${name} was saved with a transposition that does not fit it (key ${wanted.keySemitones}, melody octave ${wanted.melodyOctaves}).`);
     }
     const writable = writableLevel(sheet);
-    open = { sheet, transposition: { ...wanted }, origin, name, writable };
+    const nextOpen = { sheet, transposition: { ...wanted }, origin, name, writable };
+    try {
+        saveDocumentEntry(nextOpen);
+    } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        return reportLoadError(origin, 'storage', `${name} could not be saved in browser storage (${detail}), so it was not opened. Free site storage or reload and try again.`);
+    }
+    open = nextOpen;
     stopPlayback();
     positionTick = 0;
     traceSamples = [];
     clearNotice();
-    saveDocument();
     window.Telemetry?.record('sheet.load', { origin, level: sheet.level, drawable: writable.level, bars: sheet.bars.length, ...open.transposition });
-    rebuild();
+    const rendered = rebuild();
+    if (!rendered.ok) {
+        if (origin === 'overlay') window.Telemetry?.record('sheet.import.error', { code: 'render' });
+        return rendered;
+    }
     return { ok: true };
 }
 
 /**
  * @param {SheetOrigin} origin
- * @param {'http' | 'json' | 'schema' | 'read'} code
+ * @param {'http' | 'json' | 'schema' | 'read' | 'storage'} code
  * @param {string} message
  * @returns {OpenResult}
  */
@@ -200,11 +211,13 @@ function reportLoadError(origin, code, message) {
     // A refused document is the user's input, not a page fault: warn, and show the fix.
     console.warn(`Sheet load refused (${origin}, ${code}): ${message}`);
     window.Telemetry?.record('sheet.load.error', { origin, code });
+    if (origin === 'overlay') window.Telemetry?.record('sheet.import.error', { code });
     showNotice(message, OPEN_FIXES());
     return { ok: false, message };
 }
 
 async function loadExample() {
+    endImportWait();
     const button = /** @type {HTMLElement} */ (getEl('exampleBtn'));
     const url = button.dataset.exampleUrl || '';
     let response;
@@ -232,6 +245,7 @@ async function loadExample() {
 
 /** @param {File} file */
 async function loadFile(file) {
+    endImportWait();
     let body;
     try {
         body = await file.text();
@@ -280,11 +294,14 @@ function renderEmpty() {
 //-------------------------------------------------------------------
 
 /**
- * The only window that may hand this page a sheet: the lyrics-overlay
- * service's own page, loopback only (Ernest, 2026-12-10, option B). The
+ * The only windows that may hand this page a sheet: the lyrics-overlay
+ * service's own page on loopback (Ernest, 2026-12-10, option B). Both
+ * loopback hostnames are accepted because lyrics-overlay opens
+ * localhost:8792 while tools or bookmarks may use 127.0.0.1:8792. The
  * protocol is in docs/architecture.md, "Import from Lyrics Overlay".
  */
-const OVERLAY_ORIGIN = 'http://127.0.0.1:8792';
+const OVERLAY_ORIGINS = ['http://localhost:8792', 'http://127.0.0.1:8792'];
+const OVERLAY_ORIGINS_TEXT = OVERLAY_ORIGINS.join(' or ');
 const IMPORT_PARAM = 'import';
 const IMPORT_FROM_OVERLAY = 'lyrics-overlay';
 const IMPORT_PROTOCOL = 1;
@@ -299,13 +316,23 @@ const MAX_IMPORT_NAME = 120;
 let importWait = null;
 
 /**
- * @param {'no-opener' | 'timeout' | 'origin' | 'protocol'} code
+ * @param {'no-opener' | 'timeout' | 'origin' | 'protocol' | 'internal'} code
  * @param {string} message
  */
 function reportImportError(code, message) {
     console.warn(`Sheet import refused (${code}): ${message}`);
     window.Telemetry?.record('sheet.import.error', { code });
     showNotice(message, OPEN_FIXES());
+}
+
+/** Formats an untrusted value for a notice without invoking toString on objects. @param {unknown} value */
+function describeValue(value) {
+    if (value === null) return 'null';
+    if (value === undefined) return 'missing';
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+        return String(value).slice(0, 80);
+    }
+    return typeof value;
 }
 
 /** The page no longer waits for an import (a reload restores the saved sheet instead). */
@@ -326,15 +353,24 @@ function endImportWait() {
  */
 function startImportWait() {
     if (new URL(window.location.href).searchParams.get(IMPORT_PARAM) !== IMPORT_FROM_OVERLAY) return;
-    if (!window.opener) {
+    const opener = window.opener;
+    if (!opener || opener.closed) {
         endImportWait();
-        reportImportError('no-opener', 'This page was opened for a sheet from Lyrics Overlay but has no link back to it (it was opened by hand or in a new tab). Press "Open in Sheet" in Lyrics Overlay again, or save the sheet there and open the file here.');
+        reportImportError('no-opener', 'This page was opened for a sheet from Lyrics Overlay but has no link back to it (it was opened by hand, in a new tab, or Lyrics Overlay was closed). Press "Open in Sheet" in Lyrics Overlay again, or save the sheet there and open the file here.');
         return;
     }
-    window.opener.postMessage({ type: MESSAGE_READY, protocol: IMPORT_PROTOCOL }, OVERLAY_ORIGIN);
+    try {
+        for (const origin of OVERLAY_ORIGINS) {
+            opener.postMessage({ type: MESSAGE_READY, protocol: IMPORT_PROTOCOL }, origin);
+        }
+    } catch (err) {
+        endImportWait();
+        reportImportError('no-opener', `This page could not reach Lyrics Overlay (${err instanceof Error ? err.message : String(err)}). Press "Open in Sheet" in Lyrics Overlay again, or save the sheet there and open the file here.`);
+        return;
+    }
     importWait = setTimeout(() => {
         endImportWait();
-        reportImportError('timeout', `No sheet arrived from Lyrics Overlay within ${IMPORT_WAIT_MS / 1000} seconds. Check that its page (${OVERLAY_ORIGIN}) is still open and press "Open in Sheet" again, or save the sheet there and open the file here.`);
+        reportImportError('timeout', `No sheet arrived from Lyrics Overlay within ${IMPORT_WAIT_MS / 1000} seconds. Check that its page (${OVERLAY_ORIGINS_TEXT}) is still open and press "Open in Sheet" again, or save the sheet there and open the file here.`);
     }, IMPORT_WAIT_MS);
 }
 
@@ -343,27 +379,44 @@ function receiveImport(event) {
     const data = event.data;
     // Other messages (embeds, extensions) are not this page's business.
     if (!data || typeof data !== 'object' || data.type !== MESSAGE_SHEET) return;
-    if (event.origin !== OVERLAY_ORIGIN) {
+    if (!OVERLAY_ORIGINS.includes(event.origin)) {
         // Never answered: only the overlay hears from this page.
-        reportImportError('origin', `A sheet arrived from ${String(event.origin).slice(0, 80)}, which is not Lyrics Overlay (${OVERLAY_ORIGIN}), so it was not opened.`);
+        endImportWait();
+        reportImportError('origin', `A sheet arrived from ${describeValue(event.origin)}, which is not Lyrics Overlay (${OVERLAY_ORIGINS_TEXT}), so it was not opened.`);
         return;
     }
+    const targetOrigin = event.origin;
     endImportWait();
     /** @param {OpenResult} result */
     const answer = result => {
+        const source = event.source;
+        if (!source || typeof source.postMessage !== 'function') return;
+        if ('closed' in source && source.closed) return;
         const reply = 'message' in result
             ? { type: MESSAGE_OPENED, protocol: IMPORT_PROTOCOL, ok: false, error: result.message }
             : { type: MESSAGE_OPENED, protocol: IMPORT_PROTOCOL, ok: true };
-        /** @type {Window} */ (event.source).postMessage(reply, OVERLAY_ORIGIN);
+        try {
+            /** @type {Window} */ (source).postMessage(reply, targetOrigin);
+        } catch (err) {
+            console.warn('Sheet import reply could not be posted:', err);
+        }
     };
-    if (data.protocol !== IMPORT_PROTOCOL || typeof data.name !== 'string' || !data.name.trim()) {
-        const message = `Lyrics Overlay sent a message this page cannot read (protocol ${String(data.protocol).slice(0, 12)}, expected ${IMPORT_PROTOCOL}, with a song name). Update Lyrics Overlay or voice-wei so both speak the same version, or save the sheet there and open the file here.`;
-        reportImportError('protocol', message);
+    try {
+        if (data.protocol !== IMPORT_PROTOCOL || typeof data.name !== 'string' || !data.name.trim()) {
+            const message = `Lyrics Overlay sent a message this page cannot read (protocol ${describeValue(data.protocol).slice(0, 12)}, expected ${IMPORT_PROTOCOL}, with a song name). Update Lyrics Overlay or voice-wei so both speak the same version, or save the sheet there and open the file here.`;
+            reportImportError('protocol', message);
+            answer({ ok: false, message });
+            return;
+        }
+        const result = openSheet(data.sheet, 'overlay', data.name.trim().slice(0, MAX_IMPORT_NAME), null);
+        answer(result);
+    } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        const message = `Sheet import failed unexpectedly: ${detail}`;
+        console.error('Sheet import failed:', err);
+        reportImportError('internal', message);
         answer({ ok: false, message });
-        return;
     }
-    const result = openSheet(data.sheet, 'overlay', data.name.trim().slice(0, MAX_IMPORT_NAME), null);
-    answer(result);
 }
 
 //-------------------------------------------------------------------
@@ -386,33 +439,40 @@ function layoutWidth() {
  * Recomputes the shown sheet and redraws. A change while playing
  * restarts the transport from the same tick so no old-settings note can
  * sound after the change (the playback law).
+ * @returns {OpenResult}
  */
 function rebuild() {
-    if (!open) return;
+    if (!open) return { ok: true };
     shown = reduceToLevel(transposeSheet(open.sheet, open.transposition), shownLevel());
     timeline = barTimeline(shown);
-    renderView(layoutWidth(), state.sizePct / 100);
-    if (playing) restartTransport();
+    const rendered = renderView(layoutWidth(), state.sizePct / 100);
+    if (playing) {
+        if (rendered.ok) restartTransport();
+        else pausePlayback();
+    }
     syncControls();
+    return rendered;
 }
 
-/** @param {number} width @param {number} scale */
+/** @param {number} width @param {number} scale @returns {OpenResult} */
 function renderView(width, scale) {
-    if (!shown) return;
+    if (!shown) return { ok: true };
     try {
         view.render(shown, { width, scale });
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        const notice = `This sheet could not be drawn at ${shown.level}: ${message}`;
         console.error('Sheet render failed:', err);
         window.Telemetry?.record('sheet.render.error', { level: shown.level });
-        showNotice(`This sheet could not be drawn at ${shown.level}: ${message}`, [
+        showNotice(notice, [
             ...(shown.level !== 'L1' ? [{ label: 'Show L1 (chords and words)', action: () => setLevel('L1') }] : []),
             ...OPEN_FIXES()
         ]);
-        return;
+        return { ok: false, message: notice };
     }
     view.setTrace(traceSamples);
     view.setPosition(playing || positionTick > 0 ? positionTick : null, { follow: false });
+    return { ok: true };
 }
 
 //-------------------------------------------------------------------
@@ -786,15 +846,24 @@ function step(key, delta) {
 /** @param {Transposition} transposition */
 function setTransposition(transposition) {
     if (!open) return;
-    open.transposition = transposition;
-    saveDocument();
+    const next = { ...open, transposition };
+    try {
+        saveDocumentEntry(next);
+    } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        console.warn(`Sheet save failed (storage): ${detail}`);
+        window.Telemetry?.record('sheet.load.error', { origin: open.origin, code: 'storage' });
+        showNotice(`The transposition could not be saved in browser storage (${detail}).`, OPEN_FIXES());
+        return;
+    }
+    open = next;
     rebuild();
 }
 
-function saveDocument() {
-    if (!open) return;
+/** @param {{ sheet: LeadSheet, transposition: Transposition, name: string }} doc */
+function saveDocumentEntry(doc) {
     /** @type {StoredSheet} */
-    const entry = { sheet: open.sheet, transposition: open.transposition, name: open.name };
+    const entry = { sheet: doc.sheet, transposition: doc.transposition, name: doc.name };
     SettingsStore.saveJson(StorageKeys.SHEET_DOCUMENT, entry);
 }
 

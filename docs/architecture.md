@@ -463,13 +463,14 @@ loopback service, and the Sheet page never needs to know whether that
 service is running. Sheet owns this protocol; lyrics-overlay implements the
 sender.
 
-1. The overlay's own page (origin `http://127.0.0.1:8792`, exactly) opens
+1. The overlay's own page (origin `http://localhost:8792` or `http://127.0.0.1:8792`) opens
    `https://fuseki.net/voice-wei/sheet.html?import=lyrics-overlay` with
    `window.open(url, 'voice-wei-sheet')`. The named window reuses one
    Sheet tab. The call must keep the opener: no `noopener`.
 2. Sheet posts `{type: 'voice-wei-sheet-ready', protocol: 1}` to
-   `window.opener`, addressed to `http://127.0.0.1:8792`, so the browser
-   drops it for any other opener.
+   `window.opener` for each allowed loopback origin (`http://localhost:8792`
+   and `http://127.0.0.1:8792`), so the browser delivers only the matching
+   one and drops it for any other opener.
 3. The overlay checks that the ready message's `event.origin` is
    `https://fuseki.net` (or the local dev server it opened), then replies to
    `event.source` with that origin as the target:
@@ -479,29 +480,37 @@ sender.
    from it with `reduceToLevel`, and a reduced sheet cannot be raised, so
    an L2 document opens with its L3 button off.
 4. Sheet ignores messages of other types. It refuses `voice-wei-lead-sheet`
-   messages from any origin but `http://127.0.0.1:8792` with a notice and
-   no reply. Otherwise it opens the document through the same `openSheet`
-   path as a file: validation, transposition fit, saving. It then answers
-   `{type: 'voice-wei-sheet-opened', protocol: 1, ok: true}` or
+   messages from any origin other than `http://localhost:8792` or
+   `http://127.0.0.1:8792` with a notice and no reply. Otherwise it opens
+   the document through the same `openSheet` path as a file: validation,
+   transposition fit, saving. It then answers the validated `event.origin`
+   with `{type: 'voice-wei-sheet-opened', protocol: 1, ok: true}` or
    `{..., ok: false, error: <the notice text>}`, so the overlay can show
    the outcome too. A sheet sent later to the same window opens the same
    way.
 5. Failures the reader sees, each with the open-file fixes:
-   - opened for an import with no opener (by hand, or in a new tab);
+   - opened for an import with no live opener (by hand, in a new tab, or closed);
    - no sheet within 8 seconds (`IMPORT_WAIT_MS`);
    - a sender from the wrong origin;
-   - a protocol mismatch;
-   - a document the format refuses.
+   - a protocol mismatch (formatted safely without invoking `toString` on untrusted objects);
+   - a document the format refuses;
+   - browser storage quota failure (leaves the previous open sheet and display intact);
+   - a rendering failure or unexpected import error (still answers `{ok: false, error}` when the sender window is live).
 
-   Each failure logs a `console.warn` and records telemetry
-   `sheet.import.error` with a code. After the import (or a failure), the
-   page drops `?import` from its address, so a reload restores the saved
-   sheet.
+   Each refusal or import failure logs a warning/error and records telemetry
+   `sheet.import.error` with a code (`no-opener`, `timeout`, `origin`,
+   `protocol`, `schema`, `storage`, `render`, or `internal`). After the
+   import, a failure (including wrong origin), or any manual file/example
+   open, the page clears the wait timer and drops `?import` from its
+   address, so a reload restores the saved sheet and a stale timer cannot
+   overwrite manual recovery.
 
 `tests/test-sheet-page.js` plays the overlay with a routed page at
-`http://127.0.0.1:8792`. It checks the handshake, the validation refusal
-and its reply, a stand-in impostor at `:8793` (refused, and it hears
-nothing), and the no-opener notice.
+`http://127.0.0.1:8792`. It checks the handshake, schema refusal and its
+reply, wrong-origin rejection and URL cleanup, no-opener and closed-opener
+notices, timeout, protocol rejection (including `{toString: null}`), null
+`event.source`, storage quota failure, render failure, re-import while
+starting, and manual recovery during an outstanding import wait.
 
 How the other modules line up with the document (audit 2026-12-09):
 

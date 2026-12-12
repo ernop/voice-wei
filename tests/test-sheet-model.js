@@ -118,6 +118,75 @@ async function importModule(file, rewrite) {
         const got = compoundShape(numerator, notes);
         report.check(`${numerator}/8: ${what} (${got})`, got === want);
     }
+    // Codex Audit #92: metric splitting must never manufacture an unwritable
+    // 1/2/5-tick fragment from legal writable durations; 24/16 uses one dotted
+    // whole (8 dotted-eighth beats); beatFraction drives beams from the model.
+    const makeOneBarSheet = (/** @type {number} */ numerator, /** @type {number} */ denominator, /** @type {number[]} */ durations) => {
+        let cursor = 0;
+        const melody = durations.map((durationTicks, i) => {
+            const note = { id: `n${i}`, bar: 1, tick: cursor, durationTicks, midi: 60 + (i % 5) };
+            cursor += durationTicks;
+            return note;
+        });
+        return LeadSheet.validateLeadSheet({
+            ...fixture, level: 'L2', pickupTicks: 0,
+            bars: [{ number: 1, startSeconds: 0, endSeconds: 2 }],
+            meters: [{ bar: 1, numerator, denominator }],
+            keys: [{ bar: 1, root: 0, type: 'major' }],
+            tempos: [{ bar: 1, quarterNotesPerMinute: 120 }],
+            sections: [], chords: [], lyrics: [], melody, accompaniment: []
+        });
+    };
+    const sixSixteen = makeOneBarSheet(6, 16, [8, 8, 8, 12]);
+    const sixSixteenWritable = M.writableLevel(sixSixteen);
+    const sixSixteenTokens = M.notateSheet(sixSixteen, M.barTimeline(sixSixteen)).vocal.get(1) || [];
+    report.check(`6/16 (8,8,8,12) stays writable at L2 without a 2-tick split (${shape(sixSixteenTokens)})`,
+        sixSixteenWritable.level === 'L2' && sixSixteenWritable.problem === null
+        && sixSixteenTokens.length === 4 && sixSixteenTokens.slice(0, 3).every(token => token.value.tuplet && token.ticks === 8)
+        && sixSixteenTokens[3].ticks === 12);
+    const sixEightSync = makeOneBarSheet(6, 8, [16, 18, 6, 16, 16]);
+    const sixEightSyncWritable = M.writableLevel(sixEightSync);
+    const sixEightSyncTokens = M.notateSheet(sixEightSync, M.barTimeline(sixEightSync)).vocal.get(1) || [];
+    report.check(`6/8 (16,18,6,16,16) stays writable at L2 without a 2-tick split (${shape(sixEightSyncTokens)})`,
+        sixEightSyncWritable.level === 'L2' && sixEightSyncWritable.problem === null
+        && sixEightSyncTokens.reduce((sum, token) => sum + token.ticks, 0) === 72);
+    const twentyFourSixteen = M.notateLine([{ id: 'full', startTick: 0, durationTicks: 144, midis: [60] }], oneBar(24, 16), 'rest', 'melody').get(1) || [];
+    report.check(`24/16 full bar is one dotted whole, not two tied dotted halves (${shape(twentyFourSixteen)})`,
+        shape(twentyFourSixteen) === 'nw.');
+    const nineEightTail = M.notateLine([
+        { id: 'a', startTick: 0, durationTicks: 74, midis: [60] },
+        { id: 'b', startTick: 74, durationTicks: 34, midis: [62] }
+    ], oneBar(9, 8), 'rest', 'melody').get(1) || [];
+    report.check(`9/8 (74+34) keeps beat 2 clear without a 2-tick tail (${shape(nineEightTail)})`,
+        nineEightTail[0].ticks === 36 && nineEightTail.reduce((sum, token) => sum + token.ticks, 0) === 108);
+    const restAcrossBeat = M.notateLine([
+        { id: 'a', startTick: 0, durationTicks: 16, midis: [60] },
+        { id: 'b', startTick: 24, durationTicks: 12, midis: [62] }
+    ], oneBar(6, 16), 'rest', 'melody').get(1) || [];
+    report.check(`6/16 writable rest across dotted beat (8 ticks) stays writable (${shape(restAcrossBeat)})`,
+        restAcrossBeat[1].kind === 'rest' && restAcrossBeat[1].ticks === 8 && restAcrossBeat[1].value.tuplet);
+    const commonOffBeat = M.notateLine([
+        { id: 'a', startTick: 46, durationTicks: 12, midis: [60] }
+    ], oneBar(4, 4), 'rest', 'melody').get(1) || [];
+    report.check(`4/4 off-beat note crossing the middle by 2 ticks stays writable (${shape(commonOffBeat)})`,
+        commonOffBeat.some(token => token.eventId === 'a' && token.ticks === 12));
+    const genuineOffGridCompound = makeOneBarSheet(6, 8, [34, 5, 33]);
+    const genuineOffGridResult = M.writableLevel(genuineOffGridCompound);
+    report.check(`6/8 genuine 5-tick note crossing beat 2 still drops to L1 (${genuineOffGridResult.problem})`,
+        genuineOffGridResult.level === 'L1' && /5\/24 of a beat/.test(genuineOffGridResult.problem || ''));
+    const meterChecks = [
+        { meter: { numerator: 6, denominator: 16 }, want: '3/16' },
+        { meter: { numerator: 9, denominator: 16 }, want: '3/16' },
+        { meter: { numerator: 6, denominator: 8 }, want: '3/8' },
+        { meter: { numerator: 4, denominator: 4 }, want: '1/4' },
+        { meter: { numerator: 2, denominator: 2 }, want: '1/2' },
+        { meter: { numerator: 3, denominator: 8 }, want: '1/8' }
+    ];
+    report.check('beatFraction matches beatTicks/96 across simple and compound meters',
+        meterChecks.every(({ meter, want }) => {
+            const frac = M.beatFraction(meter);
+            return `${frac.numerator}/${frac.denominator}` === want && (frac.numerator * 96) / frac.denominator === M.beatTicks(meter);
+        }));
 
     let overlap = '';
     try {

@@ -13,7 +13,8 @@
 
 import { chordSymbol } from './lead-sheet.js';
 import {
-    barTimeline, timelineEndTick, notateSheet, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, seekBarStartTick
+    barTimeline, timelineEndTick, notateSheet, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, seekBarStartTick,
+    beatFraction
 } from './sheet-model.js';
 
 /** VexFlow staff line spacing (px, unscaled) and half of it. */
@@ -539,7 +540,11 @@ export function createSheetView(config) {
             placeColumns(drawn, bar, args.syllables, args.spans, formatWidth);
             for (const entry of drawn) {
                 entry.voice.draw(context, entry.stave);
-                entry.beams.forEach(beam => beam.setContext(context).draw());
+                entry.beams.forEach(beam => {
+                    context.openGroup('beam');
+                    beam.setContext(context).draw();
+                    context.closeGroup();
+                });
                 entry.tuplets.forEach(tuplet => tuplet.setContext(context).draw());
                 for (const { note, token } of entry.notes) {
                     if (token.kind !== 'note') continue;
@@ -825,10 +830,10 @@ export function createSheetView(config) {
         return tuplets;
     }
 
-    /** Beam by beat: quarter beats in simple meters, dotted quarters in compound ones. @param {any} VF @param {{ numerator: number, denominator: number }} meter */
+    /** Beam by beat from sheet-model, so beams and notation never disagree. @param {any} VF @param {{ numerator: number, denominator: number }} meter */
     function beamGroups(VF, meter) {
-        const compound = meter.denominator === 8 && meter.numerator % 3 === 0 && meter.numerator > 3;
-        return [compound ? new VF.Fraction(3, 8) : new VF.Fraction(1, 4)];
+        const beat = beatFraction(meter);
+        return [new VF.Fraction(beat.numerator, beat.denominator)];
     }
 
     /** @param {any} note */

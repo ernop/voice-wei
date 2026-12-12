@@ -360,22 +360,211 @@ const WAIT = { timeout: 20000 };
         !importState.url.includes('import='));
 
     const brokenSheet = { ...exampleSheet, melody: [{ ...exampleSheet.melody[0], midi: 200 }, ...exampleSheet.melody.slice(1)] };
+    await imported.evaluate(() => {
+        window.__importTelemetry = [];
+        const orig = window.Telemetry && window.Telemetry.record;
+        window.Telemetry = {
+            ...(window.Telemetry || {}),
+            record: (name, data) => {
+                window.__importTelemetry.push({ name, data });
+                if (orig) orig.call(window.Telemetry, name, data);
+            }
+        };
+    });
     await overlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Broken song', sheet }, '*'), brokenSheet);
     await overlay.waitForFunction(() => window.acks.length === 2, null, WAIT);
     const refusedAck = await overlay.evaluate(() => window.acks[1]);
     const refusedState = await imported.evaluate(() => ({
         notice: document.querySelector('.sheet-notice-text')?.textContent || '',
         fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent),
-        title: document.getElementById('songTitle')?.textContent
+        title: document.getElementById('songTitle')?.textContent,
+        telemetry: window.__importTelemetry.slice()
     }));
     report.check(`a sheet the format refuses is checked like a file: the notice and the overlay's answer name the field, and the open sheet stays (${refusedAck.error})`,
         refusedAck.ok === false && /melody\[0\]\.midi/.test(refusedAck.error) && /melody\[0\]\.midi/.test(refusedState.notice)
         && refusedState.fixes.includes('Open a file') && refusedState.title === 'Morning Lantern');
+    report.check('schema refusal during import records sheet.import.error with code schema',
+        refusedState.telemetry.some(entry => entry.name === 'sheet.import.error' && entry.data?.code === 'schema'));
+
+    // Codex Audit #79: protocol mismatch with non-coercible object ({toString: null})
+    // must not throw; still shows notice, records telemetry, and sends negative ack.
+    await overlay.evaluate(sheet => {
+        window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: { toString: null }, name: 'Bad proto', sheet }, '*');
+    }, exampleSheet);
+    await overlay.waitForFunction(() => window.acks.length === 3, null, WAIT);
+    const protoAck = await overlay.evaluate(() => window.acks[2]);
+    const protoState = await imported.evaluate(() => ({
+        notice: document.querySelector('.sheet-notice-text')?.textContent || '',
+        telemetry: window.__importTelemetry.slice()
+    }));
+    report.check(`malformed protocol ({toString: null}) is safely refused and acknowledged (${protoAck.error})`,
+        protoAck.ok === false && /protocol object, expected 1/.test(protoAck.error) && /protocol object, expected 1/.test(protoState.notice)
+        && protoState.telemetry.some(entry => entry.name === 'sheet.import.error' && entry.data?.code === 'protocol'));
+
+    // Codex Audit #79: null event.source must not throw after handling an import message.
+    await imported.evaluate(sheet => {
+        window.dispatchEvent(new MessageEvent('message', {
+            origin: 'http://127.0.0.1:8792',
+            data: { type: 'voice-wei-lead-sheet', protocol: 1, name: 'Null source sheet', sheet },
+            source: null
+        }));
+    }, exampleSheet);
+    report.check('a message with null event.source opens without throwing on reply',
+        await imported.evaluate(() => window.sheetDebug.shownLevel() === 'L3' && document.getElementById('songTitle')?.textContent === 'Morning Lantern'));
+
+    // Codex Audit #79: storage quota failure during import leaves the previous
+    // open sheet and display consistent, shows a notice, and sends a negative ack.
+    const renamedSheet = { ...exampleSheet, song: { ...exampleSheet.song, title: 'Unsaved Quota Song' } };
+    await imported.evaluate(() => {
+        window.__origSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+            if (key === 'voice-wei:sheet-document') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+            return window.__origSetItem.call(this, key, value);
+        };
+    });
+    await overlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Quota song', sheet }, '*'), renamedSheet);
+    await overlay.waitForFunction(() => window.acks.length === 4, null, WAIT);
+    await imported.evaluate(() => { Storage.prototype.setItem = window.__origSetItem; });
+    const quotaAck = await overlay.evaluate(() => window.acks[3]);
+    const quotaState = await imported.evaluate(() => ({
+        title: document.getElementById('songTitle')?.textContent,
+        notice: document.querySelector('.sheet-notice-text')?.textContent || '',
+        systems: window.sheetDebug.systemCount(),
+        telemetry: window.__importTelemetry.slice()
+    }));
+    report.check(`storage quota error keeps the previous sheet consistent and sends a negative ack (${quotaAck.error})`,
+        quotaAck.ok === false && /browser storage/.test(quotaAck.error) && /browser storage/.test(quotaState.notice)
+        && quotaState.title === 'Morning Lantern' && quotaState.systems > 0
+        && quotaState.telemetry.some(entry => entry.name === 'sheet.import.error' && entry.data?.code === 'storage'));
+
+    // Codex Audit #79: render failure during import must send a negative ack (never ok: true).
+    const renderErrCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    await renderErrCtx.route('http://127.0.0.1:8792/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    const renderOverlay = await renderErrCtx.newPage();
+    await renderOverlay.goto('http://127.0.0.1:8792/settings');
+    await renderOverlay.evaluate(sheet => {
+        window.toSend = { type: 'voice-wei-lead-sheet', protocol: 1, name: 'Render crash song', sheet };
+    }, exampleSheet);
+    const [renderTarget] = await Promise.all([
+        renderErrCtx.waitForEvent('page'),
+        renderOverlay.evaluate(url => { window.sheetWindow = window.open(url, 'voice-wei-sheet-render-err'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    /** @type {string[]} */
+    const renderPageErrors = [];
+    renderTarget.on('pageerror', err => renderPageErrors.push(err.message));
+    await renderTarget.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    await renderOverlay.waitForFunction(() => window.acks.length === 1, null, WAIT);
+    await renderTarget.evaluate(() => {
+        window.__importTelemetry = [];
+        const origRec = window.Telemetry && window.Telemetry.record;
+        window.Telemetry = {
+            ...(window.Telemetry || {}),
+            record: (name, data) => {
+                window.__importTelemetry.push({ name, data });
+                if (origRec) origRec.call(window.Telemetry, name, data);
+            }
+        };
+        const origFormat = window.Vex.Flow.Formatter.prototype.format;
+        window.Vex.Flow.Formatter.prototype.format = function() {
+            window.Vex.Flow.Formatter.prototype.format = origFormat;
+            throw new Error('forced draw error');
+        };
+    });
+    await renderOverlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Forced draw crash', sheet }, '*'), exampleSheet);
+    await renderOverlay.waitForFunction(() => window.acks.length === 2, null, WAIT);
+    const renderAck = await renderOverlay.evaluate(() => window.acks[1]);
+    const renderFailState = await renderTarget.evaluate(() => ({
+        notice: document.querySelector('.sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent),
+        telemetry: window.__importTelemetry.slice()
+    }));
+    report.check(`render failure during import sends a negative ack and offers L1 recovery (${renderAck.error})`,
+        renderPageErrors.length === 0 && renderAck.ok === false && /forced draw error/.test(renderAck.error)
+        && /forced draw error/.test(renderFailState.notice) && renderFailState.fixes.includes('Show L1 (chords and words)')
+        && renderFailState.telemetry.some(entry => entry.name === 'sheet.import.error' && entry.data?.code === 'render'));
+    await renderErrCtx.close();
+
+    // Codex Audit #79: re-importing while Play is still waiting on piano samples
+    // cancels the pending start cleanly (zero voices after samples arrive).
+    const reimportCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    await reimportCtx.route('http://127.0.0.1:8792/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    const reimportOverlay = await reimportCtx.newPage();
+    await reimportOverlay.goto('http://127.0.0.1:8792/settings');
+    await reimportOverlay.evaluate(sheet => {
+        window.toSend = { type: 'voice-wei-lead-sheet', protocol: 1, name: 'First song', sheet };
+    }, exampleSheet);
+    const [reimportTarget] = await Promise.all([
+        reimportCtx.waitForEvent('page'),
+        reimportOverlay.evaluate(url => { window.sheetWindow = window.open(url, 'voice-wei-sheet-reimport'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(reimportTarget, 'sheet (reimport while starting)', report.errors);
+    const releaseReimportSamples = await holdPianoSamples(reimportTarget);
+    await reimportTarget.waitForFunction(() => Boolean(window.sheetDebug) && window.sheetDebug.shownLevel() === 'L3', null, WAIT);
+    await reimportOverlay.waitForFunction(() => window.acks.length === 1, null, WAIT);
+    await reimportTarget.evaluate(instrumentVoices);
+    await reimportTarget.click('#playBtn');
+    await reimportTarget.waitForFunction(() => (document.querySelector('#playBtn .button-text')?.textContent || '') === 'Starting', null, WAIT);
+    const secondSong = { ...exampleSheet, song: { ...exampleSheet.song, title: 'Second Imported Song' } };
+    await reimportOverlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Second song', sheet }, '*'), secondSong);
+    await reimportOverlay.waitForFunction(() => window.acks.length === 2, null, WAIT);
+    releaseReimportSamples();
+    await reimportTarget.waitForFunction(() => window.sheetDebug.pianoLoaded(), null, WAIT);
+    await reimportTarget.waitForTimeout(250);
+    const afterReimport = await reimportTarget.evaluate(() => ({
+        title: document.getElementById('songTitle')?.textContent,
+        playing: window.sheetDebug.playing(),
+        voices: window.__voiceStarts
+    }));
+    const reimportAck = await reimportOverlay.evaluate(() => window.acks[1]);
+    report.check(`re-importing while Play is starting cancels playback and opens the new sheet (${afterReimport.title}, ${afterReimport.voices} voices)`,
+        reimportAck.ok === true && afterReimport.title === 'Second Imported Song' && !afterReimport.playing && afterReimport.voices === 0);
+    await reimportCtx.close();
+
+    // Codex Audit #79: timeout fires after IMPORT_WAIT_MS and drops ?import;
+    // manual recovery during waiting cancels the timer so it never overwrites the sheet.
+    const timerCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    await timerCtx.route('http://127.0.0.1:8792/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    await timerCtx.clock.install();
+    const silentOverlay = await timerCtx.newPage();
+    await silentOverlay.goto('http://127.0.0.1:8792/settings');
+    const [timedOut] = await Promise.all([
+        timerCtx.waitForEvent('page'),
+        silentOverlay.evaluate(url => { window.open(url, 'voice-wei-sheet-timeout'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(timedOut, 'sheet (timeout)', report.errors);
+    await timedOut.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    await timerCtx.clock.fastForward(8500);
+    await timedOut.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === false, null, WAIT);
+    const timeoutState = {
+        notice: await timedOut.evaluate(() => document.querySelector('.sheet-notice-text')?.textContent || ''),
+        url: timedOut.url()
+    };
+    report.check(`import wait timeout shows a notice and clears ?import (${timeoutState.url})`,
+        /No sheet arrived/.test(timeoutState.notice) && !timeoutState.url.includes('import='));
+
+    const [recovered] = await Promise.all([
+        timerCtx.waitForEvent('page'),
+        silentOverlay.evaluate(url => { window.open(url, 'voice-wei-sheet-manual'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(recovered, 'sheet (manual recovery)', report.errors);
+    await recovered.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    await recovered.click('#exampleBtn');
+    await recovered.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3', null, WAIT);
+    await timerCtx.clock.fastForward(9000);
+    const manualState = {
+        noticeHidden: await recovered.evaluate(() => document.getElementById('sheetNotice')?.hidden),
+        title: await recovered.evaluate(() => document.getElementById('songTitle')?.textContent),
+        url: recovered.url()
+    };
+    report.check(`manual recovery during import wait cancels the timeout and clears ?import (${manualState.url})`,
+        manualState.noticeHidden === true && manualState.title === 'Morning Lantern' && !manualState.url.includes('import='));
+    await timerCtx.close();
 
     // An impostor origin that opens Sheet itself: the ready message is addressed to the
-    // overlay's origin only, and a sheet it sends is refused, visibly and unanswered.
+    // overlay's origin only, and a sheet it sends is refused, visibly, unanswered, and cleans up ?import.
     const impostorCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
     await impostorCtx.route('http://127.0.0.1:8793/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    await impostorCtx.clock.install();
     const impostor = await impostorCtx.newPage();
     await impostor.goto('http://127.0.0.1:8793/settings');
     const [target] = await Promise.all([
@@ -386,14 +575,117 @@ const WAIT = { timeout: 20000 };
     await target.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
     await impostor.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Not from the overlay', sheet }, '*'), exampleSheet);
     await target.waitForFunction(() => (document.querySelector('.sheet-notice-text')?.textContent || '').includes('8793'), null, WAIT);
+    await impostorCtx.clock.fastForward(9000);
     const impostorState = {
         shown: await target.evaluate(() => window.sheetDebug.shownLevel()),
         heardReady: await impostor.evaluate(() => window.readyFrom),
-        acks: await impostor.evaluate(() => window.acks.length)
+        acks: await impostor.evaluate(() => window.acks.length),
+        url: target.url(),
+        notice: await target.evaluate(() => document.querySelector('.sheet-notice-text')?.textContent || '')
     };
-    report.check(`a sheet from any other origin is refused with a notice naming it, and that page hears nothing (shown ${impostorState.shown}, ready ${impostorState.heardReady}, acks ${impostorState.acks})`,
-        impostorState.shown === null && impostorState.heardReady === null && impostorState.acks === 0);
+    report.check(`a sheet from any other origin is refused with a notice naming it, clears ?import, cancels the timeout, and answers nothing (shown ${impostorState.shown}, ready ${impostorState.heardReady}, acks ${impostorState.acks})`,
+        impostorState.shown === null && impostorState.heardReady === null && impostorState.acks === 0
+        && !impostorState.url.includes('import=') && impostorState.notice.includes('8793'));
     await impostorCtx.close();
+
+    // Handshake also works from http://localhost:8792 (lyrics-overlay's default settings URL).
+    const localhostCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    await localhostCtx.route('http://localhost:8792/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    const localhostOverlay = await localhostCtx.newPage();
+    await localhostOverlay.goto('http://localhost:8792/settings');
+    await localhostOverlay.evaluate(sheet => {
+        window.toSend = { type: 'voice-wei-lead-sheet', protocol: 1, name: 'Localhost Overlay Song', sheet };
+    }, exampleSheet);
+    const [localhostTab] = await Promise.all([
+        localhostCtx.waitForEvent('page'),
+        localhostOverlay.evaluate(url => { window.sheetWindow = window.open(url, 'voice-wei-sheet-localhost'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(localhostTab, 'sheet (localhost overlay)', report.errors);
+    await localhostOverlay.waitForFunction(() => window.acks.length === 1, null, WAIT);
+    const localhostAck = await localhostOverlay.evaluate(() => ({ readyFrom: window.readyFrom, ack: window.acks[0] }));
+    const localhostShown = await localhostTab.evaluate(() => window.sheetDebug.shownLevel());
+    report.check(`sheet import handshake succeeds from http://localhost:8792 (ready from ${localhostAck.readyFrom}, shown ${localhostShown})`,
+        localhostAck.readyFrom === BASE_URL && localhostAck.ack.ok === true && localhostShown === 'L3');
+    await localhostCtx.close();
+
+    // Closed opener before Sheet's script runs: treated as no-opener immediately.
+    const closedCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    await closedCtx.route('http://127.0.0.1:8792/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
+    const closingOverlay = await closedCtx.newPage();
+    await closingOverlay.goto('http://127.0.0.1:8792/settings');
+    /** @type {() => void} */
+    let releaseSheetApp = () => {};
+    const holdSheetApp = new Promise(resolve => { releaseSheetApp = () => resolve(undefined); });
+    await closedCtx.route(`${BASE_URL}/sheet-app.js*`, async route => {
+        await holdSheetApp;
+        await route.continue();
+    });
+    const [closedOpenerTab] = await Promise.all([
+        closedCtx.waitForEvent('page'),
+        closingOverlay.evaluate(url => { window.open(url, 'voice-wei-sheet-closed'); }, `${BASE_URL}/sheet.html?import=lyrics-overlay`)
+    ]);
+    collectErrors(closedOpenerTab, 'sheet (closed opener)', report.errors);
+    await closingOverlay.close();
+    releaseSheetApp();
+    await closedOpenerTab.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === false, null, WAIT);
+    const closedNotice = await closedOpenerTab.evaluate(() => document.querySelector('.sheet-notice-text')?.textContent || '');
+    report.check('when the overlay tab closes before Sheet starts, Sheet reports no-opener immediately',
+        closedNotice.includes('no link back') && !closedOpenerTab.url().includes('import='));
+    await closedCtx.close();
+
+    // Codex Audit #92: compound /16 VexFlow beaming (3+3, not 4+2) and legal
+    // sequences that cross compound beats draw cleanly in VexFlow.
+    const makeCompoundBar = (/** @type {number} */ numerator, /** @type {number} */ denominator, /** @type {number[]} */ durations) => {
+        let cursor = 0;
+        const melody = durations.map((durationTicks, i) => {
+            const note = { id: `c${i}`, bar: 1, tick: cursor, durationTicks, midi: 64 + (i % 4) };
+            cursor += durationTicks;
+            return note;
+        });
+        return {
+            format: 'lead-sheet', version: 1, level: 'L2',
+            song: { title: `${numerator}/${denominator} check`, artist: null },
+            source: { kind: 'audio-file', sha256: '0'.repeat(64) },
+            provenance: { generator: 'test', generatedAt: '2026-12-10T00:00:00Z' },
+            pickupTicks: 0,
+            bars: [{ number: 1, startSeconds: 0, endSeconds: 2 }],
+            meters: [{ bar: 1, numerator, denominator }],
+            keys: [{ bar: 1, root: 0, type: 'major' }],
+            tempos: [{ bar: 1, quarterNotesPerMinute: 120 }],
+            sections: [], chords: [], lyrics: [], melody, accompaniment: []
+        };
+    };
+    const sixSixteenths = makeCompoundBar(6, 16, [6, 6, 6, 6, 6, 6]);
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), sixSixteenths);
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L2' && document.getElementById('songTitle')?.textContent === '6/16 check', null, WAIT);
+    const beamCheck = await tab.evaluate(() => {
+        const beams = Array.from(document.querySelectorAll('.sheet-system svg .vf-beam'))
+            .map(el => el.getBoundingClientRect().width)
+            .filter(w => w > 0);
+        return {
+            count: beams.length,
+            widths: beams,
+            ratio: beams.length === 2 ? Math.max(beams[0], beams[1]) / Math.min(beams[0], beams[1]) : 0,
+            noticeHidden: document.getElementById('sheetNotice')?.hidden
+        };
+    });
+    report.check(`6/16 six sixteenths beam 3+3 rather than 4+2 (${beamCheck.count} beams, widths ${beamCheck.widths.map(w => Math.round(w)).join('/')})`,
+        beamCheck.count === 2 && beamCheck.ratio < 1.5 && beamCheck.noticeHidden === true);
+    for (const [label, sheet] of [
+        ['6/16 (8,8,8,12)', makeCompoundBar(6, 16, [8, 8, 8, 12])],
+        ['6/8 (16,18,6,16,16)', makeCompoundBar(6, 8, [16, 18, 6, 16, 16])]
+    ]) {
+        await tab.evaluate(raw => window.sheetDebug.openRaw(raw), sheet);
+        const drawn = await tab.evaluate(() => ({
+            level: window.sheetDebug.shownLevel(),
+            notes: document.querySelectorAll('.sheet-system svg .vf-stavenote').length,
+            noticeHidden: document.getElementById('sheetNotice')?.hidden
+        }));
+        report.check(`${label} opens and draws at L2 in VexFlow with no notice (${drawn.notes} notes)`,
+            drawn.level === 'L2' && drawn.notes >= 4 && drawn.noticeHidden === true);
+    }
+    await tab.click('#exampleBtn');
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3', null, WAIT);
 
     const orphan = await importCtx.newPage();
     collectErrors(orphan, 'sheet (no opener)', report.errors);
