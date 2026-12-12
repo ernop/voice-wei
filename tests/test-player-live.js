@@ -40,6 +40,7 @@ const { BASE_URL, launch, collectErrors, createReporter } = require('./helpers')
             && modelOptions.hasClaudeOpus48
             && modelOptions.hasClaudeSonnet5
             && modelOptions.hasClaudeHaiku45
+            && modelOptions.openaiModels.includes('gpt-6.3-astra')
             && modelOptions.openaiModels.includes('gpt-5.5')
             && modelOptions.openaiModels.includes('gpt-5.4')
             && modelOptions.openaiModels.includes('gpt-4.1'));

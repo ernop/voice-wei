@@ -336,7 +336,7 @@ const PlayerAi = (function () {
 
             buildOpenAIRequest(prompt) {
                 const model = this.settings.openaiModel;
-                if (/^gpt-5/i.test(model)) {
+                if (/^gpt-[56]/i.test(model)) {
                     return {
                         url: 'https://api.openai.com/v1/responses',
                         body: {

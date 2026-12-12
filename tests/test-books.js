@@ -1340,7 +1340,7 @@ async function countBookRecords(page, bookId) {
             && layout.aiQuestionButton === 'Ask AI'
             && layout.aiResearchTitle === 'AI Research'
             && layout.aiResearchRoute.includes('OpenAI Responses API')
-            && layout.aiResearchRoute.includes('GPT-5.6 Sol')
+            && layout.aiResearchRoute.includes('GPT-6.3 Astra')
             && layout.aiResearchRoute.includes('reasoning high')
             && layout.aiQuestionSpeakDefault === false
             && ['Page −', 'Para −', 'Sent −', 'Play', 'Sent +', 'Para +', 'Page +']
@@ -1577,7 +1577,7 @@ async function countBookRecords(page, bookId) {
             && aiQuestion.context.includes('Second paragraph closes the chapter')
             && aiQuestion.question === 'What does this passage mean?'
             && aiQuestion.answer.includes('Books research flow')
-            && aiQuestion.model === 'gpt-5.6'
+            && aiQuestion.model === 'gpt-6.3-astra'
             && aiQuestion.reasoning === 'high'
             && aiQuestion.toolChoice === 'required'
             && aiQuestion.searchContext === 'high'
@@ -1598,7 +1598,7 @@ async function countBookRecords(page, bookId) {
             && aiQuestion.highlightedAnswer.includes('Independent research')
             && aiQuestion.playButton === 'Stop'
             && aiQuestion.finalStatus.includes('OpenAI Responses API')
-            && aiQuestion.finalStatus.includes('GPT-5.6 Sol')
+            && aiQuestion.finalStatus.includes('GPT-6.3 Astra')
             && aiQuestion.finalStatus.includes('saved')
             && aiQuestion.researchCount === '1'
             && aiQuestion.tabBadge === 'Research (1)'
@@ -1607,7 +1607,7 @@ async function countBookRecords(page, bookId) {
             && aiQuestion.savedBookText.includes('First paragraph opens the chapter')
             && aiQuestion.savedSourceUrl === 'https://example.com/source'
             && aiQuestion.savedImageUrl === 'https://example.com/research-image.jpg'
-            && aiQuestion.savedModelLabel.includes('GPT-5.6 Sol')
+            && aiQuestion.savedModelLabel.includes('GPT-6.3 Astra')
             && inFlight.elapsed === '1s'
             && inFlight.status.includes('Sending to OpenAI Responses API')
             && inFlight.requestPreview.includes('POST https://api.openai.com/v1/responses')

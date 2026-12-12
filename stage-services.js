@@ -17,6 +17,7 @@ const StageServices = (function () {
             'claude-opus-4-6'
         ]),
         openai: Object.freeze([
+            'gpt-6.3-astra',
             'gpt-5.4-mini',
             'gpt-5.4',
             'gpt-4.1-mini'

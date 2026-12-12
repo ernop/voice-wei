@@ -3,8 +3,8 @@
 // question about the passage being heard, reading the answer with its
 // citations, sources and images, and rendering them.
 
-const BOOK_QUESTION_MODEL = 'gpt-5.6';
-const BOOK_QUESTION_MODEL_LABEL = 'OpenAI Responses API · GPT-5.6 Sol · reasoning high · web + image search';
+const BOOK_QUESTION_MODEL = 'gpt-6.3-astra';
+const BOOK_QUESTION_MODEL_LABEL = 'OpenAI Responses API · GPT-6.3 Astra · reasoning high · web + image search';
 const BOOK_QUESTION_MAX_OUTPUT_TOKENS = 12000;
 const BOOK_QUESTION_INSTRUCTIONS = `You are the research agent of the person reading and listening to this book.
 
