@@ -86,8 +86,8 @@ class ScalesAudioCoordinator {
                 for (const midi of getNotesForRepeat(r)) {
                     if (!this.isPlaybackValid(playId)) break;
                     const duration = getDuration();
-                    onNote(midi);
                     this.piano.playMidi(midi, duration.tone);
+                    this.showWhenAudible(playId, () => onNote(midi));
                     await this.sleep(duration.ms + duration.gap);
                 }
 
@@ -95,16 +95,42 @@ class ScalesAudioCoordinator {
 
                 const hasMore = isInfinite || r < playTimes;
                 if (hasMore && this.isPlaybackValid(playId)) {
-                    onRepeatEnd(r);
+                    const nextRepeat = r;
+                    this.showWhenAudible(playId, () => onRepeatEnd(nextRepeat));
                     if (repeatGapMs > 0) await this.sleep(repeatGapMs);
                 }
             }
+            // The last note's display is still pending; let it land before the caller resets the board.
+            if (this.isPlaybackValid(playId)) await this.sleep(this.audibleDelayMs());
         } finally {
             if (this.playbackId === playId) {
                 this.isPlaying = false;
             }
         }
         return this.playbackId === playId;
+    }
+
+    /**
+     * Milliseconds from scheduling a note to hearing it: Tone's scheduling
+     * lookAhead plus the device's output latency (large on Bluetooth).
+     * Drawing at the call instead puts the picture one note ahead of the
+     * sound whenever this approaches the note length.
+     */
+    audibleDelayMs() {
+        const lookAheadSeconds = Tone.now() - Tone.context.currentTime;
+        return (lookAheadSeconds + this.piano.audibleLatencySeconds()) * 1000;
+    }
+
+    /**
+     * Run a display update when the note just scheduled becomes audible,
+     * unless playback was stopped or replaced meanwhile.
+     * @param {number} playId
+     * @param {() => void} update
+     */
+    showWhenAudible(playId, update) {
+        setTimeout(() => {
+            if (this.isPlaybackValid(playId)) update();
+        }, this.audibleDelayMs());
     }
 
     stop() {
