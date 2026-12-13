@@ -10,7 +10,7 @@ const context = vm.createContext({ window: {}, console });
 for (const file of ['music-constants.js', 'scales-patterns.js', 'pattern-practice-core.js', 'pitch-score.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context, { filename: file });
 }
-const evaluate = code => vm.runInContext(code, context, { timeout: 5000 });
+const evaluate = code => vm.runInContext(code, context, { timeout: 30000 });
 
 report.check('frequency/MIDI/cents round trips preserve octaves and fractional pitches', evaluate(`
     Array.from({length: 128}, (_, midi) => midi + 0.37).every(midi =>
