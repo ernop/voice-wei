@@ -16,12 +16,9 @@ const StageServices = (function () {
             'claude-haiku-4-5-20251001',
             'claude-opus-4-6'
         ]),
-        openai: Object.freeze([
-            'gpt-6.3-astra',
-            'gpt-5.4-mini',
-            'gpt-5.4',
-            'gpt-4.1-mini'
-        ]),
+        openai: Object.freeze(
+            LlmKitCatalog.forRole('voice_wei_stage', 'openai').map((m) => m.id)
+        ),
         gemini: Object.freeze([
             'gemini-2.5-flash',
             'gemini-2.5-pro'
