@@ -101,7 +101,7 @@ class ScalesAudioCoordinator {
                 }
             }
             // The last note's display is still pending; let it land before the caller resets the board.
-            if (this.isPlaybackValid(playId)) await this.sleep(this.audibleDelayMs());
+            if (this.isPlaybackValid(playId)) await this.sleep(this.audibleDelayMs() + Math.max(0, -getDuration().gap));
         } finally {
             if (this.playbackId === playId) {
                 this.isPlaying = false;

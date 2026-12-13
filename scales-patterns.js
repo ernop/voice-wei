@@ -302,13 +302,17 @@ const ScalesPatterns = (function () {
      * @returns {number[]} MIDI
      */
     function scaleNotesFrom(midi, ascendingScaleMidi, count, direction) {
-        const pitchClasses = [...new Set(ascendingScaleMidi.map(midiPitchClass))];
+        const pitchClasses = [];
+        for (const note of ascendingScaleMidi) {
+            const pc = midiPitchClass(note);
+            if (!pitchClasses.some(value => Math.abs(value - pc) < PITCH_EPSILON)) pitchClasses.push(pc);
+        }
         // steps[k]: semitones from pitch class k up to the next one
         const steps = pitchClasses.map((pc, k) => {
             const step = pitchClasses[(k + 1) % pitchClasses.length] - pc;
             return step <= 0 ? step + 12 : step;
         });
-        const start = pitchClasses.indexOf(midiPitchClass(midi));
+        const start = pitchClasses.findIndex(pc => Math.abs(pc - midiPitchClass(midi)) < PITCH_EPSILON);
         if (start === -1) return [];
 
         const notes = [];
@@ -393,9 +397,10 @@ const ScalesPatterns = (function () {
         const notes = [];
         for (const offset of resolvedPattern) {
             const scaleIndex = startingDegree + offset;
-            if (scaleIndex >= 0 && scaleIndex < extendedScale.length) {
-                notes.push(extendedScale[scaleIndex]);
-            }
+            // A shifting exercise ends before the first incomplete pass;
+            // dropping only its high notes destroys its contour and return.
+            if (scaleIndex < 0 || scaleIndex >= extendedScale.length) return [];
+            notes.push(extendedScale[scaleIndex]);
         }
         return notes;
     }
@@ -480,8 +485,29 @@ const ScalesPatterns = (function () {
         });
     }
 
+    /**
+     * A singer follows one section note per chord; sequential groups keep
+     * every note and the ladder's explicit breathing gaps.
+     * @param {{ groups: ScalesGroup[], noteLengthMs: number, gapMs: number, groupGapMs: number }} options
+     * @returns {TargetSpan[]}
+     */
+    function buildSingTimeline({ groups, noteLengthMs, gapMs, groupGapMs }) {
+        let cursorMs = 0;
+        const targets = [];
+        for (const group of groups) {
+            const notes = group.isChord ? [group.notes[group.sectionIndex]] : group.notes;
+            for (const midi of notes) {
+                targets.push({ midi, startMs: cursorMs, endMs: cursorMs + noteLengthMs, label: '', active: true });
+                cursorMs += noteLengthMs + gapMs;
+            }
+            cursorMs += groupGapMs;
+        }
+        return targets;
+    }
+
     return {
         INTERVAL_MOVEMENTS,
+        buildSingTimeline,
         buildLadderGroups,
         scaleNotesFrom,
         getDiatonicInterval,

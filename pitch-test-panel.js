@@ -23,7 +23,7 @@ const PitchTestPanel = (function () {
     // page load (and tsc flags the call site before that), never at
     // singing time in front of the user.
     const REQUIRED_CONFIG = ['hostId', 'idPrefix', 'title', 'subtitle', 'storageKey',
-        'key', 'rails', 'targets', 'contentDurationMs', 'playNote'];
+        'key', 'rails', 'targets', 'contentDurationMs', 'playNote', 'stopNotes'];
 
     // Per-note correctness is owned by PitchScore (one definition
     // everywhere). Takes are scored as a SEQUENCE: the sung held notes
@@ -183,7 +183,8 @@ const PitchTestPanel = (function () {
         let guideToken = 0;
 
         async function playGuide() {
-            const token = ++guideToken;
+            cancelGuide();
+            const token = guideToken;
             const spans = config.targets().filter(t => t.active);
             if (!spans.length) return;
             await PianoCore.ensureStarted();
@@ -199,6 +200,7 @@ const PitchTestPanel = (function () {
 
         function cancelGuide() {
             guideToken++;
+            config.stopNotes();
         }
 
         /**
@@ -504,6 +506,7 @@ const PitchTestPanel = (function () {
         // Open (or re-open) the panel: reset the trace, start listening,
         // and optionally play the guide.
         async function open() {
+            cancelGuide();
             panelOpen = true;
             syncControls();
             if (config.onOpenChange) config.onOpenChange(true);

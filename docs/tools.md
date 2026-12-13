@@ -72,7 +72,9 @@ and the page only says which notes a pass plays.
   degrees ("3 E4"). A piano load failure shows there in red. The line is
   always as tall as those large notes and the status sits on their
   baseline, so notes coming and going never move the status text or the
-  board.
+  board. Every playback path delays highlights to the audible onset, including
+  movements, chords and exercises; an overlap setting does not end the last
+  note's highlight early.
 - **What the board shows**: at rest, the first pass of the settings; while
   a scale runs, each pass as it starts (rising and shifting move it).
 
@@ -95,6 +97,14 @@ seeded with the current pattern
 (targets at the pattern's note timing, rails around its range with the
 pattern notes highlighted). Turn Repeat on to hold one pattern while
 drilling it; takes are scored and recorded like Phrases and Scales.
+
+Degree sequences begin at the exact selected Key octave. Movement-cluster
+numbers name degrees in that key, even when the starting note moves; the
+relative jumps remain in the pattern description. Octave degree buttons use
+the selected scale's size (6 for pentatonic, 13 for chromatic). A generated
+pattern retains its key and note length for playback, rails and singing;
+next-round settings cannot relabel an existing pattern. Stop/Next cancel the
+old loop before another one plays.
 
 ## Phrases
 
@@ -173,6 +183,14 @@ default rise/fall contour with a midpoint climax, **balanced** is the original
 clustered random walk, **random** samples freely, **stepwise** emphasizes
 conjunct motion, **leapy** emphasizes disjunct motion with contrary-step
 compensation, and **motif** repeats and varies a short contour cell.
+
+Random starts use the whole selected range, including ranges wholly below
+or above the home octave. Fixed-shape lessons transpose their contour into
+the range, compressing degree distances when the range is narrower, and omit
+adjacent duplicates. Start-at-1 and return-to-1 remain explicit tonic anchors.
+Alto-gap studies use the same range projection and cannot stall on a narrow
+range. A key or timing change releases the old sound before the next note;
+fill playback projects its remaining offsets into the current key too.
 
 ## Staff
 
@@ -419,7 +437,9 @@ rolling-window width) sit below that; the pattern input stays above.
   below the root, `2u` (or `2↑`) the 2 an octave above, stackable as
   `5dd`; numbers past the octave keep climbing (`9` = the 2 above).
   Targets outside the selected vertical frame stay off-screen.
-- Guide sound: piano (default) or sine beep.
+- Guide sound: piano (default) or sine beep. Both sustain for the drawn
+  target's duration (82% of Guide interval); Reset, Stop, and guide-setting
+  changes cancel queued notes and release the sounding voice.
 - Pause on silence (default on): the clock only advances while you sing.
 - Window width steps through 2, 5, 10, 15, 20, 30, 45, 60, 90, and 120
   seconds; the window toggle enables that scrolling viewport (default is a
@@ -473,16 +493,18 @@ Scored exercises with the piano sit below as a secondary card.
 - **Exercises** (secondary card, piano required; buttons enable once it
   loads):
   - **Call & response**: piano plays each scale note, you match it during
-    the response window ("Per note"), every note gets scored (match %,
-    cents off).
+    the response window ("Per note"), after the reference and its release
+    have finished; every note gets scored (match %, cents off).
   - **Play along**: sing with the piano as it walks the scale, one note
-    per "Per note" span.
+    sustained for each "Per note" span. Each turn is scored against its
+    own target, so singing the right pitches in the wrong order earns no credit.
   - An exercise starts a fresh take, widens the chart's range to cover
     its notes if needed (never narrows it), and turns the microphone off
     again at the end if it turned it on. Instrument presets (voice/violin
     /bass) set the octave. Preview scale plays the scale once. The
     results panel shows overall accuracy, average deviation, notes hit,
-    the progress trend, weak spots, and a per-note breakdown.
+    the progress trend, weak spots, and a per-note breakdown. Average
+    accuracy includes misses; one correct note out of eight cannot read 100%.
 
 The old free-practice mode (sing, stop, get scored against the scale) is
 gone: Listen covers watching, exercises cover scoring. A stored free mode
@@ -496,9 +518,20 @@ Ear training lives on the **Intervals** page under **Ear training** mode
 - **Identify**: hear an interval (ascending, descending, or harmonic),
   name it with the answer buttons.
 - **Sing**: hear a reference note, sing the prompted interval; pitch
-  detection confirms when you hold the target (~1.5s within tolerance).
+  detection confirms a continuous 1.5-second hold within 50 cents,
+  independent of display frame rate. Only the reference is played; the
+  answer is not played first. Scoring starts after that reference ends.
 - **Both**: identify first, then sing it. The identification is the recorded
   result; the sing step is unrecorded practice (decided 2026-10-11).
+
+Both notes fit the displayed two-octave range. Sing/Both move that range
+inside the detector's D2-D5 band before choosing either endpoint. Identify
+keeps pitch names hidden until the answer; feedback then spells the pair for
+the interval and shows its actual playback order, including descending pairs.
+The tritone has one answer button (enharmonic augmented fourth/diminished
+fifth); its displayed spelling uses the augmented fourth. The vocabulary is
+simple intervals through the octave; compound-interval questions are not a
+separate mode. Questions are isolated intervals, without a tonal cadence.
 
 Adaptive mode weights practice toward your weakest intervals. Presets
 filter the interval set (perfect / 3rds+6ths / 2nds+7ths / weakest).
@@ -509,6 +542,10 @@ match it.
 Skip (in Sing mode) counts an unanswered question as missed; after an
 answer it only moves on. Hardware media keys: play/pause repeat the
 current interval, next plays a new one.
+
+A mode change applies to the next question; the current question retains its
+mode for prompts, singing and statistics. Replay during the initial cue
+replaces that audio without losing the question's answer phase.
 
 What a settled question queues (auto-advance, Skip's move on, Both's sing
 step) waits one at a time, and Next drops it: pressing Next always gives
@@ -1201,6 +1238,9 @@ and read %) above four parts:
 
 ## Pitch test panel (shared)
 
+Cancelling, replacing, or closing a guide releases its sounding voices;
+invalidating its queued notes alone is insufficient.
+
 The embedded "listen" component used by Phrases (Test), Scales (Sing),
 and Intervals (Sing). Each page launches it from a fixed **bottom dock**
 (independent of the transport row): scale-degree rails, target-band
@@ -1211,8 +1251,7 @@ outlines, your sung pitch as a yellow trace, and a voice-gated timeline
 only; they never gate what is recorded or drawn, and scoring verdicts
 never recolor the chart (judgment lives in the readout and progress
 line). The vertical frame is stable for the whole take: it spans the
-rails and targets (chords movement stacks targets above the octave -
-those sit inside the frame too) and singing never resizes it, so a
+rails and targets (movement extras above the octave sit inside the frame too) and singing never resizes it, so a
 momentary low or high note cannot rescale the chart mid-take. Off-frame
 singing stays recorded at its true pitch and still scores, but draws
 off-screen; use Expand range for more room. Rejection is

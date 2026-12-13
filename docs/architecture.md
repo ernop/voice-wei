@@ -840,16 +840,19 @@ The model, from one consistent idea of correct:
    is not). It must sit within `IDENTITY_CENTS` (140c) of the target, and a
    majority of samples must be within that band, so wobble around the target
    is not credited as a hold.
-3. **Accuracy** - graded from the sustained pitch's distance: good <= 30c,
+3. **Accuracy** - graded from the median absolute sample error: good <= 30c,
    ok <= 60c, otherwise missed (reached but too loose for a clean rep).
    (Bands doubled 2026-07-08, owner-directed: the tight bands read as
    punishing in real takes.)
 
-`biasCents` is always reported signed (+ sharp, - flat) so degree-level
-weak-spot analysis can say "you overshoot the 6th" - the training goal. Play
-along has no per-note windows, so it bins each voiced sample to its nearest
-target within the identity band, then grades each target with the same
-`scoreWindow` definition.
+`biasCents` is the signed median pitch error (+ sharp, - flat), while
+`avgCents` is the median absolute sample error. Opposite wrong pitches cannot
+cancel into a good verdict. Identity requires a strict majority in its band.
+Pitch call-and-response and play-along both have real per-note turns: each
+turn owns its sample slice and uses `scoreWindow`; a partial play-along turn
+is scored on Stop if it contains singing. Their accuracy average includes
+misses. A response starts only after `piano.whenSilent()` has waited for the
+registered voice ends and output latency, not a guessed note duration.
 
 ## Scales engine rules (movement styles, exercises)
 
@@ -918,6 +921,13 @@ Vital rules that have caused bugs before:
   something its words cannot describe. A scale type stays valid while
   `SCALE_PATTERNS` holds it, so a preset saved with a voice-only scale
   (dorian, blues) still plays it with no Scale button lit.
+
+Interval-pattern instances retain an explicit `KeyContext` and `lengthMs`
+with their notes; labels, rails, and playback read the same snapshot. Scale
+membership comparisons use `PITCH_EPSILON` for decimal tuning, and exact
+just-major ratios are converted to semitones only once in the scale registry.
+`ScalesPatterns.buildSingTimeline` preserves group timing and ladder rests;
+chords become their section note for the monophonic singing target.
 
 Exercise patterns are degree-offset templates with `'O'` as the
 octave placeholder (`five_note`, `octave_jump`, `arpeggio_return`,
@@ -1642,8 +1652,8 @@ the player number across pages.
 
 One representation per concept, conversions in one place:
 
-- **Pitch is MIDI integers internally.** All math, state, and module
-  boundaries (piano engine, pitch detection, targets, rails) use MIDI.
+- **Pitch is MIDI internally** (fractional for microtonal tuning). All math,
+  state, and module boundaries (piano engine, pitch detection, targets, rails) use MIDI.
   Note names ("D#", "Bb") and pitch strings ("D#3") exist only at the
   edges: persisted settings and display. Every conversion goes
   through `music-constants.js` (`noteNameToMidi`, `midiToPitchString`,
@@ -1684,6 +1694,8 @@ ambient types: `KeyContext`, `ScaleDegreeNote`, `TargetSpan`, `RailLine`,
 1. **Data the component cannot work without is required in its config
    type.** A pitch test cannot exist without `key()` and `playNote()` -
    omitting them is a tsc error at the call site, before anything runs.
+   `stopNotes()` is also required: cancelling, replacing, or closing a guide
+   must release its actual voices as well as invalidate queued work.
 2. **`create()` validates required fields and throws.** A bad consumer
    dies at page load (caught by the pages-load suite and by anyone
    opening the page in dev), never mid-interaction in front of the user.

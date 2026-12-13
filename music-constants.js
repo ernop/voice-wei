@@ -69,7 +69,7 @@ const SCALE_PATTERNS = Object.freeze({
 
     // Exotic scales
     whole_tone: [0, 2, 4, 6, 8, 10, 12],
-    diminished: [0, 2, 3, 5, 6, 8, 9, 11, 12],   // Half-whole diminished
+    diminished: [0, 2, 3, 5, 6, 8, 9, 11, 12],   // Whole-half diminished
     augmented: [0, 3, 4, 7, 8, 11, 12],
 
     // Microtonal scales - fractional semitones (0.5 = one quarter tone).
@@ -83,7 +83,7 @@ const SCALE_PATTERNS = Object.freeze({
     bayati: [0, 1.5, 3, 5, 7, 8, 10, 12],        // Maqam Bayati: neutral 2nd
     sikah: [0, 1.5, 3.5, 5.5, 7, 8.5, 10.5, 12], // Maqam Sikah: built on a quarter-tone frame
     slendro: [0, 2.4, 4.8, 7.2, 9.6, 12],        // 5-EDO: gamelan-like equal pentatonic
-    just_major: [0, 2.04, 3.86, 4.98, 7.02, 8.84, 10.88, 12] // 5-limit just intonation major
+    just_major: [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2].map(ratio => 12 * Math.log2(ratio)) // 5-limit just intonation major
 });
 
 // Interval vocabulary - the single owner of interval ids, sizes, and names.
@@ -104,6 +104,25 @@ const INTERVAL_NAMES = Object.freeze({
     P4: 'Perfect 4th', TT: 'Tritone', P5: 'Perfect 5th', m6: 'minor 6th',
     M6: 'Major 6th', m7: 'minor 7th', M7: 'Major 7th', P8: 'Octave'
 });
+
+/** @type {Readonly<Record<string, number>>} Tritone is spelled as an augmented fourth. */
+const INTERVAL_LETTER_STEPS = Object.freeze({
+    m2: 1, M2: 1, m3: 2, M3: 2, P4: 3, TT: 3, P5: 4, m6: 5, M6: 5, m7: 6, M7: 6, P8: 7
+});
+
+/** @param {{ rootMidi: number, interval: string, direction: 'ascending' | 'descending' | 'harmonic' }} options */
+function spellIntervalNotes({ rootMidi, interval, direction }) {
+    const steps = INTERVAL_LETTER_STEPS[interval];
+    const semitones = INTERVAL_SEMITONES[interval];
+    if (steps === undefined || semitones === undefined) throw new Error(`Unknown interval: ${interval}`);
+    const sign = direction === 'descending' ? -1 : 1;
+    const rootName = preferredScaleRootName(NOTE_NAMES[midiPitchClass(rootMidi)]);
+    const targetMidi = rootMidi + sign * semitones;
+    const letter = NOTE_LETTERS[positiveModulo(NOTE_LETTERS.indexOf(rootName[0]) + sign * steps, 7)];
+    const name = spellPitchClassWithLetter(letter, midiPitchClass(targetMidi));
+    const accidental = (name.match(/#/g) || []).length - (name.match(/b/g) || []).length;
+    return { reference: `${rootName}${midiOctave(rootMidi)}`, target: `${name}${midiOctave(targetMidi - accidental)}` };
+}
 
 const DIATONIC_LETTER_STEPS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7]);
 
@@ -131,6 +150,8 @@ const SCALE_LETTER_STEPS = Object.freeze({
 // A4 reference frequency and MIDI number
 const A4_FREQ = 440;
 const A4_MIDI = 69;
+// Decimal tunings acquire roundoff when transposed and reduced modulo 12.
+const PITCH_EPSILON = 1e-6;
 
 //-------UTILITY FUNCTIONS-------
 
@@ -342,7 +363,7 @@ function scaleDegreeForInterval(scaleType, interval) {
     for (let octaveShift = -8; octaveShift <= 8; octaveShift++) {
         for (let degreeIndex = 0; degreeIndex < pattern.length; degreeIndex++) {
             const candidate = pattern[degreeIndex] + octaveShift * 12;
-            if (candidate !== interval) continue;
+            if (Math.abs(candidate - interval) > PITCH_EPSILON) continue;
             const item = { degreeIndex, degree: degreeIndex + 1, octaveShift, interval };
             if (!best || Math.abs(item.octaveShift) < Math.abs(best.octaveShift)) {
                 best = item;

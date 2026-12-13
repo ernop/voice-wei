@@ -15,6 +15,7 @@
     // TYPE B: "Movement clusters" -- relative jumps, each from previous note.
     //   "+2, -3" from note X = play X, then X+2, then (X+2)-3 = X-1.
 
+    /** @typedef {{ description: string, levelId: string, notes: SequenceNote[], key: KeyContext, lengthMs: number }} IntervalPattern */
     const ri = PatternPracticeCore.randomInt;
 
     // Type A levels (degree sequences). Offsets are degree distances from root.
@@ -24,9 +25,9 @@
         { id: 'a1', name: '1-x',            desc: 'Root then one random degree',
             gen: (dp, ceil) => { const x = ri(1, ceil); return { offsets: [0, x], label: `1-${x+1}` }; } },
         { id: 'a2', name: '1-x-8 up',       desc: 'Root, stop, octave (ascending)',
-            gen: (dp, ceil) => { const x = ri(1, dp - 1); return { offsets: [0, x, dp], label: `1-${x+1}-8` }; } },
+            gen: (dp, ceil) => { const x = ri(1, dp - 1); return { offsets: [0, x, dp], label: `1-${x+1}-${dp+1}` }; } },
         { id: 'a3', name: '8-x-1 down',     desc: 'Octave, stop, root (descending)',
-            gen: (dp, ceil) => { const x = ri(1, dp - 1); return { offsets: [dp, x, 0], label: `8-${x+1}-1` }; } },
+            gen: (dp, ceil) => { const x = ri(1, dp - 1); return { offsets: [dp, x, 0], label: `${dp+1}-${x+1}-1` }; } },
         { id: 'a4', name: '1-x-y up',       desc: 'Root then two ascending stops',
             gen: (dp, ceil) => {
                 const x = ri(1, ceil - 1);
@@ -34,12 +35,12 @@
                 return { offsets: [0, x, y], label: `1-${x+1}-${y+1}` };
             } },
         { id: 'a5', name: '1-x-8-x-1',     desc: 'Symmetric octave round-trip',
-            gen: (dp, ceil) => { const x = ri(1, dp - 1); return { offsets: [0, x, dp, x, 0], label: `1-${x+1}-8-${x+1}-1` }; } },
+            gen: (dp, ceil) => { const x = ri(1, dp - 1); return { offsets: [0, x, dp, x, 0], label: `1-${x+1}-${dp+1}-${x+1}-1` }; } },
         { id: 'a6', name: '1-x-8-y-1',     desc: 'Asymmetric octave round-trip',
             gen: (dp, ceil) => {
                 const x = ri(1, dp - 1);
                 let y; do { y = ri(1, dp - 1); } while (y === x);
-                return { offsets: [0, x, dp, y, 0], label: `1-${x+1}-8-${y+1}-1` };
+                return { offsets: [0, x, dp, y, 0], label: `1-${x+1}-${dp+1}-${y+1}-1` };
             } },
         { id: 'a7', name: '1-...-8 path',   desc: 'Random ascending path (3-7 notes)',
             gen: (dp, ceil) => {
@@ -135,7 +136,7 @@
 
     /** @type {Awaited<ReturnType<typeof PianoCore.createPiano>> | null} */
     let piano = null;
-    /** @type {any | null} The pattern currently displayed (and sung against) */
+    /** @type {IntervalPattern | null} The pattern currently displayed (and sung against) */
     let currentInstance = null;
     /** @type {ReturnType<typeof PitchTestPanel.create> | null} */
     let singPanel = null;
@@ -145,6 +146,7 @@
     let earTraining = null;
 
     const sleep = PianoCore.sleep;
+    let playbackToken = 0;
 
     // The shared gap presets include overlap ratios (negative values);
     // here the gap sits between patterns, so they resolve to "no pause".
@@ -216,6 +218,8 @@
 
     function setupTrainingModeSwitch() {
         PracticeControls.wireSingleSelect('data-training-mode', String, state.trainingMode, value => {
+            stopLoop();
+            earTraining?.cancelQuestion();
             state.trainingMode = value === 'ear' ? 'ear' : 'patterns';
             saveSettings();
             syncTrainingModeUI();
@@ -266,7 +270,7 @@
             root: state.root,
             octave: state.octave,
             scaleType: state.scale,
-            lowerOctaves: 0,
+            lowerOctaves: 1,
             upperOctaves: 3
         });
     }
@@ -281,7 +285,7 @@
      * Zip scale positions into SequenceNotes once (the representation
      * law: sequences cross boundaries as lists of note objects, never
      * parallel arrays). Returns null when an offset leaves the scale.
-     * @param {Array<{ midi: number, name: string }>} scale
+     * @param {Array<{ midi: number, name: string, offset: number }>} scale
      * @param {number[]} offsets - scale-degree offsets (0 = degree 1)
      * @param {number} startIdx - scale index of offset 0
      * @param {number} dpOct
@@ -294,10 +298,10 @@
             const idx = startIdx + off;
             if (idx < 0 || idx >= scale.length) return null;
             notes.push({
-                offset: off,
+                offset: scale[idx].offset,
                 midi: scale[idx].midi,
-                degree: PatternPracticeCore.offsetToDegree(off, dpOct),
-                spoken: PatternPracticeCore.offsetToSpoken(off, dpOct),
+                degree: PatternPracticeCore.offsetToDegree(scale[idx].offset, dpOct),
+                spoken: PatternPracticeCore.offsetToSpoken(scale[idx].offset, dpOct),
                 noteName: scale[idx].name
             });
         }
@@ -330,7 +334,11 @@
         if (!notes) return null;
         if (state.reverse) notes.reverse();
         const desc = state.reverse ? gen.label + ' rev' : gen.label;
-        return { description: desc, levelId: level.id, notes };
+        return {
+            description: desc, levelId: level.id, notes, lengthMs: state.lengthMs,
+            key: { rootMidi: noteNameToMidi(state.root, state.octave),
+                rootLabel: scaleRootPitchString(state.root, state.octave), scaleType: state.scale }
+        };
     }
 
     function generateClusterInstance(scale, dpOct) {
@@ -359,7 +367,11 @@
         if (!notes) return null;
         if (state.reverse) notes.reverse();
         const desc = state.reverse ? gen.label + ' rev' : gen.label;
-        return { description: desc, levelId: level.id, notes };
+        return {
+            description: desc, levelId: level.id, notes, lengthMs: state.lengthMs,
+            key: { rootMidi: noteNameToMidi(state.root, state.octave),
+                rootLabel: scaleRootPitchString(state.root, state.octave), scaleType: state.scale }
+        };
     }
 
     // ---- DISPLAY ----
@@ -378,6 +390,7 @@
     async function runLoop() {
         if (state.running) return;
         state.running = true;
+        const token = ++playbackToken;
         state.stopRequested = false;
         window.Telemetry?.record('intervals.pattern.start', {
             level: state.selectedLevel,
@@ -393,7 +406,7 @@
 
         let firstRound = true;
 
-        while (!state.stopRequested) {
+        while (token === playbackToken) {
             // Generate new pattern unless repeating the same one
             if (!currentInstance || !state.repeat || state.nextRequested) {
                 state.nextRequested = false;
@@ -427,28 +440,29 @@
             }
 
             // Brief pause to read the display before audio starts
-            if (!firstRound && !state.stopRequested) {
+            if (!firstRound && token === playbackToken) {
                 await sleep(Math.min(patternGapMs(), 400));
             }
             firstRound = false;
 
-            if (state.speakNumbers && !state.stopRequested) {
+            if (state.speakNumbers && token === playbackToken) {
                 await VoiceOutput.speak(currentInstance.notes.map(note => note.spoken).join(', '));
             }
 
-            if (state.playNotes && !state.stopRequested) {
+            if (state.playNotes && token === playbackToken) {
                 for (const note of currentInstance.notes) {
-                    if (state.stopRequested) break;
-                    playNote(note.midi);
-                    await sleep(state.lengthMs);
+                    if (token !== playbackToken) break;
+                    piano.playMidi(note.midi, currentInstance.lengthMs / 1000);
+                    await sleep(currentInstance.lengthMs);
                 }
             }
 
-            if (!state.stopRequested) {
+            if (token === playbackToken) {
                 await sleep(patternGapMs());
             }
         }
 
+        if (token !== playbackToken) return;
         state.running = false;
         if (display) display.textContent = 'Stopped';
     }
@@ -457,6 +471,7 @@
         if (state.running) {
             window.Telemetry?.record('intervals.pattern.stop');
         }
+        playbackToken++;
         state.stopRequested = true;
         state.running = false;
         VoiceOutput.stop();
@@ -470,6 +485,8 @@
 
     function requestNext() {
         state.nextRequested = true;
+        stopLoop();
+        runLoop();
     }
 
     // ---- HISTORY ----
@@ -484,13 +501,13 @@
     /** @param {boolean} expandRange */
     function buildSingRails(expandRange) {
         if (!currentInstance) return [];
-        const scale = buildExtendedScale();
-        if (!scale.length) return [];
+        const root = midiToNoteName(currentInstance.key.rootMidi);
         const midis = currentInstance.notes.map(note => note.midi);
         const minMidi = Math.min(...midis);
         const maxMidi = Math.max(...midis);
         const pad = expandRange ? 12 : 4;
-        return scale
+        return scaleDegreeNotesInRange(root.name, root.octave, currentInstance.key.scaleType,
+            minMidi - pad - currentInstance.key.rootMidi, maxMidi + pad - currentInstance.key.rootMidi)
             .map(note => ({ note }))
             .filter(({ note }) => note.midi >= minMidi - pad && note.midi <= maxMidi + pad)
             .map(({ note }) => ({
@@ -504,8 +521,8 @@
         if (!currentInstance) return [];
         return currentInstance.notes.map((note, index) => ({
             midi: note.midi,
-            startMs: index * state.lengthMs,
-            endMs: (index + 1) * state.lengthMs,
+            startMs: index * currentInstance.lengthMs,
+            endMs: (index + 1) * currentInstance.lengthMs,
             label: note.degree,
             active: true
         }));
@@ -520,15 +537,16 @@
             storageKey: StorageKeys.PANEL_INTERVALS_SING,
             legendTargetLabel: 'target notes',
             emptyMessage: () => (currentInstance ? null : 'Press Play or Sing to get a pattern.'),
-            key: () => ({
-                rootMidi: noteNameToMidi(state.root, state.octave) ?? 60,
+            key: () => currentInstance ? currentInstance.key : ({
+                rootMidi: noteNameToMidi(state.root, state.octave),
                 rootLabel: scaleRootPitchString(state.root, state.octave),
                 scaleType: state.scale
             }),
             rails: ({ expandRange }) => buildSingRails(expandRange),
             targets: buildSingTargets,
-            contentDurationMs: () => (currentInstance ? currentInstance.notes.length * state.lengthMs : 4000),
+            contentDurationMs: () => (currentInstance ? currentInstance.notes.length * currentInstance.lengthMs : 4000),
             playNote: (midi, durationSec) => { if (piano) piano.playMidi(midi, durationSec); },
+            stopNotes: () => piano?.stopAll(),
             onOpenChange: open => {
                 PracticeControls.syncPressed('singBtn', open);
                 document.getElementById('intervalsSingDock')?.classList.toggle('open', open);
@@ -541,7 +559,7 @@
         // Named state inspection for the test suite (deterministic
         // scoring via the panel's explicit recordSample seam; the Ears
         // controller once Ears has opened).
-        window.intervalsDebug = { panel: singPanel, get ear() { return earTraining; } };
+        window.intervalsDebug = { panel: singPanel, generate: generateRandomInstance, get ear() { return earTraining; } };
 
         // The Sing button is a toggle: open the panel, or dismiss it.
         document.getElementById('singBtn')?.addEventListener('click', async () => {
@@ -586,7 +604,7 @@
             const btn = document.createElement('button');
             btn.className = 'vf-btn';
             if (lvl.id === state.selectedLevel) btn.classList.add('selected');
-            btn.textContent = lvl.name;
+            btn.textContent = lvl.name.replace(/8/g, String(degreesPerOctave() + 1));
             btn.title = lvl.desc;
             btn.dataset.level = lvl.id;
             btn.addEventListener('click', () => {
@@ -614,6 +632,7 @@
         PracticeControls.wireSingleSelect('data-scale', String, state.scale, value => {
             state.scale = value;
             saveSettings();
+            updateLevelButtons();
         });
 
         // Root pitch / timing steppers (shared control)

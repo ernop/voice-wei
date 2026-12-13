@@ -226,8 +226,14 @@
     }
     function resizeCanvas() { view.resize(); }
 
-    function resetTrace() {
+    function cancelGuide() {
         guidePlaybackToken++;
+        guidePiano?.stopAll();
+        guideSine?.stopAll();
+    }
+
+    function resetTrace() {
+        cancelGuide();
         session.reset();
         clearPitchReadout();
         setStatus(session.listening ? 'Listening' : 'Ready');
@@ -238,8 +244,9 @@
      * @param {number} midi
      * @param {number} durationMs
      */
-    async function playGuideTone(midi, durationMs) {
+    async function playGuideTone(midi, durationMs, token) {
         await PianoCore.ensureStarted();
+        if (token !== guidePlaybackToken) return;
         const player = state.guideSound === 'beep' ? guideSine : guidePiano;
         if (player) player.playMidi(midi, durationMs / 1000);
     }
@@ -253,11 +260,11 @@
             sound: state.guideSound
         });
         const token = ++guidePlaybackToken;
-        const durationMs = Math.max(120, Math.min(650, state.guideIntervalMs * 0.7));
+        const durationMs = state.guideIntervalMs * 0.82;
 
         for (const entry of pattern) {
             if (token !== guidePlaybackToken) return;
-            await playGuideTone(root + entry.interval, durationMs);
+            await playGuideTone(root + entry.interval, durationMs, token);
             // playGuideTone returns immediately (voices are fire-and-
             // forget), so the full interval is the note spacing - the
             // same spacing the chart draws the guide targets at.
@@ -276,7 +283,7 @@
                 samples: session.history.length
             });
         }
-        guidePlaybackToken++;
+        cancelGuide();
         session.stop();
         syncControls();
         setStatus('Stopped');
@@ -408,6 +415,7 @@
             setStateValue('scaleType', value);
         });
         PracticeControls.wireSingleSelect('data-guide-sound', String, state.guideSound, value => {
+            cancelGuide();
             state.guideSound = value;
             saveSettings();
         });
@@ -417,6 +425,7 @@
         if (patternInput) {
             patternInput.value = state.patternText;
             patternInput.addEventListener('input', () => {
+                cancelGuide();
                 state.patternText = patternInput.value;
                 saveSettings();
                 rebuildChartModel();
@@ -461,6 +470,7 @@
         initUI();
         // Named state inspection for the test suite.
         window.traceDebug = {
+            pianoReady: () => guidePiano !== null,
             patternEntries: parsedPatternEntries,
             guideTargets: buildGuideTargets,
             rails: chartScaleNotes,

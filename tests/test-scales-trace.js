@@ -131,6 +131,10 @@ function waitForScalesReady(tab) {
             const realPlayMidi = c.audio.piano.playMidi.bind(c.audio.piano);
             const realShowSounding = c.showSounding.bind(c);
             const realSleep = c.audio.sleep;
+            const realShowWhenAudible = c.audio.showWhenAudible;
+            // This test advances musical order without advancing the audio
+            // clock; audible-delay scheduling is checked in playback-engine.
+            c.audio.showWhenAudible = (_id, update) => update();
             c.audio.sleep = async () => {};
             c.audio.piano.playMidi = (midi, duration) => { played.push(midi); };
             c.showSounding = midis => { highlighted.push(...midis); };
@@ -149,6 +153,7 @@ function waitForScalesReady(tab) {
             c.audio.piano.playMidi = realPlayMidi;
             c.showSounding = realShowSounding;
             c.audio.sleep = realSleep;
+            c.audio.showWhenAudible = realShowWhenAudible;
             return {
                 count: played.length,
                 highlightMatches: played.join(',') === highlighted.join(','),

@@ -394,6 +394,7 @@ interface PitchTestPanelConfig {
      * guide that disagrees with the targets.
      */
     playNote: (midi: number, durationSec: number) => void;
+    stopNotes: () => void;
 
     /** Optional cosmetic / wiring extras */
     defaultHeightPx?: number;

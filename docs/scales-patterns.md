@@ -38,7 +38,13 @@ displacement.)
 | bayati | 0 1.5 3 5 7 8 10 12 | The neutral 2nd - the signature step of much Arabic melody |
 | sikah | 0 1.5 3.5 5.5 7 8.5 10.5 12 | A whole mode floating a quarter tone off the piano grid |
 | slendro | 0 2.4 4.8 7.2 9.6 12 | Five equal steps; no perfect 5th, gamelan flavor |
-| just major | 0 2.04 3.86 4.98 7.02 8.84 10.88 12 | Pure-ratio major; compare its sweeter 3rd against equal-tempered major |
+| just major | 0 2.0391 3.8631 4.9804 7.0196 8.8436 10.8827 12 | Pure-ratio major; compare its sweeter 3rd against equal-tempered major |
+
+Just major is computed from the exact frequency ratios 1, 9/8, 5/4, 4/3,
+3/2, 5/3, 15/8, 2; the displayed semitones above are rounded only for
+reading ([SFU tuning reference](https://www.sfu.ca/sonic-studio-webdav/cmns/Handbook/Just_Tuning.html)).
+Microtonal movement figures retain all their notes after transposition;
+floating-point roundoff never changes scale membership.
 
 ## Section Width
 
@@ -103,6 +109,14 @@ Shifting on.
 | octave jump | 1-8-1 |
 | arp return | 1-3-5-8-5-3-1 |
 | thirds | 1-3-2-4-3-5-4-6... |
+
+Shifting exercises stop before the first pass that cannot fit the engine's
+three-octave exercise workspace. A pass always keeps its entire contour,
+including its high note and return; it never silently drops those notes.
+
+In Sing, ladder targets include Rung Gap. Chords supply one sung target per
+chord (its section note), since the singer cannot reproduce three simultaneous
+pitches. The Sing guide plays those same vocal targets.
 
 ## Rising, Shifting, Chop Head, and Ladder
 

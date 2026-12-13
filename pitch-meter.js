@@ -70,7 +70,7 @@
     ];
 
     const getEl = PracticeControls.getEl;
-    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    const sleep = PianoCore.sleep;
     const readoutGate = new RateGate(50);
     const analysisGate = new RateGate(ANALYSIS_INTERVAL_MS);
     const readoutDiff = new ValueDiff();
@@ -523,6 +523,7 @@
     // Reset starts a fresh take: the chart, the held notes the finder
     // weighs, and any exercise in progress (abandoned without results).
     function resetTake() {
+        stopPreview();
         if (exercise) {
             exercise = null;
             if (piano) piano.stopAll();
@@ -606,8 +607,8 @@
         for (let index = 0; index < total; index++) {
             const note = run.targets[index];
             setStatus(`Note ${index + 1}/${total}: hear ${note.name}, then match it`);
-            piano.playMidi(note.midi, '2n');
-            await sleep(600);
+            piano.playMidi(note.midi, 0.35);
+            await piano.whenSilent();
             if (exercise !== run) return;
             setStatus(`Now sing ${note.name} (${state.responseTime}s)`);
             const windowStart = session.history.length;
@@ -627,12 +628,15 @@
         setStatus('Get ready to sing along...');
         await sleep(1000);
         if (exercise !== run) return;
-        run.sampleStart = session.history.length;
         for (const note of run.targets) {
             setStatus(`Sing: ${note.name}`);
-            piano.playMidi(note.midi, '4n');
-            await sleep(state.responseTime * 1000);
+            const durationSec = state.responseTime;
+            piano.playMidi(note.midi, durationSec);
+            run.sampleStart = session.history.length;
+            await sleep(durationSec * 1000);
             if (exercise !== run) return;
+            run.noteResults.push(evaluateNoteMatch(note, session.history.slice(run.sampleStart)));
+            run.sampleStart = null;
         }
         finishExercise(run);
     }
@@ -645,16 +649,18 @@
 
     /**
      * Stop the run's piano and report what was sung: per-note results for
-     * call & response, the nearest-note breakdown for play along.
+     * both call & response and play along, using each note's actual turn.
      * @param {ExerciseRun} run
      */
     function endExercise(run) {
+        if (run.mode === 'play-along' && run.sampleStart !== null && session.history.length > run.sampleStart) {
+            run.noteResults.push(evaluateNoteMatch(run.targets[run.noteResults.length], session.history.slice(run.sampleStart)));
+            run.sampleStart = null;
+        }
         exercise = null;
         if (piano) piano.stopAll();
-        if (run.mode === 'call-response' && run.noteResults.length) {
-            showCallResponseResults(run);
-        } else if (run.mode === 'play-along' && run.sampleStart !== null && session.history.length > run.sampleStart) {
-            showPlayAlongResults(run, session.history.slice(run.sampleStart));
+        if (run.noteResults.length) {
+            showExerciseResults(run);
         } else {
             setStatus('Exercise stopped');
         }
@@ -690,11 +696,11 @@
     }
 
     /** @param {ExerciseRun} run */
-    function showCallResponseResults(run) {
+    function showExerciseResults(run) {
         const matched = run.noteResults.filter(result => result.matched);
         const total = run.noteResults.length;
-        const accuracy = matched.length
-            ? Math.round(matched.reduce((sum, result) => sum + result.accuracy, 0) / matched.length)
+        const accuracy = total
+            ? Math.round(run.noteResults.reduce((sum, result) => sum + result.accuracy, 0) / total)
             : 0;
         const avgCents = matched.length
             ? matched.reduce((sum, result) => sum + /** @type {number} */ (result.avgCents), 0) / matched.length
@@ -722,50 +728,6 @@
             };
         }));
         setStatus(`Done: ${matched.length}/${total} notes matched, ${accuracy}% average accuracy`);
-    }
-
-    /**
-     * Play along has no per-note windows, so each sample goes to its
-     * nearest target (within the note-identity band) and each target is
-     * graded with the one shared correctness definition.
-     * @param {ExerciseRun} run
-     * @param {{ midi: number }[]} samples
-     */
-    function showPlayAlongResults(run, samples) {
-        const identitySemitones = PitchScore.IDENTITY_CENTS / 100;
-        /** @type {Map<number, { midi: number }[]>} */
-        const samplesByTarget = new Map(run.targets.map(note => [note.midi, []]));
-        for (const sample of samples) {
-            let nearestMidi = run.targets[0].midi;
-            for (const note of run.targets) {
-                if (Math.abs(sample.midi - note.midi) < Math.abs(sample.midi - nearestMidi)) nearestMidi = note.midi;
-            }
-            if (Math.abs(sample.midi - nearestMidi) <= identitySemitones) {
-                /** @type {{ midi: number }[]} */ (samplesByTarget.get(nearestMidi)).push(sample);
-            }
-        }
-        const scored = run.targets.map(note => ({
-            note,
-            score: PitchScore.scoreWindow(samplesByTarget.get(note.midi) || [], note.midi)
-        }));
-        const sung = scored.filter(entry => entry.score.attempted);
-        const hit = scored.filter(entry => entry.score.verdict === 'good' || entry.score.verdict === 'ok').length;
-        const avgCents = sung.length ? sung.reduce((sum, entry) => sum + entry.score.avgCents, 0) / sung.length : null;
-        const accuracy = sung.length ? sung.reduce((sum, entry) => sum + entry.score.accuracy, 0) / sung.length : 0;
-        renderResultsSummary(accuracy, avgCents, hit, run.targets.length);
-        recordProgress(run, hit, run.targets.length, avgCents, accuracy, scored.map(({ note, score }) => ({
-            label: note.name,
-            midi: note.midi,
-            result: score.verdict,
-            avgCents: score.attempted ? score.avgCents : null,
-            biasCents: score.attempted ? score.biasCents : null
-        })));
-        renderNoteBreakdown('Per-note breakdown', scored.map(({ note, score }) => ({
-            name: note.name,
-            status: !score.attempted ? 'missed' : score.verdict === 'missed' ? 'poor' : score.verdict,
-            deviation: score.attempted ? `${Math.round(score.avgCents)} cents avg` : 'not detected'
-        })));
-        setStatus(`Done: ${Math.round(accuracy)}% accuracy`);
     }
 
     /**

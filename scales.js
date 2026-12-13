@@ -236,6 +236,7 @@ class ScalesController {
             targets: () => this.buildSingTargets(),
             contentDurationMs: () => this.singContentDurationMs(),
             playNote: (midi, durationSec) => this.audio.piano?.playMidi(midi, durationSec),
+            stopNotes: () => this.audio.piano?.stopAll(),
             onOpenChange: open => this.syncSingButton(open),
             progressTool: 'scales-sing',
             statsMode: () => 'scales'
@@ -265,10 +266,8 @@ class ScalesController {
     buildSingRails(expandRange) {
         const { min, max } = ScalesPatterns.getSectionRange(this.settings.sectionLength);
         // Rails must cover every planned note, not just the section
-        // range: chords movement stacks thirds and fifths up to a
-        // twelfth above the root, and exercises can leave the section
-        // too. Uncovered targets used to draw clipped at the top of the
-        // chart with no rails behind them.
+        // range: movement extras and exercises can leave the section.
+        // Chord tones remain useful context around the sung section note.
         let lower = min;
         let upper = max;
         const rootMidi = noteNameToMidi(this.settings.root, this.settings.octave);
@@ -291,19 +290,19 @@ class ScalesController {
     // Targets are the first pass (shifting and rising move later ones).
     buildSingTargets() {
         const { ms, gap } = this.getNoteDuration();
-        const stepMs = ms + gap;
-        return this.patternNotes(0).map((midi, index) => ({
-            midi,
-            startMs: index * stepMs,
-            endMs: index * stepMs + ms,
-            label: scaleMidiToNoteName(this.settings.root, this.settings.octave, this.settings.scaleType, midi),
-            active: true
+        const groups = this.settingsExercisePattern()
+            ? this.patternNotes(0).map(midi => ({ notes: [midi], sectionIndex: 0, isChord: false }))
+            : this.settingsPass().groups;
+        return ScalesPatterns.buildSingTimeline({
+            groups, noteLengthMs: ms, gapMs: gap,
+            groupGapMs: this.settings.ladder === 'off' ? 0 : this.settings.ladderGapMs
+        }).map(target => ({ ...target,
+            label: scaleMidiToNoteName(this.settings.root, this.settings.octave, this.settings.scaleType, target.midi)
         }));
     }
 
     singContentDurationMs() {
-        const { ms, gap } = this.getNoteDuration();
-        return this.patternNotes(0).length * (ms + gap);
+        return Math.max(0, ...this.buildSingTargets().map(target => target.endMs));
     }
 
     // JSON cannot store Infinity, so "repeat forever" round-trips as -1.
@@ -1059,7 +1058,7 @@ class ScalesController {
                     const groupMidi = groups[g].notes.map(midi => midi + transpose);
 
                     if (isChord) {
-                        this.showSounding(groupMidi);
+                        this.audio.showWhenAudible(playId, () => this.showSounding(groupMidi));
                         this.audio.playChord(groupMidi, duration.tone);
                         await this.audio.sleep(duration.ms + duration.gap);
                     } else {
@@ -1067,7 +1066,7 @@ class ScalesController {
                             if (!this.audio.isPlaybackValid(playId)) break;
 
                             const midi = groupMidi[i];
-                            this.showSounding([midi]);
+                            this.audio.showWhenAudible(playId, () => this.showSounding([midi]));
                             this.audio.playNote(midi, duration.tone);
                             await this.audio.sleep(duration.ms + duration.gap);
                         }
@@ -1098,6 +1097,9 @@ class ScalesController {
                         await this.audio.sleep(seamMs);
                     }
                 }
+            }
+            if (this.audio.isPlaybackValid(playId)) {
+                await this.audio.sleep(this.audio.audibleDelayMs() + Math.max(0, -this.getNoteDuration().gap));
             }
         } finally {
             if (this.audio.playbackId === playId) {
@@ -1141,7 +1143,7 @@ class ScalesController {
                     const midi = notes[i];
                     const duration = this.getNoteDuration();
 
-                    this.showSounding([midi]);
+                    this.audio.showWhenAudible(playId, () => this.showSounding([midi]));
                     this.audio.playNote(midi, duration.tone);
                     await this.audio.sleep(duration.ms + duration.gap);
                 }
@@ -1159,6 +1161,9 @@ class ScalesController {
                         await this.audio.sleep(300);
                     }
                 }
+            }
+            if (this.audio.isPlaybackValid(playId)) {
+                await this.audio.sleep(this.audio.audibleDelayMs() + Math.max(0, -this.getNoteDuration().gap));
             }
         } finally {
             if (this.audio.playbackId === playId) {

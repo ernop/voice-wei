@@ -6,7 +6,7 @@
 //-----------------------------------------------------------------------
 
 const AppVersion = Object.freeze({
-    current: '404'
+    current: '405'
 });
 
 window.AppVersion = AppVersion;

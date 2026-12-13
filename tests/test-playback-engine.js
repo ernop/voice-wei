@@ -91,14 +91,13 @@ const WAIT = { timeout: 10000, polling: 25 };
             && performance.now() >= window.__trace[idx].t + 250, changeIdx, WAIT);
         const afterChange = (await tab.evaluate(() => window.__trace)).slice(changeIdx + 1);
 
-        // Setting changes never start or restart playback: the running
-        // loop continues uninterrupted (no kill anywhere in the observed
-        // post-change span - normal playback never kills) and picks the
-        // new key up live on its next note.
+        // Changing key releases old-key voices before the continuing loop
+        // sounds its next note. A live reproject does not restart the phrase.
         const kills = afterChange.filter(e => e.type === 'kill');
         const newStarts = afterChange.filter(e => e.type === 'voice-start');
-        check(`phrases root+ mid-playback: no restart (${kills.length} kills after change), playback continues (${newStarts.length} voices)`,
-            kills.length === 0 && newStarts.length > 0);
+        check(`phrases root+ releases old-key voices before continuing (${kills.length} kills, ${newStarts.length} voices)`,
+            kills.length > 0 && newStarts.length > 0
+            && kills.every(kill => kill.t <= newStarts[0].t));
 
         const degreesAfter = await tab.evaluate(() =>
             Array.from(document.querySelectorAll('.phrase-degree-token')).map(el => el.textContent).join(' '));

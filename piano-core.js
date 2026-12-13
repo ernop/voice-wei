@@ -223,6 +223,10 @@ const PianoCore = (function () {
                 midis.forEach(midi => startVoice(midi, seconds, startAt, latency));
             },
             audibleLatencySeconds,
+            async whenSilent() {
+                const end = Math.max(performance.now(), ...Array.from(voices, voice => voice.endsAtMs));
+                await sleep(Math.max(0, end - performance.now()) + audibleLatencySeconds() * 1000);
+            },
             /**
              * @param {number[]} midis - Notes played simultaneously
              * @param {ToneDuration} duration
@@ -314,14 +318,14 @@ const PianoCore = (function () {
              * @param {number | string} duration - Tone time (seconds or notation like '2n')
              */
             playMidi(midi, duration) {
-                synth.triggerAttackRelease(midiToPitchString(midi), duration);
+                synth.triggerAttackRelease(midiToFreq(midi), duration);
                 const endsAtMs = performance.now() + Tone.Time(duration).toSeconds() * 1000;
                 sounding.endsAtMs = Math.max(sounding.endsAtMs, endsAtMs);
             },
             // Sustained note (drone); ends on stopAll().
             /** @param {number} midi */
             startMidi(midi) {
-                synth.triggerAttack(midiToPitchString(midi));
+                synth.triggerAttack(midiToFreq(midi));
                 sounding.endsAtMs = Infinity;
             },
             stopAll() {

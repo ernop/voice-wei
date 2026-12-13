@@ -15,7 +15,7 @@
 //      must sit within IDENTITY_CENTS of the target, AND a majority
 //      (STEADY_RATIO) of the samples must be within that band - so wobbling
 //      wildly around the target is not credited as holding it.
-//   3. ACCURACY - graded from the sustained pitch's distance from the target:
+//   3. ACCURACY - graded from the median absolute sample error:
 //      good <= GOOD_CENTS, ok <= OK_CENTS, otherwise it counts as missed
 //      (the note was reached but held too loosely to be a clean rep).
 //
@@ -106,9 +106,10 @@ const PitchScore = (function () {
 
         const sungMidi = median(voiced.map(s => s.midi));
         const biasCents = (sungMidi - targetMidi) * 100;
-        const avgCents = Math.abs(biasCents);
+        // Opposite errors must not cancel: alternating B and Db is not C.
+        const avgCents = median(voiced.map(s => Math.abs(s.midi - targetMidi) * 100));
         const onTarget = voiced.filter(s => Math.abs(s.midi - targetMidi) * 100 <= IDENTITY_CENTS);
-        const steady = onTarget.length / voiced.length >= STEADY_RATIO;
+        const steady = onTarget.length / voiced.length > STEADY_RATIO;
         const matched = steady && avgCents <= IDENTITY_CENTS;
         const verdict = matched ? verdictFor(avgCents) : 'missed';
         const accuracy = matched ? accuracyFor(avgCents) : 0;

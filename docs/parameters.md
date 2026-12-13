@@ -121,7 +121,8 @@ color. Algorithm modes still choose the interior melodic behavior in "free":
 climax; "balanced" is the original clustered random walk; "random" samples
 freely; "stepwise" emphasizes conjunct motion; "leapy" emphasizes disjunct
 motion with contrary-step compensation; "motif" repeats and varies a short
-contour cell. No generator emits the same note twice in a row - immediate
+contour cell. Random starts can use the entire selected degree range. Fixed melodic templates
+fit that range by transposition or degree-distance compression. No generator emits the same note twice in a row - immediate
 repetition reads as a stutter; repeats only come from deliberate anchors.
 
 The tonic anchors outrank lesson palettes at the phrase edges: with
@@ -303,7 +304,9 @@ display preference rather than part of the scale.
 
 ## Intervals (`intervals-settings`)
 
-The play loop reads settings when it generates each pattern.
+The play loop reads key, scale, and note length when it generates each pattern.
+That snapshot owns playback and the Sing panel until the next generated pattern;
+Repeat retains it. Stop and Next invalidate the old playback loop immediately.
 
 | Setting | Default | Behavior |
 |---------|---------|----------|
@@ -349,7 +352,7 @@ The scale finder's Use button sets rootNote and scaleType (octave kept).
 | adaptiveMode | true | next-round |
 | drivingMode | false | immediate (TTS feedback) |
 | autoAdvance | false | immediate |
-| rootRangeMid | 48 (C3, range-center stepper C2-C5) | next-round |
+| rootRangeMid | 60 (C4, range-center stepper C2-C5) | next-round; both notes fit the displayed two-octave range, shifted inside D2-D5 for Sing/Both |
 
 Drone test: note stepper (C3-C5) applies on Start.
 

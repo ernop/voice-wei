@@ -216,8 +216,9 @@ interface Window {
         };
         panel: any;
     };
-    intervalsDebug?: { panel: any; readonly ear: any };
+    intervalsDebug?: { panel: any; generate: () => any; readonly ear: any };
     traceDebug?: {
+        pianoReady: () => boolean;
         patternEntries: () => Array<{ interval: number; label: string }>;
         guideTargets: () => TargetSpan[];
         rails: () => ScaleDegreeNote[];

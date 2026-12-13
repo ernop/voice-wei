@@ -83,9 +83,14 @@ class EarTrainingController {
         /** @type {number} */
         this.singTolerance = 50; // cents
         /** @type {number} */
-        this.singGoodSamples = 0; // consecutive good pitch samples
+        this.singHeldMs = 0;
         /** @type {number} */
-        this.singRequiredSamples = 25; // ~1.5 seconds at 60fps
+        this.singRequiredMs = 1500;
+        this.singLastGoodAt = null;
+        this.playbackToken = 0;
+        this.questionToken = 0;
+        /** @type {'identify' | 'sing' | 'both'} */
+        this.questionMode = 'identify';
         /** @type {boolean} */
         this.singCompleted = false;
         /** @type {number | null} */
@@ -222,20 +227,22 @@ class EarTrainingController {
      * @param {number} semitones
      * @param {'ascending' | 'descending'} direction
      */
-    async playMelodicInterval(rootMidi, semitones, direction) {
+    async playMelodicInterval(rootMidi, semitones, direction, token = this.playbackToken) {
         await PianoCore.ensureStarted();
-        if (!this.piano) return;
+        if (!this.piano || token !== this.playbackToken) return;
         const targetMidi = direction === 'ascending' ? rootMidi + semitones : rootMidi - semitones;
         this.piano.playMidi(rootMidi, 0.8);
         await PianoCore.sleep(1000);
+        if (token !== this.playbackToken) return;
         this.piano.playMidi(targetMidi, 0.8);
     }
 
     /** @param {number} rootMidi @param {number} semitones */
-    async playHarmonicInterval(rootMidi, semitones) {
+    async playHarmonicInterval(rootMidi, semitones, token = this.playbackToken) {
         await PianoCore.ensureStarted();
         if (!this.piano) return;
-        this.piano.playMidiChord([rootMidi, rootMidi + semitones], '2n');
+        if (token !== this.playbackToken) return;
+        this.piano.playMidiChord([rootMidi, rootMidi + semitones], 0.8);
     }
 
     setStatus(message) {
@@ -375,7 +382,7 @@ class EarTrainingController {
         // In 'both' mode, we start with identify UI visible, sing hidden
         // The phase controls which is active during gameplay
         this.updateUIForPhase();
-
+        this.updateRangeDisplay();
         this.persistSettings();
     }
 
@@ -383,16 +390,17 @@ class EarTrainingController {
      * Update UI visibility based on current mode and phase
      */
     updateUIForPhase() {
+        const mode = this.phase === 'idle' ? this.mode : this.questionMode;
         const answerGrid = document.getElementById('answerGrid');
         const singTarget = document.getElementById('singTarget');
 
-        if (this.mode === 'identify') {
+        if (mode === 'identify') {
             if (answerGrid) answerGrid.style.display = 'grid';
             if (singTarget) singTarget.style.display = 'none';
-        } else if (this.mode === 'sing') {
+        } else if (mode === 'sing') {
             if (answerGrid) answerGrid.style.display = 'none';
             if (singTarget) singTarget.style.display = 'block';
-        } else if (this.mode === 'both') {
+        } else if (mode === 'both') {
             // In both mode, show based on current phase
             if (this.phase === 'identifying' || this.phase === 'idle') {
                 if (answerGrid) answerGrid.style.display = 'grid';
@@ -463,8 +471,9 @@ class EarTrainingController {
     updateRangeDisplay() {
         const minEl = document.getElementById('rangeMin');
         const maxEl = document.getElementById('rangeMax');
-        if (minEl) minEl.textContent = midiToNoteName(this.rootRangeMid - 12).full;
-        if (maxEl) maxEl.textContent = midiToNoteName(this.rootRangeMid + 12).full;
+        const { low, high } = this.questionRange();
+        if (minEl) minEl.textContent = midiToNoteName(low).full;
+        if (maxEl) maxEl.textContent = midiToNoteName(high).full;
     }
 
     /**
@@ -511,12 +520,24 @@ class EarTrainingController {
     }
 
     /**
-     * Select a random root note within range
-     * @returns {number}
+     * Both endpoints fit the displayed range; singing stays inside the detector band.
+     * @returns {{ low: number, high: number }}
      */
+    questionRange() {
+        const singing = this.mode !== 'identify';
+        const bottom = singing ? PitchDetectCore.VOICE_MIN_MIDI : 21;
+        const top = singing ? PitchDetectCore.VOICE_MAX_MIDI : 108;
+        const low = Math.max(bottom, Math.min(top - 24, this.rootRangeMid - 12));
+        return { low, high: low + 24 };
+    }
+
     selectRootMidi() {
-        const min = this.rootRangeMid - 12;
-        const max = this.rootRangeMid + 12;
+        const distance = INTERVAL_SEMITONES[this.currentInterval];
+        const offset = this.currentDirection === 'descending' ? -distance : distance;
+        const { low, high } = this.questionRange();
+        const min = Math.max(low, low - offset);
+        const max = Math.min(high, high - offset);
+        if (min > max) throw new Error('Interval does not fit the selected range');
         return min + Math.floor(Math.random() * (max - min + 1));
     }
 
@@ -542,9 +563,22 @@ class EarTrainingController {
         }
     }
 
-    async playNextInterval() {
+    cancelQuestion() {
+        this.questionToken++;
+        this.playbackToken++;
+        this.piano?.stopAll();
         this.clearFollowUp();
+        this.stopPitchDetection();
+        this.clearSingTimeout();
+        this.awaitingAnswer = false;
+        this.phase = 'idle';
+    }
+
+    async playNextInterval() {
+        this.cancelQuestion();
+        const question = this.questionToken;
         await MediaSessionCore.activate();
+        if (question !== this.questionToken) return;
 
         // Reset state
         this.awaitingAnswer = false;
@@ -552,12 +586,14 @@ class EarTrainingController {
         this.questionStartedAt = performance.now();
         this.phase = 'idle';
         this.singCompleted = false;
-        this.singGoodSamples = 0;
+        this.singHeldMs = 0;
+        this.singLastGoodAt = null;
         this.clearAnswerHighlights();
         this.stopPitchDetection();
         this.clearSingTimeout();
 
         // Select interval
+        this.questionMode = this.mode;
         this.currentInterval = this.selectInterval();
         this.currentDirection = this.getDirection();
         this.currentRootMidi = this.selectRootMidi();
@@ -573,6 +609,12 @@ class EarTrainingController {
         }
 
         // Play interval
+        if (this.questionMode === 'sing') {
+            this.phase = 'singing';
+            this.updateUIForPhase();
+            await this.startSingMode();
+            return;
+        }
         if (this.currentDirection === 'harmonic') {
             await this.playHarmonicInterval(this.currentRootMidi, semitones);
         } else {
@@ -583,36 +625,20 @@ class EarTrainingController {
             );
         }
 
-        // Show notes played (but not the interval name yet)
-        const note1 = midiToNoteName(this.currentRootMidi).full;
-        const note2dir = this.currentDirection === 'ascending' ? semitones : -semitones;
-        const note2 = midiToNoteName(this.currentRootMidi + (this.currentDirection === 'harmonic' ? semitones : note2dir)).full;
+        if (question !== this.questionToken) return;
+        // Pitch names reveal the answer; show the correctly spelled pair
+        // only after identification has been settled.
 
-        if (this.intervalNotes) {
-            if (this.currentDirection === 'harmonic') {
-                this.intervalNotes.textContent = `${note1} + ${note2}`;
-            } else {
-                this.intervalNotes.textContent = `${this.currentDirection === 'ascending' ? note1 : note2} → ${this.currentDirection === 'ascending' ? note2 : note1}`;
-            }
-        }
+        this.phase = 'identifying';
+        this.setStatus('What interval?');
+        this.awaitingAnswer = true;
+        this.updateUIForPhase();
+    }
 
-        // Start appropriate mode
-        if (this.mode === 'identify') {
-            this.phase = 'identifying';
-            this.setStatus('What interval?');
-            this.awaitingAnswer = true;
-            this.updateUIForPhase();
-        } else if (this.mode === 'sing') {
-            this.phase = 'singing';
-            this.updateUIForPhase();
-            this.startSingMode();
-        } else if (this.mode === 'both') {
-            // In both mode, start with identification
-            this.phase = 'identifying';
-            this.setStatus('What interval?');
-            this.awaitingAnswer = true;
-            this.updateUIForPhase();
-        }
+    showIntervalNotes() {
+        const names = spellIntervalNotes({ rootMidi: this.currentRootMidi, interval: this.currentInterval, direction: this.currentDirection });
+        if (this.intervalNotes) this.intervalNotes.textContent =
+            `${names.reference} ${this.currentDirection === 'harmonic' ? '+' : '→'} ${names.target}`;
     }
 
     async repeatCurrentInterval() {
@@ -621,11 +647,14 @@ class EarTrainingController {
             return;
         }
 
+        this.playbackToken++;
+        this.piano.stopAll();
         const semitones = INTERVAL_SEMITONES[this.currentInterval];
 
         // In sing phase, just replay the reference note
         if (this.phase === 'singing') {
-            this.playReferenceNote(this.currentRootMidi);
+            this.stopPitchDetection();
+            await this.startSingMode();
             return;
         }
 
@@ -650,6 +679,7 @@ class EarTrainingController {
             this.recordResult(this.currentInterval, false, 'skipped');
             this.reportQuestion(false);
             this.revealAnswer();
+            this.showIntervalNotes();
         }
         // Handle skip during sing phase
         if (this.phase === 'singing') {
@@ -666,8 +696,10 @@ class EarTrainingController {
     submitAnswer(answer) {
         if (!this.awaitingAnswer || this.answered || !this.currentInterval) return;
 
+        if (!INTERVAL_ORDER.includes(answer)) return;
         this.answered = true;
         this.awaitingAnswer = false;
+        this.showIntervalNotes();
         const correct = answer === this.currentInterval;
         // In Identify and Both mode the identification is the question's
         // statistics result; Both's sing phase is not part of it.
@@ -684,7 +716,7 @@ class EarTrainingController {
             this.recordResult(this.currentInterval, correct, answer);
 
             // In "both" mode, transition to sing phase after correct identification
-            if (this.mode === 'both') {
+            if (this.questionMode === 'both') {
                 this.scheduleFollowUp(() => {
                     this.phase = 'singing';
                     this.updateUIForPhase();
@@ -708,7 +740,7 @@ class EarTrainingController {
             this.recordResult(this.currentInterval, correct, answer);
 
             // In "both" mode with wrong answer, still go to sing phase but it won't count as fully correct
-            if (this.mode === 'both') {
+            if (this.questionMode === 'both') {
                 this.scheduleFollowUp(() => {
                     this.phase = 'singing';
                     this.updateUIForPhase();
@@ -767,7 +799,7 @@ class EarTrainingController {
     reportQuestion(correct) {
         const durationSec = (performance.now() - this.questionStartedAt) / 1000;
         window.Telemetry?.record('ears.question', {
-            mode: this.mode,
+            mode: this.questionMode,
             interval: this.currentInterval || '',
             direction: this.currentDirection || '',
             correct,
@@ -775,7 +807,7 @@ class EarTrainingController {
         });
         try {
             if (window.FusekiStats) window.FusekiStats.game({
-                m: `ears-${this.mode}`,
+                m: `ears-${this.questionMode}`,
                 r: correct ? 'pass' : 'fail',
                 d: durationSec
             });
@@ -898,7 +930,8 @@ class EarTrainingController {
 
         // Reset sing state
         this.singCompleted = false;
-        this.singGoodSamples = 0;
+        this.singHeldMs = 0;
+        this.singLastGoodAt = null;
         this.clearSingTimeout();
 
         const semitones = INTERVAL_SEMITONES[this.currentInterval];
@@ -917,7 +950,7 @@ class EarTrainingController {
 
         const pitchTarget = document.getElementById('pitchTarget');
         if (pitchTarget) {
-            pitchTarget.textContent = `Target: ${midiToNoteName(this.targetMidi).full}`;
+            pitchTarget.textContent = `Target: ${spellIntervalNotes({ rootMidi: this.currentRootMidi, interval: this.currentInterval, direction: this.currentDirection }).target}`;
         }
 
         const pitchAccuracy = document.getElementById('pitchAccuracy');
@@ -931,8 +964,12 @@ class EarTrainingController {
         // Play reference note
         this.playReferenceNote(this.currentRootMidi);
 
-        // Start pitch detection
-        this.startPitchDetection();
+        // The reference must finish before the microphone can earn credit.
+        const token = this.playbackToken;
+        await this.piano.whenSilent();
+        if (token !== this.playbackToken) return;
+        await this.startPitchDetection();
+        if (token !== this.playbackToken) return;
 
         // Set timeout for sing mode
         this.singTimeoutId = setTimeout(() => {
@@ -945,7 +982,9 @@ class EarTrainingController {
     async startPitchDetection() {
         if (this.isPitchDetecting) return;
 
+        const token = this.playbackToken;
         const ok = await this.micCapture.start();
+        if (token !== this.playbackToken) return;
         if (!ok) {
             this.showFeedback('Microphone access required for sing mode', 'info');
             return;
@@ -980,7 +1019,7 @@ class EarTrainingController {
             if (this.drivingMode) this.speak('Sung correctly');
 
             // In sing-only mode, record as correct
-            if (this.mode === 'sing' && this.currentInterval) {
+            if (this.questionMode === 'sing' && this.currentInterval) {
                 this.recordResult(this.currentInterval, true, 'sung');
             }
             // In both mode the identification was already recorded
@@ -990,13 +1029,13 @@ class EarTrainingController {
             if (this.drivingMode) this.speak(msg);
 
             // In sing-only mode, record as incorrect
-            if (this.mode === 'sing' && this.currentInterval) {
+            if (this.questionMode === 'sing' && this.currentInterval) {
                 this.recordResult(this.currentInterval, false, reason || 'failed');
             }
         }
-        if (this.mode === 'sing') this.reportQuestion(success);
+        if (this.questionMode === 'sing') this.reportQuestion(success);
         window.Telemetry?.record('ears.sing.complete', {
-            mode: this.mode,
+            mode: this.questionMode,
             interval: this.currentInterval || '',
             success,
             reason: reason || (success ? 'matched' : 'failed')
@@ -1006,6 +1045,19 @@ class EarTrainingController {
         if (this.autoAdvance) {
             this.scheduleFollowUp(() => this.playNextInterval(), success ? 1500 : 2500);
         }
+    }
+
+    /** @param {boolean} good @param {number} nowMs */
+    updateSingHold(good, nowMs) {
+        if (!good || (this.singLastGoodAt !== null && nowMs - this.singLastGoodAt > 250)) {
+            this.singHeldMs = 0;
+            this.singLastGoodAt = null;
+        }
+        if (good) {
+            if (this.singLastGoodAt !== null) this.singHeldMs += nowMs - this.singLastGoodAt;
+            this.singLastGoodAt = nowMs;
+        }
+        return this.singHeldMs >= this.singRequiredMs;
     }
 
     detectPitchLoop() {
@@ -1029,7 +1081,7 @@ class EarTrainingController {
                 if (pitchAccuracy) {
                     if (isGood) {
                         // Show progress toward success
-                        const progress = Math.min(100, Math.round(100 * this.singGoodSamples / this.singRequiredSamples));
+                        const progress = Math.min(100, Math.round(100 * this.singHeldMs / this.singRequiredMs));
                         pitchAccuracy.textContent = progress < 100 ? `Good! Hold it... ${progress}%` : 'Perfect!';
                         pitchAccuracy.className = 'pitch-accuracy good';
                     } else if (Math.abs(cents) <= this.singTolerance * 2) {
@@ -1041,17 +1093,9 @@ class EarTrainingController {
                     }
                 }
 
-                // Track consecutive good samples for success detection
-                if (isGood) {
-                    this.singGoodSamples++;
-                    if (this.singGoodSamples >= this.singRequiredSamples) {
-                        this.completeSingMode(true);
-                        return;
-                    }
-                } else {
-                    // Reset if pitch goes off - require sustained correct pitch
-                    // Use a decay instead of hard reset for better UX
-                    this.singGoodSamples = Math.max(0, this.singGoodSamples - 2);
+                if (this.updateSingHold(isGood, performance.now())) {
+                    this.completeSingMode(true);
+                    return;
                 }
 
                 // Draw pitch meter
@@ -1060,8 +1104,7 @@ class EarTrainingController {
         } else {
             const pitchCurrent = document.getElementById('pitchCurrent');
             if (pitchCurrent) pitchCurrent.textContent = '--';
-            // Slowly decay good samples when no pitch detected
-            this.singGoodSamples = Math.max(0, this.singGoodSamples - 1);
+            this.updateSingHold(false, performance.now());
         }
 
         this.pitchAnimationId = requestAnimationFrame(() => this.detectPitchLoop());

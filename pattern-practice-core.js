@@ -358,8 +358,8 @@ const PatternPracticeCore = (function () {
     }
 
     /**
-     * Random starts stay in the first octave but must also fit the range
-     * bounds.
+     * Random starts draw from the selected range, including ranges wholly
+     * outside the home octave.
      * @param {{ startAtOne: boolean }} options
      * @param {number} dp
      * @param {number} minOffset
@@ -367,7 +367,7 @@ const PatternPracticeCore = (function () {
      */
     function initialPhraseOffset(options, dp, minOffset, maxOffset) {
         if (options.startAtOne) return 0;
-        return randomInt(Math.max(0, minOffset), Math.min(dp, maxOffset));
+        return randomInt(minOffset, maxOffset);
     }
 
     /**
@@ -699,7 +699,7 @@ const PatternPracticeCore = (function () {
         });
 
         while (offsets.length < length) {
-            const pattern = randomChoice(patterns);
+            const pattern = projectDegreePattern(randomChoice(patterns), options);
             for (const raw of pattern) {
                 if (offsets.length >= length) break;
                 const offset = clamp(raw, minOffset, maxOffset);
@@ -1129,10 +1129,28 @@ const PatternPracticeCore = (function () {
         return { pattern: false, degrees, motion: spec.motion, dp: effectiveDp };
     }
 
+    /** @param {number[]} pattern @param {{ scaleType: string, rangeLow: number, rangeHigh: number }} options */
+    function projectDegreePattern(pattern, options) {
+        const dp = degreesPerOctave(options.scaleType);
+        const { min, max } = rangeBounds(options, dp);
+        const low = Math.min(...pattern);
+        const high = Math.max(...pattern);
+        const shift = clamp(0, min - low, max - high);
+        return pattern.map(value => high - low <= max - min
+            ? value + shift
+            : min + Math.round((value - low) * (max - min) / (high - low)));
+    }
+
     /** @param {number[]} pattern @param {number} length */
-    function repeatPattern(pattern, length) {
+    function repeatPattern(pattern, length, options) {
+        const projected = projectDegreePattern(pattern, options);
         const out = [];
-        for (let i = 0; out.length < length; i++) out.push(pattern[i % pattern.length]);
+        for (let i = 0; out.length < length; i++) {
+            let next = projected[i % projected.length];
+            if (i === 0 && options.startAtOne) next = 0;
+            if (next === out[out.length - 1]) continue;
+            out.push(next);
+        }
         return out;
     }
 
@@ -1183,7 +1201,7 @@ const PatternPracticeCore = (function () {
                 [0, 2, 4, 3, 1],
                 [4, 3, 2, 1, 0],
                 [0, 3, 4, 2, 1]
-            ]), length), options);
+            ]), length, options), options);
         }
         const spec = paletteSpecFor('sight', options.phraseLesson);
         const effective = spec.scaleTypeOverride
@@ -1231,7 +1249,7 @@ const PatternPracticeCore = (function () {
                 [0, 1, 2, 3, 1, 2, 3, 4],
                 [0, 2, 4, 1, 3, 5],
                 [4, 3, 2, 1, 3, 2, 1, 0]
-            ]), length), options);
+            ]), length, options), options);
         }
         if (lesson === 'genre_blackbird_folk') {
             const length = requestedLength(options);
@@ -1239,7 +1257,7 @@ const PatternPracticeCore = (function () {
                 [0, 4, 1, 5, 2, 4, 1, 3],
                 [0, 2, 5, 4, 1, 3, 4, 2],
                 [2, 0, 4, 1, 5, 2, 4, 0]
-            ]), length), options);
+            ]), length, options), options);
         }
         if (lesson === 'genre_hello_pop') {
             const length = requestedLength(options);
@@ -1247,7 +1265,7 @@ const PatternPracticeCore = (function () {
                 [0, 1, 2, 3, 4, 2, 1, 0],
                 [4, 5, 2, 0, 2, 4, 5, 4],
                 [0, 2, 4, 5, 2, 0, 1, 2]
-            ]), length), options);
+            ]), length, options), options);
         }
         if (lesson === 'genre_simon_folk') {
             const length = requestedLength(options);
@@ -1255,7 +1273,7 @@ const PatternPracticeCore = (function () {
                 [0, 2, 4, 3, 1, 0, 2, 1],
                 [4, 3, 2, 0, 1, 2, 3, 1],
                 [0, 1, 3, 4, 3, 1, 2, 0]
-            ]), length), options);
+            ]), length, options), options);
         }
         if (lesson === 'genre_scarborough_modal') {
             const length = requestedLength(options);
@@ -1263,7 +1281,7 @@ const PatternPracticeCore = (function () {
                 [0, 1, 3, 4, 3, 1, 0, 1],
                 [3, 4, 5, 3, 1, 0, 1, 3],
                 [0, 3, 4, 3, 1, 0, 1, 0]
-            ]), length), options);
+            ]), length, options), options);
         }
         const spec = paletteSpecFor('genre', lesson);
         return generateAllowedDegreeLesson(options, spec.degrees, spec.motion);

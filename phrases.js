@@ -498,6 +498,7 @@
         targets: buildPhraseTestTargets,
         contentDurationMs: () => phraseTestDurationMs(),
         playNote: (midi, durationSec) => { phraseAudio.playGuideMidi(midi, durationSec); },
+        stopNotes: () => phraseAudio.stopAll(),
         onOpenChange: open => syncTestButton(open),
         progressTool: 'phrases-test',
         statsMode: () => 'phrases',
@@ -743,7 +744,7 @@
         if (reversed) plan.reverse();
         for (const note of plan) {
             if (token !== playToken) return;
-            playMidi(note.midi);
+            playMidi(PatternPracticeCore.scaleOffsetToMidi(rootMidi(), state.scaleType, note.offset));
             await sleep(state.noteLengthMs + effectiveGapMs());
         }
     }
@@ -1381,6 +1382,7 @@
         // playing (repeat mode), it keeps going and picks the new key or
         // timing up live - tone playback reads the take plan per note.
         if (REPROJECT_KEYS.has(key) || REPLAY_KEYS.has(key)) {
+            cancelCurrentSound();
             // Range endpoint labels name degrees of the current scale.
             if (key === 'scaleType') syncAdjusterControls();
             updatePhraseDisplay();

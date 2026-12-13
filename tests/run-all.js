@@ -49,6 +49,7 @@ const PARALLEL_SUITES = [
     'test-css-ownership.js',
     'test-display-rules.js',
     'test-scales-patterns.js',
+    'test-practice-music.js',
     'test-pitch-detect.js',
     'test-trace-session.js',
     'test-scale-finder.js',
