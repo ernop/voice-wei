@@ -37,7 +37,8 @@ const LlmKitCatalog = (function () {
         "fuseki_comments",
         "matthoom",
         "miic_manager",
-        "miic_describe"
+        "miic_describe",
+        "overseer_studio"
       ]
     },
     {
@@ -236,7 +237,8 @@ const LlmKitCatalog = (function () {
       "roles": [
         "movie_searcher",
         "matthoom",
-        "miic_manager"
+        "miic_manager",
+        "overseer_studio"
       ]
     },
     {
@@ -301,7 +303,8 @@ const LlmKitCatalog = (function () {
       "defaultEffort": "high",
       "roles": [
         "miic_manager",
-        "miic_describe"
+        "miic_describe",
+        "overseer_studio"
       ]
     },
     {
@@ -366,7 +369,8 @@ const LlmKitCatalog = (function () {
       "defaultEffort": "low",
       "roles": [
         "miic_manager",
-        "miic_describe"
+        "miic_describe",
+        "overseer_studio"
       ]
     },
     {
