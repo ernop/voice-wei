@@ -22,7 +22,9 @@ async function importModule(file, rewrite) {
     const report = createReporter('sheet model');
     const leadSheetUrl = `data:text/javascript;base64,${fs.readFileSync(path.join(ROOT, 'lead-sheet.js')).toString('base64')}`;
     const LeadSheet = await import(leadSheetUrl);
-    const M = await importModule('sheet-model.js', { "'./lead-sheet.js'": `'${leadSheetUrl}'` });
+    const harmonySource = fs.readFileSync(path.join(ROOT, 'harmony.js'), 'utf8').split("'./lead-sheet.js'").join(`'${leadSheetUrl}'`);
+    const harmonyUrl = `data:text/javascript;base64,${Buffer.from(harmonySource).toString('base64')}`;
+    const M = await importModule('sheet-model.js', { "'./lead-sheet.js'": `'${leadSheetUrl}'`, "'./harmony.js'": `'${harmonyUrl}'` });
     const example = LeadSheet.validateLeadSheet(JSON.parse(fs.readFileSync(path.join(ROOT, 'sheet-example.json'), 'utf8')));
     const fixture = LeadSheet.validateLeadSheet(JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'lead-sheet', 'lantern-road-l3.json'), 'utf8')));
 
@@ -174,19 +176,65 @@ async function importModule(file, rewrite) {
     const genuineOffGridResult = M.writableLevel(genuineOffGridCompound);
     report.check(`6/8 genuine 5-tick note crossing beat 2 still drops to L1 (${genuineOffGridResult.problem})`,
         genuineOffGridResult.level === 'L1' && /5\/24 of a beat/.test(genuineOffGridResult.problem || ''));
-    const meterChecks = [
-        { meter: { numerator: 6, denominator: 16 }, want: '3/16' },
-        { meter: { numerator: 9, denominator: 16 }, want: '3/16' },
-        { meter: { numerator: 6, denominator: 8 }, want: '3/8' },
-        { meter: { numerator: 4, denominator: 4 }, want: '1/4' },
-        { meter: { numerator: 2, denominator: 2 }, want: '1/2' },
-        { meter: { numerator: 3, denominator: 8 }, want: '1/8' }
+    // Codex Audit #103: counting beats (`beatTicks`) and engraving beam groups
+    // (`beamGroupTicks` / `beamRuns`) are separate policies; beamRuns honors
+    // rests, spacers and pickup offsets from each token's true bar position.
+    const beamGroupChecks = [
+        { meter: { numerator: 3, denominator: 8 }, beat: 12, beam: 36 },
+        { meter: { numerator: 6, denominator: 8 }, beat: 36, beam: 36 },
+        { meter: { numerator: 9, denominator: 8 }, beat: 36, beam: 36 },
+        { meter: { numerator: 12, denominator: 8 }, beat: 36, beam: 36 },
+        { meter: { numerator: 3, denominator: 16 }, beat: 6, beam: 18 },
+        { meter: { numerator: 6, denominator: 16 }, beat: 18, beam: 18 },
+        { meter: { numerator: 2, denominator: 8 }, beat: 12, beam: 24 },
+        { meter: { numerator: 4, denominator: 8 }, beat: 12, beam: 24 },
+        { meter: { numerator: 4, denominator: 4 }, beat: 24, beam: 24 },
+        { meter: { numerator: 2, denominator: 2 }, beat: 48, beam: 48 }
     ];
-    report.check('beatFraction matches beatTicks/96 across simple and compound meters',
-        meterChecks.every(({ meter, want }) => {
-            const frac = M.beatFraction(meter);
-            return `${frac.numerator}/${frac.denominator}` === want && (frac.numerator * 96) / frac.denominator === M.beatTicks(meter);
-        }));
+    report.check('beamGroupTicks separates engraving groups from beatTicks (3/8 beams by 3/8 while counting by 1/8)',
+        beamGroupChecks.every(({ meter, beat, beam }) => M.beatTicks(meter) === beat && M.beamGroupTicks(meter) === beam));
+    const runSignature = (/** @type {any} */ bar, /** @type {any[]} */ tokens) =>
+        M.beamRuns(bar, tokens).map((/** @type {number[]} */ run) => run.join(',')).join(' | ');
+    const threeEightTimeline = oneBar(3, 8);
+    const threeEightTokens = M.notateLine([0, 12, 24].map((startTick, i) => ({ id: `t${i}`, startTick, durationTicks: 12, midis: [60 + i] })),
+        threeEightTimeline, 'rest', 'melody').get(1) || [];
+    report.check(`3/8 three eighths beam together as one 3-note group (${runSignature(threeEightTimeline[0], threeEightTokens)})`,
+        runSignature(threeEightTimeline[0], threeEightTokens) === '0,1,2');
+    const sixEightTimeline = oneBar(6, 8);
+    const restThenFive = M.notateLine([12, 24, 36, 48, 60].map((startTick, i) => ({ id: `r${i}`, startTick, durationTicks: 12, midis: [60 + i] })),
+        sixEightTimeline, 'rest', 'melody').get(1) || [];
+    report.check(`6/8 eighth rest + five eighths beam 2+3, not 3+2 (${runSignature(sixEightTimeline[0], restThenFive)})`,
+        runSignature(sixEightTimeline[0], restThenFive) === '1,2 | 3,4,5');
+    const sixEightPickupTimeline = M.barTimeline({
+        ...fixture, pickupTicks: 48,
+        bars: [{ number: 0, startSeconds: null, endSeconds: null }, { number: 1, startSeconds: null, endSeconds: null }],
+        meters: [{ bar: 0, numerator: 6, denominator: 8 }], keys: [{ bar: 0, root: 0, type: 'major' }]
+    });
+    const pickupFour = M.notateLine([0, 12, 24, 36].map((startTick, i) => ({ id: `p${i}`, startTick, durationTicks: 12, midis: [60 + i] })),
+        sixEightPickupTimeline, 'rest', 'melody').get(0) || [];
+    report.check(`6/8 four-eighth pickup beams 1+3, not 3+1 (${runSignature(sixEightPickupTimeline[0], pickupFour)})`,
+        runSignature(sixEightPickupTimeline[0], pickupFour) === '1,2,3');
+    const commonPickupTimeline = M.barTimeline({
+        ...fixture, pickupTicks: 36,
+        bars: [{ number: 0, startSeconds: null, endSeconds: null }, { number: 1, startSeconds: null, endSeconds: null }],
+        meters: [{ bar: 0, numerator: 4, denominator: 4 }], keys: [{ bar: 0, root: 0, type: 'major' }]
+    });
+    const pickupThreeCommon = M.notateLine([0, 12, 24].map((startTick, i) => ({ id: `c${i}`, startTick, durationTicks: 12, midis: [60 + i] })),
+        commonPickupTimeline, 'rest', 'melody').get(0) || [];
+    report.check(`4/4 three-eighth pickup beams 1+2 on beats 3-and, 4, 4-and (${runSignature(commonPickupTimeline[0], pickupThreeCommon)})`,
+        runSignature(commonPickupTimeline[0], pickupThreeCommon) === '1,2');
+    const commonTimeline = oneBar(4, 4);
+    const restThenThreeCommon = M.notateLine([12, 24, 36].map((startTick, i) => ({ id: `m${i}`, startTick, durationTicks: 12, midis: [60 + i] })),
+        commonTimeline, 'rest', 'melody').get(1) || [];
+    report.check(`4/4 eighth rest + three eighths beam 1+2 (${runSignature(commonTimeline[0], restThenThreeCommon)})`,
+        runSignature(commonTimeline[0], restThenThreeCommon) === '2,3');
+    const sixSixteenTimeline = oneBar(6, 16);
+    const sixSixteenSix = M.notateLine([0, 6, 12, 18, 24, 30].map((startTick, i) => ({ id: `s${i}`, startTick, durationTicks: 6, midis: [60 + i] })),
+        sixSixteenTimeline, 'rest', 'melody').get(1) || [];
+    report.check(`6/16 six sixteenths beam 3+3 (${runSignature(sixSixteenTimeline[0], sixSixteenSix)})`,
+        runSignature(sixSixteenTimeline[0], sixSixteenSix) === '0,1,2 | 3,4,5');
+    report.check(`6/16 (8,8,8,12) keeps the opening triplet beamed on its own (${runSignature(sixSixteenTimeline[0], sixSixteenTokens)})`,
+        runSignature(sixSixteenTimeline[0], sixSixteenTokens) === '0,1,2');
 
     let overlap = '';
     try {
@@ -269,14 +317,14 @@ async function importModule(file, rewrite) {
 
     //-------PLAYBACK-------
     const l2 = LeadSheet.reduceToLevel(example, 'L2');
-    const chordsOnly = M.playbackEvents(l2, exampleTimeline, { melody: false, piano: true });
+    const chordsOnly = M.playbackEvents(l2, exampleTimeline, { melody: false, harmony: [], piano: true });
     const bar7 = chordsOnly.filter(event => event.startTick >= 7 * 96 - 96 && event.startTick < 7 * 96);
     report.check('without a piano part, chords play and strike again at each barline they last across',
         chordsOnly.length > 0 && bar7.length === 1 && bar7[0].durationTicks === 96 && chordsOnly.every(event => event.part === 'piano'));
     report.check('chord voicings put the bass in 36-47 and the chord in 55-66 (D/F# = F#2 + D A F#)',
         JSON.stringify(M.chordVoicing({ bar: 1, tick: 0, root: 2, quality: 'major', bass: 6 })) === JSON.stringify([42, 57, 62, 66]));
     report.check('no-chord plays nothing', M.chordVoicing({ bar: 1, tick: 0, root: null, quality: 'no-chord', bass: null }) === null);
-    const l3Events = M.playbackEvents(example, exampleTimeline, { melody: true, piano: true });
+    const l3Events = M.playbackEvents(example, exampleTimeline, { melody: true, harmony: [], piano: true });
     report.check('with a piano part, the piano plays it (not chord blocks) alongside the melody',
         l3Events.filter(event => event.part === 'piano').length === example.accompaniment.length
         && l3Events.filter(event => event.part === 'melody').length === example.melody.length
@@ -346,6 +394,114 @@ async function importModule(file, rewrite) {
     report.check('two chords in one syllable both sit over it (Dsus4 then D on "and", "the")',
         lastLine.kind === 'lyrics' && lastLine.items[0].chords.map(placed => placed.chord.quality).join() === 'sus4'
         && lastLine.items[1].chords.map(placed => placed.chord.quality).join() === 'major');
+
+    // Audit #303 L1 section-layout regressions: Outro with sustained chord, consecutive
+    // instrumental sections (Bridge/Solo), and 2/4 interlude before a 4/4 Chorus.
+    const l1Sections = LeadSheet.validateLeadSheet({
+        ...example,
+        level: 'L1',
+        pickupTicks: 0,
+        meters: [{ bar: 1, numerator: 4, denominator: 4 }, { bar: 6, numerator: 2, denominator: 4 }, { bar: 7, numerator: 4, denominator: 4 }],
+        keys: example.keys.slice(0, 1),
+        tempos: example.tempos.slice(0, 1),
+        bars: Array.from({ length: 9 }, (_, i) => ({ number: i + 1, startSeconds: null, endSeconds: null })),
+        sections: [
+            { bar: 1, label: 'Verse' },
+            { bar: 2, label: 'Bridge' },
+            { bar: 4, label: 'Solo' },
+            { bar: 6, label: 'Interlude' },
+            { bar: 7, label: 'Chorus' },
+            { bar: 8, label: 'Outro' }
+        ],
+        chords: [
+            { bar: 1, tick: 0, root: 0, quality: 'major', bass: null },
+            { bar: 6, tick: 0, root: 7, quality: 'major', bass: null },
+            { bar: 7, tick: 0, root: 0, quality: 'major', bass: null }
+        ],
+        melody: [],
+        lyrics: [
+            { bar: 1, tick: 0, text: 'hello', hyphenToNext: false, lineEnd: true },
+            { bar: 7, tick: 0, text: 'chorus', hyphenToNext: false, lineEnd: true }
+        ],
+        accompaniment: []
+    });
+    const l1SecLines = M.sheetLines(l1Sections, M.barTimeline(l1Sections));
+    const l1Labels = l1SecLines.map(line => `${line.kind}:${line.section ?? ''}`).join(' ');
+    report.check(`L1 preserves Bridge, Solo, 2/4 Interlude, Chorus, and sustained Outro (${l1Labels})`,
+        l1SecLines.some(line => line.kind === 'chords' && line.section === 'Bridge')
+        && l1SecLines.some(line => line.kind === 'chords' && line.section === 'Solo')
+        && l1SecLines.some(line => line.kind === 'chords' && line.section === 'Interlude')
+        && l1SecLines.some(line => line.kind === 'lyrics' && line.section === 'Chorus')
+        && l1SecLines.some(line => line.kind === 'chords' && line.section === 'Outro'));
+
+    //-------HARMONY PRACTICE PART (decision 5)-------
+    const exampleL2 = LeadSheet.reduceToLevel(example, 'L2');
+    const wide = { lowMidi: 36, highMidi: 84 };
+    const melodyById = new Map(exampleL2.melody.map(note => [note.id, note]));
+    const melodyLow = Math.min(...exampleL2.melody.map(note => note.midi));
+    const melodyHigh = Math.max(...exampleL2.melody.map(note => note.midi));
+    for (const direction of /** @type {const} */ (['below', 'above'])) {
+        const part = M.practicePart(exampleL2, direction, wide);
+        const notes = part.ok ? part.notes : [];
+        const sides = notes.every(note => {
+            const sung = melodyById.get(note.melodyId);
+            return sung !== undefined && (direction === 'below' ? note.midi < sung.midi : note.midi > sung.midi);
+        });
+        const rhythm = notes.every(note => {
+            const sung = melodyById.get(note.melodyId);
+            return sung !== undefined && sung.bar === note.bar && sung.tick === note.tick && sung.durationTicks === note.durationTicks;
+        });
+        const window = direction === 'below'
+            ? notes.every(note => note.midi >= melodyLow - 12 && note.midi < melodyHigh)
+            : notes.every(note => note.midi > melodyLow && note.midi <= melodyHigh + 12);
+        report.check(`the ${direction} part sings on the melody's notes, on its side, within an octave of the melody (${notes.length} of ${exampleL2.melody.length} notes)`,
+            part.ok && notes.length > exampleL2.melody.length * 0.8 && sides && rhythm && window);
+    }
+    const singer = { lowMidi: 55, highMidi: 74 };
+    const ranged = M.practicePart(exampleL2, 'below', singer);
+    report.check('the part stays inside the singer\'s range',
+        ranged.ok && ranged.notes.every(note => note.midi >= singer.lowMidi && note.midi <= singer.highMidi));
+    const cramped = M.practicePart(exampleL2, 'below', { lowMidi: 60, highMidi: 66 });
+    report.check('a range with less than a fifth of room for the part gives no part, and says where the room was',
+        !cramped.ok && cramped.reason === 'no-room' && cramped.low === 60 && cramped.high === 66);
+    const fixtureL3 = LeadSheet.reduceToLevel(fixture, 'L3');
+    const fixturePart = M.practicePart(fixtureL3, 'below', wide);
+    report.check('a part is written over a pickup and a note tied across a barline (the L3 fixture)',
+        fixturePart.ok && fixturePart.notes.length === fixtureL3.melody.length);
+    let l1Part = '';
+    try { M.practicePart(LeadSheet.reduceToLevel(example, 'L1'), 'below', wide); } catch (error) { l1Part = String(error); }
+    report.check('an L1 sheet (no melody) is refused loudly, never given an empty part', /no melody/.test(l1Part));
+    const partNotes = M.practicePart(exampleL2, 'below', wide);
+    const withHarmony = M.playbackEvents(exampleL2, exampleTimeline, { melody: true, harmony: partNotes.ok ? partNotes.notes : [], piano: false });
+    const harmonyEvents = withHarmony.filter(event => event.part === 'harmony');
+    report.check('the harmony part plays its notes at their ticks, in start order with the melody',
+        partNotes.ok && harmonyEvents.length === partNotes.notes.length
+        && harmonyEvents.every((event, index) => event.midis[0] === partNotes.notes[index].midi
+            && event.startTick === M.absoluteTick(exampleTimeline, partNotes.notes[index]))
+        && withHarmony.every((event, index) => index === 0 || withHarmony[index - 1].startTick <= event.startTick));
+    report.check('no harmony notes, no harmony events',
+        M.playbackEvents(exampleL2, exampleTimeline, { melody: true, harmony: [], piano: true }).every(event => event.part !== 'harmony'));
+
+    //-------RECORDING CLOCK (decision 6)-------
+    // The fixture's bars: pickup 0.5-1 s, then 2 s bars from 1 s; ticks 24 + 96 per bar.
+    const clock = M.recordingClock(fixture);
+    report.check('a sheet without a YouTube source has no recording to follow', M.recordingClock(example) === null);
+    report.check('the clock names the video and the first and last bar seconds',
+        clock !== null && clock.videoId === 'abcdefghijk' && clock.startSeconds === 0.5 && clock.endSeconds === 9);
+    if (clock) {
+        report.check('seconds map to ticks linearly inside each bar, from the pickup on',
+            clock.tickAtSeconds(0.5) === 0 && clock.tickAtSeconds(0.75) === 12 && clock.tickAtSeconds(1) === 24
+            && clock.tickAtSeconds(2) === 72 && clock.tickAtSeconds(3) === 120);
+        report.check('before the first bar the clock reads the first tick; after the last, the end',
+            clock.tickAtSeconds(0) === 0 && clock.tickAtSeconds(60) === 24 + 4 * 96);
+        report.check('ticks map back to the same seconds (a click on the score seeks the recording there)',
+            [0, 12, 24, 72, 120, 24 + 4 * 96].every(tick => Math.abs(clock.tickAtSeconds(clock.secondsAtTick(tick)) - tick) < 1e-9));
+        const gapped = JSON.parse(JSON.stringify(fixture));
+        gapped.bars[2].startSeconds = 3.5;
+        const gapClock = M.recordingClock(LeadSheet.validateLeadSheet(gapped));
+        report.check('in a gap between two bars the clock waits at the next bar\'s first tick',
+            gapClock !== null && gapClock.tickAtSeconds(3.2) === 120 && gapClock.tickAtSeconds(3.5) === 120 && gapClock.tickAtSeconds(4.25) === 168);
+    }
 
     //-------SYSTEMS-------
     const packed = M.packSystems([{ number: 1, minWidth: 300 }, { number: 2, minWidth: 300 }, { number: 3, minWidth: 900 }, { number: 4, minWidth: 100 }], 800, 100);

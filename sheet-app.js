@@ -3,9 +3,10 @@
 // SHEET PAGE
 // Opens one lead sheet (lead-sheet.js format) and lets the singer read,
 // hear and sing it: level L1/L2/L3 switching, transposition (fit to the
-// singer's range), piano playback of melody and chords/accompaniment,
-// a live sung-pitch trace on the vocal staff, a large group view and a
-// clean print. Drawing lives in sheet-view.js, musical derivations in
+// singer's range), piano playback of melody, harmony part and
+// chords/accompaniment, a two-part harmony practice staff, following the
+// YouTube recording a sheet was made from, a live sung-pitch trace on the
+// vocal staff, a large group view and a clean print. Drawing lives in sheet-view.js, musical derivations in
 // sheet-model.js; this file owns state, controls, the transport and the
 // microphone. docs/tools.md, "Sheet"; docs/architecture.md, "The
 // lead-sheet document".
@@ -14,7 +15,7 @@
 import { LEVELS, isLeadSheetError, reduceToLevel, validateLeadSheet } from './lead-sheet.js';
 import {
     barTimeline, fitTransposition, playbackEvents, tempoMap, timelineEndTick, transpositionFits, transposeSheet, barAtTick,
-    absoluteTick, resumeIndex, writableLevel, NO_TRANSPOSITION
+    absoluteTick, resumeIndex, writableLevel, practicePart, recordingClock, NO_TRANSPOSITION
 } from './sheet-model.js';
 import { createSheetView } from './sheet-view.js';
 
@@ -22,8 +23,26 @@ import { createSheetView } from './sheet-view.js';
 /** @typedef {'L1' | 'L2' | 'L3'} Level */
 /** @typedef {'example' | 'file' | 'stored' | 'overlay'} SheetOrigin */
 /** @typedef {{ ok: true } | { ok: false, message: string }} OpenResult */
+/** @typedef {{ ok: true, commit: () => void } | { ok: false, message: string }} PreparedView */
 /** @typedef {import('./sheet-model.js').Transposition} Transposition */
 /** @typedef {{ sheet: unknown, transposition: Transposition, name: string }} StoredSheet */
+/** @typedef {import('./sheet-model.js').HarmonyDirection} HarmonyDirection */
+/** @typedef {import('./sheet-model.js').PracticePart} PracticePart */
+/** @typedef {import('./sheet-model.js').TimelineBar} TimelineBar */
+/** @typedef {'piano' | 'recording'} PlaySource */
+/**
+ * The choices that decide what is drawn for an open document.
+ * @typedef {{ level: Level, source: PlaySource, harmony: HarmonyDirection, rangeLow: number, rangeHigh: number }} DisplayChoices
+ */
+/**
+ * Everything drawn for the open document: the sheet as shown (transposed,
+ * at the level shown), its timeline and the harmony practice part.
+ * Derived together so they never disagree, drawn offscreen first, and
+ * made current only when the drawing succeeds.
+ * @typedef {{ shown: LeadSheet, timeline: TimelineBar[], harmonyPart: PracticePart | null }} Display
+ */
+
+const HARMONY_DIRECTIONS = Object.freeze(/** @type {HarmonyDirection[]} */ (['off', 'below', 'above']));
 
 const STORAGE_KEY = StorageKeys.SHEET_SETTINGS;
 const SPEED_VALUES = Object.freeze([50, 60, 70, 80, 90, 100, 110, 120, 130, 150]);
@@ -48,7 +67,10 @@ const state = {
     rangeLow: 45,
     rangeHigh: 65,
     speedPct: 100,
+    /** The practice part (decision 5, 2026-12-14): Below by default, as in Lyrics Overlay. */
+    harmony: /** @type {HarmonyDirection} */ ('below'),
     playMelody: true,
+    playHarmony: true,
     playPiano: true,
     countIn: true,
     sizePct: 100,
@@ -71,6 +93,23 @@ let pianoLoading = null;
 /** The sheet as shown: transposed, at the level shown. Rebuilt on every change. */
 /** @type {LeadSheet | null} */
 let shown = null;
+/**
+ * The practice part for the shown sheet: its notes, or why none could be
+ * written. Null when harmony is off or the level (L1) has no staves.
+ * @type {import('./sheet-model.js').PracticePart | null}
+ */
+let harmonyPart = null;
+
+/**
+ * What Play plays: Sheet's piano, or the recording the open sheet was made
+ * from (decision 6, 2026-12-14). Not saved: the YouTube player loads only
+ * when the recording is chosen, and opening a sheet returns to the piano.
+ * @type {PlaySource}
+ */
+let playSource = 'piano';
+/** The open sheet's YouTube recording mapped to its ticks, or null when it has none. */
+/** @type {import('./sheet-model.js').RecordingClock | null} */
+let clock = null;
 /** @type {import('./sheet-model.js').TimelineBar[]} */
 let timeline = [];
 
@@ -123,21 +162,30 @@ const view = createSheetView({
  * @param {Array<{ label: string, action: () => void }>} fixes
  */
 function showNotice(message, fixes) {
-    const notice = /** @type {HTMLElement} */ (getEl('sheetNotice'));
-    notice.textContent = '';
+    fillNote(/** @type {HTMLElement} */ (getEl('sheetNotice')), message, fixes);
+}
+
+/**
+ * A message with one-tap fixes, in the page notice or a control's own note.
+ * @param {HTMLElement} element
+ * @param {string} message
+ * @param {Array<{ label: string, action: () => void }>} fixes
+ */
+function fillNote(element, message, fixes) {
+    element.textContent = '';
     const text = document.createElement('span');
     text.className = 'sheet-notice-text';
     text.textContent = message;
-    notice.appendChild(text);
+    element.appendChild(text);
     for (const fix of fixes) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'vf-btn sheet-notice-fix';
         button.textContent = fix.label;
         button.addEventListener('click', fix.action);
-        notice.appendChild(button);
+        element.appendChild(button);
     }
-    notice.hidden = false;
+    element.hidden = false;
 }
 
 function clearNotice() {
@@ -181,23 +229,38 @@ function openSheet(raw, origin, name, transposition) {
     }
     const writable = writableLevel(sheet);
     const nextOpen = { sheet, transposition: { ...wanted }, origin, name, writable };
+    // A sheet always opens on the piano.
+    const next = deriveDisplay(nextOpen, displayChoices({ source: 'piano' }));
+    const prepared = prepareView(next, layoutWidth(), state.sizePct / 100, {
+        origin,
+        onShowL1: () => {
+            const previousLevel = state.level;
+            state.level = 'L1';
+            if (openSheet(sheet, origin, name, wanted).ok) {
+                saveSettings();
+            } else {
+                state.level = previousLevel;
+                syncControls();
+            }
+        }
+    });
+    if (!prepared.ok) return prepared;
     try {
         saveDocumentEntry(nextOpen);
     } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         return reportLoadError(origin, 'storage', `${name} could not be saved in browser storage (${detail}), so it was not opened. Free site storage or reload and try again.`);
     }
-    open = nextOpen;
     stopPlayback();
+    leaveRecording();
+    clock = recordingClock(sheet);
+    open = nextOpen;
     positionTick = 0;
     traceSamples = [];
     clearNotice();
+    showDisplay(next, prepared.commit);
+    syncControls();
     window.Telemetry?.record('sheet.load', { origin, level: sheet.level, drawable: writable.level, bars: sheet.bars.length, ...open.transposition });
-    const rendered = rebuild();
-    if (!rendered.ok) {
-        if (origin === 'overlay') window.Telemetry?.record('sheet.import.error', { code: 'render' });
-        return rendered;
-    }
     return { ok: true };
 }
 
@@ -274,12 +337,17 @@ function restoreStored() {
         return;
     }
     const entry = /** @type {StoredSheet} */ (stored);
-    openSheet(entry.sheet, 'stored', entry.name, entry.transposition);
+    if (!openSheet(entry.sheet, 'stored', entry.name, entry.transposition).ok && !open) {
+        renderEmpty();
+    }
 }
 
 function renderEmpty() {
     open = null;
     shown = null;
+    harmonyPart = null;
+    leaveRecording();
+    clock = null;
     const host = /** @type {HTMLElement} */ (getEl('sheetHost'));
     host.textContent = '';
     const empty = document.createElement('p');
@@ -321,8 +389,12 @@ let importWait = null;
  */
 function reportImportError(code, message) {
     console.warn(`Sheet import refused (${code}): ${message}`);
-    window.Telemetry?.record('sheet.import.error', { code });
-    showNotice(message, OPEN_FIXES());
+    try {
+        window.Telemetry?.record('sheet.import.error', { code });
+        showNotice(message, OPEN_FIXES());
+    } catch (err) {
+        console.error('Sheet import error display failed:', err);
+    }
 }
 
 /** Formats an untrusted value for a notice without invoking toString on objects. @param {unknown} value */
@@ -339,10 +411,14 @@ function describeValue(value) {
 function endImportWait() {
     if (importWait !== null) clearTimeout(importWait);
     importWait = null;
-    const url = new URL(window.location.href);
-    if (url.searchParams.has(IMPORT_PARAM)) {
-        url.searchParams.delete(IMPORT_PARAM);
-        history.replaceState(history.state, '', url);
+    try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has(IMPORT_PARAM)) {
+            url.searchParams.delete(IMPORT_PARAM);
+            history.replaceState(history.state, '', url);
+        }
+    } catch (err) {
+        console.warn('Sheet import URL cleanup failed:', err);
     }
 }
 
@@ -386,9 +462,11 @@ function receiveImport(event) {
         return;
     }
     const targetOrigin = event.origin;
-    endImportWait();
+    let answered = false;
     /** @param {OpenResult} result */
     const answer = result => {
+        if (answered) return;
+        answered = true;
         const source = event.source;
         if (!source || typeof source.postMessage !== 'function') return;
         if ('closed' in source && source.closed) return;
@@ -402,10 +480,11 @@ function receiveImport(event) {
         }
     };
     try {
+        endImportWait();
         if (data.protocol !== IMPORT_PROTOCOL || typeof data.name !== 'string' || !data.name.trim()) {
             const message = `Lyrics Overlay sent a message this page cannot read (protocol ${describeValue(data.protocol).slice(0, 12)}, expected ${IMPORT_PROTOCOL}, with a song name). Update Lyrics Overlay or voice-wei so both speak the same version, or save the sheet there and open the file here.`;
-            reportImportError('protocol', message);
             answer({ ok: false, message });
+            reportImportError('protocol', message);
             return;
         }
         const result = openSheet(data.sheet, 'overlay', data.name.trim().slice(0, MAX_IMPORT_NAME), null);
@@ -414,8 +493,8 @@ function receiveImport(event) {
         const detail = err instanceof Error ? err.message : String(err);
         const message = `Sheet import failed unexpectedly: ${detail}`;
         console.error('Sheet import failed:', err);
-        reportImportError('internal', message);
         answer({ ok: false, message });
+        reportImportError('internal', message);
     }
 }
 
@@ -423,11 +502,20 @@ function receiveImport(event) {
 // Derived sheet and drawing
 //-------------------------------------------------------------------
 
+/**
+ * Effective level for a document: the requested level, capped at the
+ * highest level notation can draw for that document.
+ * @param {{ writable: { level: Level } }} doc
+ * @param {Level} [wantedLevel]
+ */
+function effectiveLevel(doc, wantedLevel = state.level) {
+    const top = LEVELS.indexOf(doc.writable.level);
+    return /** @type {Level} */ (LEVELS[Math.min(LEVELS.indexOf(wantedLevel), top)]);
+}
+
 /** The level shown: the chosen one, or the highest the open sheet can draw when that is lower. */
 function shownLevel() {
-    if (!open) return state.level;
-    const top = LEVELS.indexOf(open.writable.level);
-    return /** @type {Level} */ (LEVELS[Math.min(LEVELS.indexOf(state.level), top)]);
+    return open ? effectiveLevel(open) : state.level;
 }
 
 function layoutWidth() {
@@ -436,42 +524,125 @@ function layoutWidth() {
 }
 
 /**
- * Recomputes the shown sheet and redraws. A change while playing
- * restarts the transport from the same tick so no old-settings note can
- * sound after the change (the playback law).
- * @returns {OpenResult}
+ * What a document looks like under a set of choices. Pure: nothing is
+ * shown until `showDisplay`.
+ * @param {{ sheet: LeadSheet, transposition: Transposition, writable: { level: Level } }} doc
+ * @param {DisplayChoices} choices
+ * @returns {Display}
  */
-function rebuild() {
-    if (!open) return { ok: true };
-    shown = reduceToLevel(transposeSheet(open.sheet, open.transposition), shownLevel());
-    timeline = barTimeline(shown);
-    const rendered = renderView(layoutWidth(), state.sizePct / 100);
-    if (playing) {
-        if (rendered.ok) restartTransport();
-        else pausePlayback();
-    }
-    syncControls();
-    return rendered;
+function deriveDisplay(doc, choices) {
+    const sheet = reduceToLevel(transposeSheet(doc.sheet, transpositionFor(doc, choices.source)), effectiveLevel(doc, choices.level));
+    return {
+        shown: sheet,
+        timeline: barTimeline(sheet),
+        // L1 has no staves, so no part.
+        harmonyPart: sheet.level !== 'L1' && choices.harmony !== 'off'
+            ? practicePart(sheet, choices.harmony, { lowMidi: choices.rangeLow, highMidi: choices.rangeHigh })
+            : null
+    };
 }
 
-/** @param {number} width @param {number} scale @returns {OpenResult} */
-function renderView(width, scale) {
-    if (!shown) return { ok: true };
+/**
+ * The current choices, with the ones about to change.
+ * @param {Partial<DisplayChoices>} [changes]
+ * @returns {DisplayChoices}
+ */
+function displayChoices(changes = {}) {
+    return { level: state.level, source: playSource, harmony: state.harmony, rangeLow: state.rangeLow, rangeHigh: state.rangeHigh, ...changes };
+}
+
+/** The display now shown. Only called with a sheet open. @returns {Display} */
+function currentDisplay() {
+    if (!shown) throw new Error('currentDisplay: no sheet is shown');
+    return { shown, timeline, harmonyPart };
+}
+
+/**
+ * The transposition drawn: the saved one, except while the recording
+ * plays the sheet, whose key it cannot change (decision 6): then the key
+ * is as written and only the melody octave carries over, when it fits on
+ * the piano (else the melody is as written too).
+ * @param {{ sheet: LeadSheet, transposition: Transposition }} doc
+ * @param {PlaySource} source
+ * @returns {Transposition}
+ */
+function transpositionFor(doc, source) {
+    if (source !== 'recording') return doc.transposition;
+    const asRecorded = { keySemitones: 0, melodyOctaves: doc.transposition.melodyOctaves };
+    return transpositionFits(doc.sheet, asRecorded) ? asRecorded : NO_TRANSPOSITION;
+}
+
+/** The transposition of the open sheet as drawn now. */
+function shownTransposition() {
+    return open ? transpositionFor(open, playSource) : NO_TRANSPOSITION;
+}
+
+/** The practice part's notes, when one is written for the shown sheet. */
+function drawnHarmony() {
+    return harmonyPart && 'notes' in harmonyPart ? harmonyPart.notes : null;
+}
+
+/** Why no practice part is drawn, when harmony is on at L2/L3 and none could be written. */
+function harmonyProblem() {
+    return harmonyPart && 'reason' in harmonyPart ? harmonyPart : null;
+}
+
+/**
+ * Renders a candidate display offscreen without touching the open sheet,
+ * storage, playback or visible display.
+ * @param {Display} display
+ * @param {number} width
+ * @param {number} scale
+ * @param {{ origin?: SheetOrigin, onShowL1?: () => void }} [options]
+ * @returns {PreparedView}
+ */
+function prepareView(display, width, scale, options = {}) {
+    const target = display.shown;
     try {
-        view.render(shown, { width, scale });
+        const part = display.harmonyPart;
+        const commit = view.prepare(target, { width, scale, harmony: part && 'notes' in part ? part.notes : null });
+        return { ok: true, commit };
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        const notice = `This sheet could not be drawn at ${shown.level}: ${message}`;
+        const notice = `This sheet could not be drawn at ${target.level}: ${message}`;
         console.error('Sheet render failed:', err);
-        window.Telemetry?.record('sheet.render.error', { level: shown.level });
+        window.Telemetry?.record('sheet.render.error', { level: target.level });
+        if (options.origin === 'overlay') window.Telemetry?.record('sheet.import.error', { code: 'render' });
+        const showL1 = options.onShowL1 || (() => setLevel('L1'));
         showNotice(notice, [
-            ...(shown.level !== 'L1' ? [{ label: 'Show L1 (chords and words)', action: () => setLevel('L1') }] : []),
+            ...(target.level !== 'L1' ? [{ label: 'Show L1 (chords and words)', action: showL1 }] : []),
             ...OPEN_FIXES()
         ]);
         return { ok: false, message: notice };
     }
+}
+
+/**
+ * Makes a prepared display the one shown, with the trace and cursor on it.
+ * @param {Display} display
+ * @param {() => void} commit
+ */
+function showDisplay(display, commit) {
+    shown = display.shown;
+    timeline = display.timeline;
+    harmonyPart = display.harmonyPart;
+    commit();
     view.setTrace(traceSamples);
     view.setPosition(playing || positionTick > 0 ? positionTick : null, { follow: false });
+}
+
+/** A redraw while playing: the piano reschedules from the same tick; the recording plays on. */
+function replayAfterRedraw() {
+    if (playing && playSource === 'piano') restartTransport();
+}
+
+/** The same display at another width or scale. @param {number} width @param {number} scale @returns {OpenResult} */
+function renderView(width, scale) {
+    if (!shown) return { ok: true };
+    const display = currentDisplay();
+    const prepared = prepareView(display, width, scale);
+    if (!prepared.ok) return prepared;
+    showDisplay(display, prepared.commit);
     return { ok: true };
 }
 
@@ -507,6 +678,10 @@ async function togglePlay() {
         pausePlayback();
         return;
     }
+    if (playSource === 'recording') {
+        await playRecording();
+        return;
+    }
     const request = ++startRequest;
     starting = true;
     syncTransportButtons();
@@ -520,8 +695,9 @@ async function togglePlay() {
     if (positionTick === 0) traceSamples = [];
     startTransport(state.countIn);
     window.Telemetry?.record('sheet.play.start', {
-        level: shown.level, speedPct: state.speedPct, ...(open ? open.transposition : NO_TRANSPOSITION),
-        melody: state.playMelody, piano: state.playPiano, countIn: state.countIn, listening: traceSession.listening
+        source: 'piano', level: shown.level, speedPct: state.speedPct, ...shownTransposition(),
+        melody: state.playMelody, harmony: drawnHarmony() ? state.harmony : 'off', playHarmony: state.playHarmony,
+        piano: state.playPiano, countIn: state.countIn, listening: traceSession.listening
     });
 }
 
@@ -529,7 +705,11 @@ async function togglePlay() {
 function startTransport(withCountIn) {
     if (!shown) return;
     tempo = tempoMap(shown, timeline, state.speedPct / 100);
-    events = playbackEvents(shown, timeline, { melody: state.playMelody, piano: state.playPiano });
+    events = playbackEvents(shown, timeline, {
+        melody: state.playMelody,
+        harmony: state.playHarmony ? drawnHarmony() || [] : [],
+        piano: state.playPiano
+    });
     const startSeconds = tempo.tickToSeconds(positionTick);
     countInClicks = [];
     if (withCountIn) {
@@ -552,6 +732,8 @@ function startTransport(withCountIn) {
 
 /** Same position, new settings: kill what sounds, schedule afresh. */
 function restartTransport() {
+    // Every control that changes what the piano plays is off while the recording plays.
+    if (playSource !== 'piano') throw new Error('restartTransport: the piano is not what plays');
     if (piano) piano.stopAll();
     startTransport(false);
 }
@@ -566,6 +748,7 @@ function pausePlayback() {
     cancelPendingStart();
     playing = false;
     if (piano) piano.stopAll();
+    pauseRecording();
     if (animationId !== null) cancelAnimationFrame(animationId);
     animationId = null;
     syncTransportButtons();
@@ -580,6 +763,8 @@ function stopPlayback() {
     if (animationId !== null) cancelAnimationFrame(animationId);
     animationId = null;
     positionTick = 0;
+    pauseRecording();
+    seekRecording(0);
     syncTransportButtons();
     if (shown) view.setPosition(null, { follow: false });
     if (wasPlaying) window.Telemetry?.record('sheet.play.stop', { traceSamples: traceSamples.length });
@@ -589,13 +774,20 @@ function stopPlayback() {
 function seek(tick) {
     if (!shown) return;
     positionTick = Math.max(0, Math.min(tick, timelineEndTick(timeline)));
-    if (playing) restartTransport();
+    if (playSource === 'recording') {
+        seekRecording(positionTick);
+        view.setPosition(positionTick, { follow: false });
+    } else if (playing) restartTransport();
     else view.setPosition(positionTick, { follow: false });
     syncReadout();
 }
 
 function frameLoop() {
     animationId = null;
+    if (playSource === 'recording') {
+        recordingFrame();
+        return;
+    }
     if (!playing || !tempo || !piano) return;
     const now = performance.now();
     clockSeconds += (now - lastFrameWall) / 1000;
@@ -638,6 +830,225 @@ function frameLoop() {
 }
 
 //-------------------------------------------------------------------
+// Following the recording (decision 6, 2026-12-14)
+//-------------------------------------------------------------------
+
+/** The recording player's size; CSS scales it to its box. */
+const RECORDING_WIDTH = 240;
+const RECORDING_HEIGHT = 135;
+/**
+ * The API reports the playing time a few times a second; between reports
+ * the clock runs on, but never further than this past the last report.
+ */
+const MEDIA_EXTRAPOLATE_MAX_S = 0.5;
+
+/**
+ * The YouTube player, made the first time the recording is chosen and kept
+ * (hidden) when the piano is chosen again.
+ * @type {{ player: YT.Player, videoId: string, ready: Promise<YT.Player>, isReady: boolean } | null}
+ */
+let recorder = null;
+/** The last playing time the player reported, and when. */
+let media = { seconds: 0, wall: 0 };
+/** True only while the player is actually advancing (not buffering). */
+let mediaRunning = false;
+/** The recording is inside the sheet's bars (not its intro or outro): sung samples belong to a tick. */
+let recordingInBars = false;
+
+/**
+ * Plays the recording instead of the piano, or the piano again. Whatever
+ * sounds stops first (the playback law), the play position carries over,
+ * and the sheet redraws in the key the recording is in.
+ * @param {PlaySource} source
+ */
+function setSource(source) {
+    if (source === playSource || !open) return;
+    if (source === 'recording' && !clock) throw new Error('setSource: the open sheet has no recording');
+    const next = deriveDisplay(open, displayChoices({ source }));
+    const prepared = prepareView(next, layoutWidth(), state.sizePct / 100);
+    if (!prepared.ok) return;
+    pausePlayback();
+    playSource = source;
+    showDisplay(next, prepared.commit);
+    syncControls();
+    window.Telemetry?.record('sheet.source', { source });
+    if (source === 'recording') {
+        void openRecorder().then(() => seekRecording(positionTick), reportRecordingLoadError);
+    }
+}
+
+/** Back to the piano without a redraw (a sheet is opening or closing). */
+function leaveRecording() {
+    pauseRecording();
+    playSource = 'piano';
+    mediaRunning = false;
+    recordingInBars = false;
+}
+
+/**
+ * The player for the open sheet's video, created or switched to it.
+ * Rejects when the YouTube API cannot load.
+ */
+async function openRecorder() {
+    if (!clock) throw new Error('openRecorder: the open sheet has no recording');
+    const videoId = clock.videoId;
+    if (recorder) {
+        const player = await recorder.ready;
+        if (recorder.videoId !== videoId) {
+            recorder.videoId = videoId;
+            player.cueVideoById(videoId);
+        }
+        return player;
+    }
+    const api = await YouTubeIframeApi.load();
+    /** @type {(player: YT.Player) => void} */
+    let markReady = () => {};
+    const ready = /** @type {Promise<YT.Player>} */ (new Promise(resolve => { markReady = resolve; }));
+    const player = new api.Player('recordingMount', {
+        width: String(RECORDING_WIDTH),
+        height: String(RECORDING_HEIGHT),
+        videoId,
+        playerVars: { playsinline: 1, rel: 0, origin: window.location.origin },
+        events: {
+            onReady: () => {
+                player.setVolume(AudioVolume.MEDIA_PERCENT);
+                if (recorder) recorder.isReady = true;
+                markReady(player);
+            },
+            onStateChange: event => recordingStateChanged(event.data),
+            onError: event => reportRecordingError(Number(event.data))
+        }
+    });
+    recorder = { player, videoId, ready, isReady: false };
+    return ready;
+}
+
+/** @param {number} state a YT.PlayerState */
+function recordingStateChanged(state) {
+    if (playSource !== 'recording') return;
+    const advancing = state === YT.PlayerState.PLAYING;
+    const holding = state === YT.PlayerState.BUFFERING;
+    if (advancing && recorder) media = { seconds: recorder.player.getCurrentTime(), wall: performance.now() };
+    mediaRunning = advancing;
+    const wasPlaying = playing;
+    // Played or paused from the player's own controls too: the sheet follows.
+    playing = advancing || (holding && playing);
+    if (playing && !wasPlaying) {
+        lastFrameWall = performance.now();
+        if (animationId === null) animationId = requestAnimationFrame(frameLoop);
+    } else if (!playing && wasPlaying) {
+        if (animationId !== null) cancelAnimationFrame(animationId);
+        animationId = null;
+        view.setPosition(positionTick, { follow: false });
+    }
+    syncTransportButtons();
+}
+
+async function playRecording() {
+    if (!clock || !shown) return;
+    const request = ++startRequest;
+    starting = true;
+    syncTransportButtons();
+    /** @type {YT.Player} */
+    let player;
+    try {
+        player = await openRecorder();
+    } catch (err) {
+        if (request !== startRequest) return;
+        starting = false;
+        syncTransportButtons();
+        reportRecordingLoadError(err);
+        return;
+    }
+    if (request !== startRequest) return;
+    starting = false;
+    syncTransportButtons();
+    if (positionTick >= timelineEndTick(timeline)) {
+        positionTick = 0;
+        seekRecording(0);
+    }
+    if (positionTick === 0) traceSamples = [];
+    player.playVideo();
+    window.Telemetry?.record('sheet.play.start', {
+        source: 'recording', level: shown.level, ...shownTransposition(),
+        harmony: drawnHarmony() ? state.harmony : 'off', listening: traceSession.listening
+    });
+}
+
+function pauseRecording() {
+    mediaRunning = false;
+    if (recorder && recorder.isReady) recorder.player.pauseVideo();
+}
+
+/** Moves the recording to a tick of the sheet (once the player exists). @param {number} tick */
+function seekRecording(tick) {
+    if (!recorder || !clock || playSource !== 'recording') return;
+    const seconds = clock.secondsAtTick(tick);
+    media = { seconds, wall: performance.now() };
+    void recorder.ready.then(player => player.seekTo(seconds, true));
+}
+
+/** The recording's playing time now, run on from the last report while it advances. @param {number} now */
+function mediaSeconds(now) {
+    if (!recorder) return media.seconds;
+    const reported = recorder.player.getCurrentTime();
+    if (reported !== media.seconds) media = { seconds: reported, wall: now };
+    if (!mediaRunning) return media.seconds;
+    return media.seconds + Math.min(MEDIA_EXTRAPOLATE_MAX_S, (now - media.wall) / 1000 * recorder.player.getPlaybackRate());
+}
+
+/** One frame while the recording plays: the cursor goes where the recording is. */
+function recordingFrame() {
+    if (!playing || !clock) return;
+    const now = performance.now();
+    const seconds = mediaSeconds(now);
+    recordingInBars = seconds >= clock.startSeconds && seconds < clock.endSeconds;
+    positionTick = Math.min(clock.tickAtSeconds(seconds), timelineEndTick(timeline));
+    view.setPosition(positionTick, { follow: state.follow });
+    if (now - lastTraceRedraw >= TRACE_REDRAW_MS) {
+        lastTraceRedraw = now;
+        view.setTrace(traceSamples);
+    }
+    syncReadout();
+    animationId = requestAnimationFrame(frameLoop);
+}
+
+const RECORDING_ERRORS = Object.freeze(/** @type {Record<number, string>} */ ({
+    2: 'YouTube refused the video id',
+    5: 'the browser could not play this video',
+    100: 'the video was removed or made private',
+    101: 'the video\'s owner does not allow it to play on other sites',
+    150: 'the video\'s owner does not allow it to play on other sites'
+}));
+
+/** @param {number} code a YouTube player error code */
+function reportRecordingError(code) {
+    if (!clock) return;
+    const videoId = clock.videoId;
+    const why = RECORDING_ERRORS[code] || `YouTube player error ${code}`;
+    console.warn(`Sheet recording error (${code}): ${why}`);
+    window.Telemetry?.record('sheet.recording.error', { code });
+    playing = false;
+    mediaRunning = false;
+    syncTransportButtons();
+    showNotice(`The recording cannot play here: ${why}.`, [
+        { label: 'Play the piano instead', action: () => { clearNotice(); setSource('piano'); } },
+        { label: 'Open it on YouTube', action: () => { window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`, '_blank', 'noopener'); } }
+    ]);
+}
+
+/** @param {unknown} err */
+function reportRecordingLoadError(err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.warn(`Sheet recording player did not load: ${detail}`);
+    window.Telemetry?.record('sheet.recording.error', { code: 'load' });
+    showNotice(`The YouTube player did not load (${detail}). Check the connection or any content blocker, then try again.`, [
+        { label: 'Try again', action: () => { clearNotice(); void openRecorder().then(() => seekRecording(positionTick), reportRecordingLoadError); } },
+        { label: 'Play the piano instead', action: () => { clearNotice(); setSource('piano'); } }
+    ]);
+}
+
+//-------------------------------------------------------------------
 // Microphone
 //-------------------------------------------------------------------
 
@@ -646,7 +1057,8 @@ const traceSession = PitchDetectCore.createTraceSession({
     onAccepted: sample => {
         liveSung = { midi: sample.midi, cents: sample.cents, note: sample.note };
         const now = performance.now();
-        if (playing && clockSeconds >= 0 && now - lastTracePushWall >= TRACE_SAMPLE_MIN_MS && traceSamples.length < TRACE_SAMPLE_CAP) {
+        const inMusic = playSource === 'recording' ? recordingInBars : clockSeconds >= 0;
+        if (playing && inMusic && now - lastTracePushWall >= TRACE_SAMPLE_MIN_MS && traceSamples.length < TRACE_SAMPLE_CAP) {
             lastTracePushWall = now;
             traceSamples.push({ tick: Math.round(positionTick * 10) / 10, midi: Math.round(sample.midi * 100) / 100 });
         }
@@ -752,20 +1164,31 @@ function syncControls() {
     if (artist) artist.textContent = open && open.sheet.song.artist ? open.sheet.song.artist : '';
     const keyValue = getEl('keyValue');
     if (keyValue) keyValue.textContent = shown ? keyLabel(timeline[0].key) : '--';
-    PracticeControls.setValueText('keyShiftValue', open ? formatSigned(open.transposition.keySemitones) : '--');
-    PracticeControls.setValueText('melodyOctaveValue', open ? formatOctaves(open.transposition.melodyOctaves) : '--');
+    PracticeControls.setValueText('keyShiftValue', open ? formatSigned(shownTransposition().keySemitones) : '--');
+    PracticeControls.setValueText('melodyOctaveValue', open ? formatOctaves(shownTransposition().melodyOctaves) : '--');
     PracticeControls.setValueText('rangeLowValue', pitchLabel(state.rangeLow));
     PracticeControls.setValueText('rangeHighValue', pitchLabel(state.rangeHigh));
     PracticeControls.setValueText('speedPctValue', `${state.speedPct}%`);
     PracticeControls.setValueText('sizePctValue', `${state.sizePct}%`);
     PracticeControls.syncToggle('playMelodyToggle', state.playMelody);
+    PracticeControls.syncToggle('playHarmonyToggle', state.playHarmony);
     PracticeControls.syncToggle('playPianoToggle', state.playPiano);
     PracticeControls.syncToggle('countInToggle', state.countIn);
     PracticeControls.syncToggle('followToggle', state.follow);
-    const melodyToggle = /** @type {HTMLInputElement | null} */ (getEl('playMelodyToggle'));
-    if (melodyToggle) melodyToggle.disabled = !shown || !shown.melody.length;
-    const fit = /** @type {HTMLButtonElement | null} */ (getEl('fitRangeBtn'));
-    if (fit) fit.disabled = !open || !open.sheet.melody.length;
+    const recording = playSource === 'recording';
+    /** @param {string} id @param {boolean} disabled */
+    const setDisabled = (id, disabled) => {
+        const control = /** @type {HTMLInputElement | HTMLButtonElement | null} */ (getEl(id));
+        if (control) control.disabled = disabled;
+    };
+    // While the recording plays, Sheet's piano is silent: its switches are off.
+    setDisabled('playMelodyToggle', recording || !shown || !shown.melody.length);
+    setDisabled('playHarmonyToggle', recording || !drawnHarmony());
+    setDisabled('playPianoToggle', recording);
+    setDisabled('countInToggle', recording);
+    setDisabled('fitRangeBtn', recording || !open || !open.sheet.melody.length);
+    syncHarmonyControls();
+    syncSourceControls();
     PracticeControls.syncStepperDisabled((key, delta) => stepDisabled(key, delta));
     ['playBtn', 'stopBtn', 'printBtn'].forEach(id => {
         const button = /** @type {HTMLButtonElement | null} */ (getEl(id));
@@ -797,12 +1220,19 @@ function syncTransportButtons() {
 function stepDisabled(key, delta) {
     switch (key) {
         case 'keyShift':
-            return !open || !transpositionFits(open.sheet, { ...open.transposition, keySemitones: open.transposition.keySemitones + delta });
-        case 'melodyOctave':
-            return !open || !transpositionFits(open.sheet, { ...open.transposition, melodyOctaves: open.transposition.melodyOctaves + delta });
+            // The recording cannot change key (decision 6).
+            return !open || playSource === 'recording'
+                || !transpositionFits(open.sheet, { ...open.transposition, keySemitones: open.transposition.keySemitones + delta });
+        case 'melodyOctave': {
+            if (!open) return true;
+            const melodyOctaves = open.transposition.melodyOctaves + delta;
+            return !transpositionFits(open.sheet, { ...open.transposition, melodyOctaves })
+                || (playSource === 'recording' && !transpositionFits(open.sheet, { keySemitones: 0, melodyOctaves }));
+        }
         case 'rangeLow': return PracticeControls.stepDisabled(RANGE_VALUES.filter(value => value < state.rangeHigh), state.rangeLow, delta);
         case 'rangeHigh': return PracticeControls.stepDisabled(RANGE_VALUES.filter(value => value > state.rangeLow), state.rangeHigh, delta);
-        case 'speedPct': return PracticeControls.stepDisabled(SPEED_VALUES, state.speedPct, delta);
+        // The recording plays at its own speed.
+        case 'speedPct': return playSource === 'recording' || PracticeControls.stepDisabled(SPEED_VALUES, state.speedPct, delta);
         case 'sizePct': return PracticeControls.stepDisabled(SIZE_VALUES, state.sizePct, delta);
         default: throw new Error(`Unknown stepper ${key}`);
     }
@@ -821,22 +1251,34 @@ function step(key, delta) {
             setTransposition({ ...open.transposition, melodyOctaves: open.transposition.melodyOctaves + delta });
             return;
         case 'rangeLow':
-            state.rangeLow = /** @type {number} */ (PracticeControls.stepValue(RANGE_VALUES.filter(value => value < state.rangeHigh), state.rangeLow, delta));
-            break;
+            setRange(/** @type {number} */ (PracticeControls.stepValue(RANGE_VALUES.filter(value => value < state.rangeHigh), state.rangeLow, delta)), state.rangeHigh);
+            return;
         case 'rangeHigh':
-            state.rangeHigh = /** @type {number} */ (PracticeControls.stepValue(RANGE_VALUES.filter(value => value > state.rangeLow), state.rangeHigh, delta));
-            break;
+            setRange(state.rangeLow, /** @type {number} */ (PracticeControls.stepValue(RANGE_VALUES.filter(value => value > state.rangeLow), state.rangeHigh, delta)));
+            return;
         case 'speedPct':
             state.speedPct = /** @type {number} */ (PracticeControls.stepValue(SPEED_VALUES, state.speedPct, delta));
             saveSettings();
             if (playing) restartTransport();
             syncControls();
             return;
-        case 'sizePct':
-            state.sizePct = /** @type {number} */ (PracticeControls.stepValue(SIZE_VALUES, state.sizePct, delta));
+        case 'sizePct': {
+            const nextSize = /** @type {number} */ (PracticeControls.stepValue(SIZE_VALUES, state.sizePct, delta));
+            if (shown) {
+                const display = currentDisplay();
+                const prepared = prepareView(display, layoutWidth(), nextSize / 100);
+                if (!prepared.ok) return;
+                state.sizePct = nextSize;
+                saveSettings();
+                showDisplay(display, prepared.commit);
+                syncControls();
+                return;
+            }
+            state.sizePct = nextSize;
             saveSettings();
-            rebuild();
+            syncControls();
             return;
+        }
         default: throw new Error(`Unknown stepper ${key}`);
     }
     saveSettings();
@@ -847,6 +1289,9 @@ function step(key, delta) {
 function setTransposition(transposition) {
     if (!open) return;
     const next = { ...open, transposition };
+    const display = deriveDisplay(next, displayChoices());
+    const prepared = prepareView(display, layoutWidth(), state.sizePct / 100);
+    if (!prepared.ok) return;
     try {
         saveDocumentEntry(next);
     } catch (err) {
@@ -857,7 +1302,9 @@ function setTransposition(transposition) {
         return;
     }
     open = next;
-    rebuild();
+    showDisplay(display, prepared.commit);
+    replayAfterRedraw();
+    syncControls();
 }
 
 /** @param {{ sheet: LeadSheet, transposition: Transposition, name: string }} doc */
@@ -876,9 +1323,120 @@ function fitToRange() {
 
 /** @param {Level} level */
 function setLevel(level) {
+    if (!open) {
+        state.level = level;
+        saveSettings();
+        syncControls();
+        return;
+    }
+    const display = deriveDisplay(open, displayChoices({ level }));
+    const prepared = prepareView(display, layoutWidth(), state.sizePct / 100);
+    if (!prepared.ok) return;
     state.level = level;
     saveSettings();
-    rebuild();
+    clearNotice();
+    showDisplay(display, prepared.commit);
+    replayAfterRedraw();
+    syncControls();
+}
+
+/** @param {HarmonyDirection} direction */
+function setHarmony(direction) {
+    if (!open) {
+        state.harmony = direction;
+        saveSettings();
+        syncControls();
+        return;
+    }
+    const display = deriveDisplay(open, displayChoices({ harmony: direction }));
+    const prepared = prepareView(display, layoutWidth(), state.sizePct / 100);
+    if (!prepared.ok) return;
+    state.harmony = direction;
+    saveSettings();
+    showDisplay(display, prepared.commit);
+    replayAfterRedraw();
+    syncControls();
+    window.Telemetry?.record('sheet.harmony', {
+        direction, written: direction === 'off' ? null : Boolean(drawnHarmony()),
+        reason: harmonyProblem()?.reason ?? null
+    });
+}
+
+/**
+ * The singer's range. With a sheet open only the harmony part reads it,
+ * so the part is written again inside the new range.
+ * @param {number} rangeLow
+ * @param {number} rangeHigh
+ */
+function setRange(rangeLow, rangeHigh) {
+    if (open && harmonyPart) {
+        const display = deriveDisplay(open, displayChoices({ rangeLow, rangeHigh }));
+        const prepared = prepareView(display, layoutWidth(), state.sizePct / 100);
+        if (!prepared.ok) return;
+        state.rangeLow = rangeLow;
+        state.rangeHigh = rangeHigh;
+        saveSettings();
+        showDisplay(display, prepared.commit);
+        replayAfterRedraw();
+        syncControls();
+        return;
+    }
+    state.rangeLow = rangeLow;
+    state.rangeHigh = rangeHigh;
+    saveSettings();
+    syncControls();
+}
+
+/** The Harmony row: the direction chosen, and why no part is drawn when none is. */
+function syncHarmonyControls() {
+    const staves = Boolean(shown && shown.level !== 'L1');
+    document.querySelectorAll('[data-sheet-harmony]').forEach(el => {
+        const button = /** @type {HTMLButtonElement} */ (el);
+        button.disabled = !staves;
+        button.classList.toggle('selected', button.dataset.sheetHarmony === state.harmony);
+    });
+    const note = /** @type {HTMLElement} */ (getEl('harmonyNote'));
+    if (!shown || state.harmony === 'off') {
+        note.hidden = true;
+        note.textContent = '';
+        return;
+    }
+    if (!staves) {
+        fillNote(note, 'The harmony part is drawn at L2 and L3.', []);
+        return;
+    }
+    const problem = harmonyProblem();
+    if (!problem) {
+        note.hidden = true;
+        note.textContent = '';
+        return;
+    }
+    const other = state.harmony === 'below' ? 'above' : 'below';
+    const why = 'message' in problem
+        ? `The harmony part could not be written: ${problem.message}`
+        : `No part fits ${state.harmony} this melody inside your range (${pitchLabel(state.rangeLow)} to ${pitchLabel(state.rangeHigh)}).`;
+    fillNote(note, why, [
+        { label: `Try ${other}`, action: () => setHarmony(other) },
+        { label: 'Harmony off', action: () => setHarmony('off') }
+    ]);
+}
+
+/** The Play row: offered only for a sheet made from a YouTube recording. */
+function syncSourceControls() {
+    const row = /** @type {HTMLElement} */ (getEl('sourceRow'));
+    row.hidden = !clock;
+    document.querySelectorAll('[data-sheet-source]').forEach(el => {
+        const button = /** @type {HTMLButtonElement} */ (el);
+        button.classList.toggle('selected', button.dataset.sheetSource === playSource);
+    });
+    const recording = playSource === 'recording';
+    /** @type {HTMLElement} */ (getEl('recordingBox')).hidden = !recording;
+    const note = /** @type {HTMLElement} */ (getEl('sourceNote'));
+    if (recording) fillNote(note, 'The recording plays and the score follows it. Sheet\'s piano is silent, and the key and speed are the recording\'s.', []);
+    else {
+        note.hidden = true;
+        note.textContent = '';
+    }
 }
 
 function saveSettings() {
@@ -910,7 +1468,7 @@ function syncFullscreenButton() {
 window.addEventListener('beforeprint', () => {
     if (shown) {
         view.setPosition(null, { follow: false });
-        view.render(shown, { width: PRINT_WIDTH, scale: 1 });
+        view.render(shown, { width: PRINT_WIDTH, scale: 1, harmony: drawnHarmony() });
     }
 });
 window.addEventListener('afterprint', () => {
@@ -946,8 +1504,15 @@ function wire() {
     document.querySelectorAll('[data-sheet-level]').forEach(el => {
         el.addEventListener('click', () => setLevel(/** @type {Level} */ (/** @type {HTMLElement} */ (el).dataset.sheetLevel)));
     });
+    document.querySelectorAll('[data-sheet-harmony]').forEach(el => {
+        el.addEventListener('click', () => setHarmony(/** @type {HarmonyDirection} */ (/** @type {HTMLElement} */ (el).dataset.sheetHarmony)));
+    });
+    document.querySelectorAll('[data-sheet-source]').forEach(el => {
+        el.addEventListener('click', () => setSource(/** @type {PlaySource} */ (/** @type {HTMLElement} */ (el).dataset.sheetSource)));
+    });
     PracticeControls.wireSteppers(step);
     PracticeControls.wireToggle('playMelodyToggle', state.playMelody, on => { state.playMelody = on; saveSettings(); if (playing) restartTransport(); });
+    PracticeControls.wireToggle('playHarmonyToggle', state.playHarmony, on => { state.playHarmony = on; saveSettings(); if (playing) restartTransport(); });
     PracticeControls.wireToggle('playPianoToggle', state.playPiano, on => { state.playPiano = on; saveSettings(); if (playing) restartTransport(); });
     PracticeControls.wireToggle('countInToggle', state.countIn, on => { state.countIn = on; saveSettings(); });
     PracticeControls.wireToggle('followToggle', state.follow, on => { state.follow = on; saveSettings(); });
@@ -971,6 +1536,7 @@ function wire() {
 function init() {
     SettingsStore.load(STORAGE_KEY, state, PERSISTED_KEYS);
     if (!LEVELS.includes(state.level)) state.level = 'L3';
+    if (!HARMONY_DIRECTIONS.includes(state.harmony)) state.harmony = 'below';
     wire();
     window.addEventListener('message', receiveImport);
     restoreStored();
@@ -987,6 +1553,13 @@ function init() {
         pianoLoaded: () => piano !== null,
         positionTick: () => positionTick,
         events: () => events.map(event => ({ ...event })),
+        harmony: () => {
+            const notes = drawnHarmony();
+            const problem = harmonyProblem();
+            return notes ? { notes: notes.length } : problem ? { reason: problem.reason } : null;
+        },
+        source: () => playSource,
+        recordingVideo: () => (clock ? clock.videoId : null),
         traceCount: () => traceSamples.length,
         openRaw: (/** @type {unknown} */ raw) => openSheet(raw, 'file', 'test sheet', null).ok
     };

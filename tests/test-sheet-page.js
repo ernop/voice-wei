@@ -6,6 +6,12 @@
 // - the key and melody-octave steppers transpose what is drawn and played
 // - Play sounds piano voices and moves the cursor; a key change while
 //   playing kills the old notes before new ones start; Stop kills
+// - the harmony practice part (Below by default) sits on its own staff,
+//   inside the singer's range, plays with the piano, and says when no part
+//   fits, with one-tap fixes
+// - a sheet made from a YouTube video can follow the recording (fake
+//   player): the cursor goes where the recording is, the key is locked,
+//   seeks move the video, and player errors show fixes
 // - Listen accepts the (fake) microphone; a bad file shows a notice with
 //   one-tap fixes; print hides every control
 // - module imports all carry the release version (import map)
@@ -17,6 +23,71 @@ const { BASE_URL, launchWithMic, collectErrors, instrumentVoices, installGrayTex
 
 const ROOT = path.join(__dirname, '..');
 const WAIT = { timeout: 20000 };
+
+// A stand-in for YouTube's IFrame API: a player whose time runs while it
+// plays, that reports its state changes like the real one, and logs calls.
+const FAKE_YOUTUBE_API = `(() => {
+    window.__yt = { calls: [], player: null };
+    class Player {
+        constructor(id, opts) {
+            this.opts = opts;
+            this.videoId = opts.videoId;
+            this.state = -1;
+            this.base = 0;
+            this.startedAt = 0;
+            window.__yt.player = this;
+            window.__yt.calls.push(['new', opts.videoId]);
+            setTimeout(() => opts.events.onReady({ target: this }), 0);
+        }
+        now() { return this.state === 1 ? this.base + (performance.now() - this.startedAt) / 1000 : this.base; }
+        tell(state) { this.opts.events.onStateChange({ target: this, data: state }); }
+        setVolume(volume) { window.__yt.calls.push(['setVolume', volume]); }
+        getCurrentTime() { return this.now(); }
+        getPlaybackRate() { return 1; }
+        playVideo() {
+            window.__yt.calls.push(['playVideo']);
+            if (this.state !== 1) { this.startedAt = performance.now(); this.state = 1; }
+            setTimeout(() => this.tell(1), 0);
+        }
+        pauseVideo() {
+            window.__yt.calls.push(['pauseVideo']);
+            if (this.state !== 1) return;
+            this.base = this.now();
+            this.state = 2;
+            setTimeout(() => this.tell(2), 0);
+        }
+        seekTo(seconds) { window.__yt.calls.push(['seekTo', seconds]); this.base = seconds; this.startedAt = performance.now(); }
+        cueVideoById(videoId) { window.__yt.calls.push(['cueVideoById', videoId]); this.videoId = videoId; this.base = 0; this.state = 5; }
+    }
+    window.YT = { Player, PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } };
+    window.onYouTubeIframeAPIReady();
+})();`;
+
+/**
+ * A sheet made from a YouTube video: four 4/4 bars of two seconds each,
+ * starting one second in, at L2 (C4-G4 in C major).
+ */
+function recordedSheet() {
+    const steps = [0, 2, 4, 5];
+    const melody = [];
+    for (let bar = 1; bar <= 4; bar++) {
+        for (let beat = 0; beat < 4; beat++) {
+            melody.push({ id: `r${bar}-${beat}`, bar, tick: beat * 24, durationTicks: 24, midi: 60 + steps[(bar + beat) % 4] + (bar === 4 && beat === 3 ? 7 : 0) });
+        }
+    }
+    return {
+        format: 'lead-sheet', version: 1, level: 'L2',
+        song: { title: 'Recorded check', artist: null },
+        source: { kind: 'youtube', videoId: 'abcdefghijk' },
+        provenance: { generator: 'test', generatedAt: '2026-12-14T00:00:00Z' },
+        pickupTicks: 0,
+        bars: [1, 2, 3, 4].map(number => ({ number, startSeconds: 1 + (number - 1) * 2, endSeconds: 1 + number * 2 })),
+        meters: [{ bar: 1, numerator: 4, denominator: 4 }],
+        keys: [{ bar: 1, root: 0, type: 'major' }],
+        tempos: [{ bar: 1, quarterNotesPerMinute: 120 }],
+        sections: [], chords: [], lyrics: [], melody, accompaniment: []
+    };
+}
 
 (async () => {
     const report = createReporter('sheet page');
@@ -134,6 +205,9 @@ const WAIT = { timeout: 20000 };
     report.check('L3 plays the melody (an octave down, as fitted) and the piano part',
         playing.events.some(event => event.part === 'melody' && event.midis[0] === 50)
         && playing.events.some(event => event.part === 'piano'));
+    const harmonyEvents = playing.events.filter(event => event.part === 'harmony');
+    report.check(`L3 plays the harmony part too, inside the singer's range A2-F4 (${harmonyEvents.length} notes)`,
+        harmonyEvents.length > 0 && harmonyEvents.every(event => event.midis[0] >= 45 && event.midis[0] <= 65));
     // Test samples are 50 ms of silence and a voice leaves the registry when
     // its sample ends, so under load there may be nothing sounding at a
     // random moment. The change is made in the frame a voice starts, so
@@ -177,6 +251,70 @@ const WAIT = { timeout: 20000 };
     }));
     report.check(`Stop kills the sounding voices and goes back to the start (${stopped.killed} killed)`,
         !stopped.playing && stopped.position === 0 && stopped.killed > 0);
+
+    //-------HARMONY PRACTICE PART (decision 5)-------
+    const staffNotes = () => tab.evaluate(() => document.querySelectorAll('.sheet-system svg .vf-stavenote').length);
+    const harmonyState = () => tab.evaluate(() => ({
+        part: window.sheetDebug.harmony(),
+        selected: Array.from(document.querySelectorAll('[data-sheet-harmony].selected')).map(el => (/** @type {HTMLElement} */ (el)).dataset.sheetHarmony),
+        noteHidden: document.getElementById('harmonyNote')?.hidden,
+        note: document.querySelector('#harmonyNote .sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('#harmonyNote .sheet-notice-fix')).map(button => button.textContent),
+        playHarmonyDisabled: (/** @type {HTMLInputElement} */ (document.getElementById('playHarmonyToggle'))).disabled
+    }));
+    const below = await harmonyState();
+    const withPart = await staffNotes();
+    report.check(`with nothing chosen, harmony is Below and a part is drawn (${JSON.stringify(below.part)})`,
+        below.selected.join() === 'below' && below.part !== null && 'notes' in below.part && below.part.notes > 0 && below.noteHidden === true);
+    // The example has a triplet; the part sings it too, and its bracket must not land on the lyrics above it.
+    const bracketsOnWords = () => tab.evaluate(() => {
+        const words = Array.from(document.querySelectorAll('.sheet-lyric')).map(el => el.getBoundingClientRect());
+        const brackets = Array.from(document.querySelectorAll('.sheet-system svg .vf-tuplet')).map(el => el.getBoundingClientRect());
+        const hits = brackets.filter(b => words.some(w => b.left < w.right && w.left < b.right && b.top < w.bottom && w.top < b.bottom));
+        return { brackets: brackets.length, hits: hits.length };
+    });
+    const l3Brackets = await bracketsOnWords();
+    await tab.click('[data-sheet-level="L2"]');
+    const l2Brackets = await bracketsOnWords();
+    await tab.click('[data-sheet-level="L3"]');
+    report.check(`the part's triplet brackets stay off the lyrics (L3 ${l3Brackets.hits} of ${l3Brackets.brackets} overlap, L2 ${l2Brackets.hits} of ${l2Brackets.brackets})`,
+        l3Brackets.brackets >= 2 && l2Brackets.brackets >= 2 && l3Brackets.hits === 0 && l2Brackets.hits === 0);
+    await tab.click('[data-sheet-harmony="off"]');
+    const off = await harmonyState();
+    const withoutPart = await staffNotes();
+    report.check(`Off removes the harmony staff: ${withPart} drawn notes become ${withoutPart}, its play switch goes off`,
+        off.part === null && withoutPart < withPart && off.playHarmonyDisabled);
+    await tab.click('[data-sheet-harmony="above"]');
+    const above = await harmonyState();
+    report.check(`Above draws a part over the melody (${JSON.stringify(above.part)})`,
+        above.selected.join() === 'above' && above.part !== null && 'notes' in above.part && await staffNotes() === withPart);
+    await tab.click('[data-sheet-harmony="below"]');
+    // The fitted melody is D3-D4; a range starting at G#3 leaves under 7 semitones below it.
+    for (let i = 0; i < 11; i++) await tab.click('[data-step-key="rangeLow"][data-step-delta="1"]');
+    const cramped = await harmonyState();
+    report.check(`when no part fits inside the range, the note says so and offers fixes (${cramped.note} | ${cramped.fixes.join(', ')})`,
+        cramped.part !== null && 'reason' in cramped.part && cramped.part.reason === 'no-room' && cramped.noteHidden === false
+        && cramped.note.includes('inside your range') && cramped.fixes.includes('Try above') && cramped.fixes.includes('Harmony off')
+        && await staffNotes() === withoutPart);
+    await tab.click('#harmonyNote .sheet-notice-fix:has-text("Try above")');
+    const tried = await harmonyState();
+    report.check('the one-tap fix switches to Above, which fits, and the note goes away',
+        tried.selected.join() === 'above' && tried.part !== null && 'notes' in tried.part && tried.noteHidden === true);
+    for (let i = 0; i < 11; i++) await tab.click('[data-step-key="rangeLow"][data-step-delta="-1"]');
+    await tab.click('[data-sheet-harmony="below"]');
+    await tab.click('[data-sheet-level="L1"]');
+    const atL1 = await tab.evaluate(() => ({
+        part: window.sheetDebug.harmony(),
+        disabled: Array.from(document.querySelectorAll('[data-sheet-harmony]')).every(el => (/** @type {HTMLButtonElement} */ (el)).disabled),
+        note: document.querySelector('#harmonyNote .sheet-notice-text')?.textContent || ''
+    }));
+    report.check(`L1 (chords over words) draws no part and says where it is (${atL1.note})`,
+        atL1.part === null && atL1.disabled && atL1.note.includes('L2 and L3'));
+    await tab.click('[data-sheet-level="L3"]');
+    report.check('back at L3 the Below part is drawn again',
+        (await harmonyState()).selected.join() === 'below' && await staffNotes() === withPart);
+    report.check('the harmony choice is saved with the other settings',
+        await tab.evaluate(() => JSON.parse(localStorage.getItem('voice-wei:sheet-settings') || '{}').data?.harmony === 'below'));
 
     //-------MICROPHONE-------
     await tab.click('#listenBtn');
@@ -438,13 +576,15 @@ const WAIT = { timeout: 20000 };
         && quotaState.title === 'Morning Lantern' && quotaState.systems > 0
         && quotaState.telemetry.some(entry => entry.name === 'sheet.import.error' && entry.data?.code === 'storage'));
 
-    // Codex Audit #79: render failure during import must send a negative ack (never ok: true).
+    // Codex Audit #79 + #103: render failure during import must roll back
+    // completely (keeping the previous sheet, display, and browser storage
+    // intact), send a negative ack, and still allow L1 recovery on demand.
     const renderErrCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
     await renderErrCtx.route('http://127.0.0.1:8792/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: OVERLAY_PAGE }));
     const renderOverlay = await renderErrCtx.newPage();
     await renderOverlay.goto('http://127.0.0.1:8792/settings');
     await renderOverlay.evaluate(sheet => {
-        window.toSend = { type: 'voice-wei-lead-sheet', protocol: 1, name: 'Render crash song', sheet };
+        window.toSend = { type: 'voice-wei-lead-sheet', protocol: 1, name: 'Initial Good Song', sheet };
     }, exampleSheet);
     const [renderTarget] = await Promise.all([
         renderErrCtx.waitForEvent('page'),
@@ -455,6 +595,8 @@ const WAIT = { timeout: 20000 };
     renderTarget.on('pageerror', err => renderPageErrors.push(err.message));
     await renderTarget.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
     await renderOverlay.waitForFunction(() => window.acks.length === 1, null, WAIT);
+    const beforeRenderFailSystems = await renderTarget.evaluate(() => window.sheetDebug.systemCount());
+    const crashCandidate = { ...exampleSheet, song: { ...exampleSheet.song, title: 'Forced Draw Crash Song' } };
     await renderTarget.evaluate(() => {
         window.__importTelemetry = [];
         const origRec = window.Telemetry && window.Telemetry.record;
@@ -471,18 +613,77 @@ const WAIT = { timeout: 20000 };
             throw new Error('forced draw error');
         };
     });
-    await renderOverlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Forced draw crash', sheet }, '*'), exampleSheet);
+    await renderOverlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Forced draw crash', sheet }, '*'), crashCandidate);
     await renderOverlay.waitForFunction(() => window.acks.length === 2, null, WAIT);
     const renderAck = await renderOverlay.evaluate(() => window.acks[1]);
-    const renderFailState = await renderTarget.evaluate(() => ({
-        notice: document.querySelector('.sheet-notice-text')?.textContent || '',
-        fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent),
-        telemetry: window.__importTelemetry.slice()
-    }));
-    report.check(`render failure during import sends a negative ack and offers L1 recovery (${renderAck.error})`,
+    const renderFailState = await renderTarget.evaluate(() => {
+        const storedRaw = localStorage.getItem('voice-wei:sheet-document');
+        const stored = storedRaw ? JSON.parse(storedRaw) : null;
+        return {
+            title: document.getElementById('songTitle')?.textContent || '',
+            systems: window.sheetDebug.systemCount(),
+            domSystems: document.querySelectorAll('#sheetHost .sheet-system').length,
+            // SettingsStore keeps { v, data }.
+            storedTitle: stored?.data?.sheet?.song?.title || '',
+            notice: document.querySelector('.sheet-notice-text')?.textContent || '',
+            fixes: Array.from(document.querySelectorAll('.sheet-notice-fix')).map(button => button.textContent),
+            telemetry: window.__importTelemetry.slice()
+        };
+    });
+    report.check(`render failure rolls back storage/state/display, sends negative ack, and offers L1 recovery (${renderAck.error})`,
         renderPageErrors.length === 0 && renderAck.ok === false && /forced draw error/.test(renderAck.error)
         && /forced draw error/.test(renderFailState.notice) && renderFailState.fixes.includes('Show L1 (chords and words)')
+        && renderFailState.title === 'Morning Lantern' && renderFailState.storedTitle === 'Morning Lantern'
+        && renderFailState.systems === beforeRenderFailSystems && renderFailState.domSystems === beforeRenderFailSystems
         && renderFailState.telemetry.some(entry => entry.name === 'sheet.import.error' && entry.data?.code === 'render'));
+    // Clicking the L1 recovery button opens the failed candidate at L1.
+    await renderTarget.click('.sheet-notice-fix:has-text("Show L1")');
+    await renderTarget.waitForFunction(() => document.getElementById('songTitle')?.textContent === 'Forced Draw Crash Song' && window.sheetDebug.shownLevel() === 'L1', null, WAIT);
+    const recoveredL1 = await renderTarget.evaluate(() => ({
+        title: document.getElementById('songTitle')?.textContent || '',
+        level: window.sheetDebug.shownLevel(),
+        noticeHidden: document.getElementById('sheetNotice')?.hidden
+    }));
+    report.check(`L1 recovery button opens the candidate sheet at L1 (${recoveredL1.title}, ${recoveredL1.level})`,
+        recoveredL1.title === 'Forced Draw Crash Song' && recoveredL1.level === 'L1' && recoveredL1.noticeHidden === true);
+
+    // Codex Audit #103: acknowledgement must survive history.replaceState failures
+    // and notice/telemetry errors during protocol or internal error reporting.
+    await renderTarget.evaluate(() => {
+        window.__origReplaceState = history.replaceState.bind(history);
+        history.replaceState = () => { throw new DOMException('history blocked', 'SecurityError'); };
+    });
+    await renderOverlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'History blocked song', sheet }, '*'), exampleSheet);
+    await renderOverlay.waitForFunction(() => window.acks.length === 3, null, WAIT);
+    const historyBlockedAck = await renderOverlay.evaluate(() => window.acks[2]);
+    await renderTarget.evaluate(() => {
+        history.replaceState = window.__origReplaceState;
+        const origRec = window.Telemetry.record;
+        window.__origTelemetryRec = origRec;
+        window.Telemetry.record = () => { throw new Error('telemetry boom'); };
+    });
+    await renderOverlay.evaluate(sheet => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 99, name: 'Protocol + telemetry boom', sheet }, '*'), exampleSheet);
+    await renderOverlay.waitForFunction(() => window.acks.length === 4, null, WAIT);
+    const protoBoomAck = await renderOverlay.evaluate(() => window.acks[3]);
+    await renderTarget.evaluate(() => {
+        window.Telemetry.record = window.__origTelemetryRec;
+        const noticeEl = document.getElementById('sheetNotice');
+        window.__origNoticeDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+        if (noticeEl) {
+            Object.defineProperty(noticeEl, 'textContent', {
+                configurable: true,
+                get() { return ''; },
+                set() { throw new Error('notice render boom'); }
+            });
+        }
+    });
+    await renderOverlay.evaluate(() => window.sheetWindow.postMessage({ type: 'voice-wei-lead-sheet', protocol: 1, name: 'Notice boom bad sheet', sheet: { invalid: true } }, '*'));
+    await renderOverlay.waitForFunction(() => window.acks.length === 5, null, WAIT);
+    const noticeBoomAck = await renderOverlay.evaluate(() => window.acks[4]);
+    report.check(`acknowledgement survives history.replaceState, telemetry, and notice-rendering throws (${historyBlockedAck.ok}, ${protoBoomAck.ok}, ${noticeBoomAck.ok})`,
+        renderPageErrors.length === 0 && historyBlockedAck.ok === true
+        && protoBoomAck.ok === false && /protocol 99/.test(protoBoomAck.error)
+        && noticeBoomAck.ok === false && /notice render boom/.test(noticeBoomAck.error));
     await renderErrCtx.close();
 
     // Codex Audit #79: re-importing while Play is still waiting on piano samples
@@ -663,15 +864,82 @@ const WAIT = { timeout: 20000 };
         const beams = Array.from(document.querySelectorAll('.sheet-system svg .vf-beam'))
             .map(el => el.getBoundingClientRect().width)
             .filter(w => w > 0);
+        const harmony = window.sheetDebug.harmony();
         return {
             count: beams.length,
+            // Two groups on the melody staff, and two more on the harmony staff when it is drawn.
+            expected: harmony && 'notes' in harmony ? 4 : 2,
             widths: beams,
-            ratio: beams.length === 2 ? Math.max(beams[0], beams[1]) / Math.min(beams[0], beams[1]) : 0,
+            ratio: beams.length ? Math.max(...beams) / Math.min(...beams) : 0,
             noticeHidden: document.getElementById('sheetNotice')?.hidden
         };
     });
-    report.check(`6/16 six sixteenths beam 3+3 rather than 4+2 (${beamCheck.count} beams, widths ${beamCheck.widths.map(w => Math.round(w)).join('/')})`,
-        beamCheck.count === 2 && beamCheck.ratio < 1.5 && beamCheck.noticeHidden === true);
+    report.check(`6/16 six sixteenths beam 3+3 rather than 4+2 on each sung staff (${beamCheck.count} beams of ${beamCheck.expected}, widths ${beamCheck.widths.map(w => Math.round(w)).join('/')})`,
+        beamCheck.count === beamCheck.expected && beamCheck.ratio < 1.5 && beamCheck.noticeHidden === true);
+
+    // Codex Audit #103: 3/8 beams all three eighths; 6/8 eighth rest + five
+    // eighths beams 2+3; 6/8 four-eighth pickup beams 1+3 (last three notes).
+    // These measure the melody staff's beams and noteheads alone, so the
+    // harmony staff is off meanwhile.
+    await tab.click('[data-sheet-harmony="off"]');
+    const threeEightSheet = makeCompoundBar(3, 8, [12, 12, 12]);
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), threeEightSheet);
+    await tab.waitForFunction(() => document.getElementById('songTitle')?.textContent === '3/8 check', null, WAIT);
+    const threeEightBeams = await tab.evaluate(() => ({
+        count: document.querySelectorAll('.sheet-system svg .vf-beam').length,
+        noticeHidden: document.getElementById('sheetNotice')?.hidden
+    }));
+    report.check(`3/8 three eighths draw one 3-note beam rather than singletons (${threeEightBeams.count} beam)`,
+        threeEightBeams.count === 1 && threeEightBeams.noticeHidden === true);
+
+    const sixEightRestLead = {
+        ...makeCompoundBar(6, 8, []),
+        song: { title: '6/8 rest+5 check', artist: null },
+        melody: [12, 24, 36, 48, 60].map((tick, i) => ({ id: `r${i}`, bar: 1, tick, durationTicks: 12, midi: 64 + (i % 4) }))
+    };
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), sixEightRestLead);
+    await tab.waitForFunction(() => document.getElementById('songTitle')?.textContent === '6/8 rest+5 check', null, WAIT);
+    const restLeadBeams = await tab.evaluate(() => {
+        const beams = Array.from(document.querySelectorAll('.sheet-system svg .vf-beam'))
+            .map(el => el.getBoundingClientRect())
+            .sort((a, b) => a.left - b.left)
+            .map(rect => rect.width);
+        return { count: beams.length, widths: beams, noticeHidden: document.getElementById('sheetNotice')?.hidden };
+    });
+    report.check(`6/8 eighth rest + five eighths beam 2+3 rather than 3+2 (${restLeadBeams.count} beams, widths ${restLeadBeams.widths.map(w => Math.round(w)).join('/')})`,
+        restLeadBeams.count === 2 && restLeadBeams.widths[1] > restLeadBeams.widths[0] * 1.4 && restLeadBeams.noticeHidden === true);
+
+    const sixEightPickup = {
+        ...makeCompoundBar(6, 8, []),
+        song: { title: '6/8 pickup check', artist: null },
+        pickupTicks: 48,
+        bars: [{ number: 0, startSeconds: 0, endSeconds: 1 }, { number: 1, startSeconds: 1, endSeconds: 3 }],
+        // The pickup takes bar 1's meter; keys and tempos start on bar 0 (lead-sheet-schema.md).
+        meters: [{ bar: 1, numerator: 6, denominator: 8 }],
+        keys: [{ bar: 0, root: 0, type: 'major' }],
+        tempos: [{ bar: 0, quarterNotesPerMinute: 120 }],
+        melody: [0, 12, 24, 36].map((tick, i) => ({ id: `p${i}`, bar: 0, tick, durationTicks: 12, midi: 64 + i }))
+    };
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), sixEightPickup);
+    await tab.waitForFunction(() => document.getElementById('songTitle')?.textContent === '6/8 pickup check', null, WAIT);
+    const pickupBeam = await tab.evaluate(() => {
+        const beams = Array.from(document.querySelectorAll('.sheet-system svg .vf-beam')).map(el => el.getBoundingClientRect());
+        const noteHeads = Array.from(document.querySelectorAll('.sheet-system svg .vf-notehead'))
+            .map(el => el.getBoundingClientRect().left)
+            .sort((a, b) => a - b);
+        return {
+            count: beams.length,
+            beamLeft: beams[0]?.left ?? 0,
+            firstNoteLeft: noteHeads[0] ?? 0,
+            secondNoteLeft: noteHeads[1] ?? 0,
+            noticeHidden: document.getElementById('sheetNotice')?.hidden
+        };
+    });
+    report.check(`6/8 four-eighth pickup beams 1+3 (beam starts at 2nd note, not 1st: ${Math.round(pickupBeam.beamLeft)} vs ${Math.round(pickupBeam.firstNoteLeft)}/${Math.round(pickupBeam.secondNoteLeft)})`,
+        pickupBeam.count === 1 && pickupBeam.beamLeft > pickupBeam.firstNoteLeft + 5
+        && Math.abs(pickupBeam.beamLeft - pickupBeam.secondNoteLeft) < 20 && pickupBeam.noticeHidden === true);
+    await tab.click('[data-sheet-harmony="below"]');
+
     for (const [label, sheet] of [
         ['6/16 (8,8,8,12)', makeCompoundBar(6, 16, [8, 8, 8, 12])],
         ['6/8 (16,18,6,16,16)', makeCompoundBar(6, 8, [16, 18, 6, 16, 16])]
@@ -699,6 +967,147 @@ const WAIT = { timeout: 20000 };
     report.check('opened for an import with no link back to the overlay, the page says so at once and offers the file route',
         orphanNotice.text.includes('no link back') && orphanNotice.fixes.includes('Open a file'));
     await importCtx.close();
+
+    //-------FOLLOWING THE RECORDING (decision 6)-------
+    let youtubeRequests = 0;
+    await tab.route('https://www.youtube.com/iframe_api', route => {
+        youtubeRequests++;
+        return route.fulfill({ contentType: 'text/javascript', body: FAKE_YOUTUBE_API });
+    });
+    report.check('a sheet with no recording (the example) offers no recording to play',
+        await tab.evaluate(() => document.getElementById('sourceRow')?.hidden === true && window.sheetDebug.recordingVideo() === null));
+    await tab.evaluate(raw => window.sheetDebug.openRaw(raw), recordedSheet());
+    await tab.waitForFunction(() => document.getElementById('songTitle')?.textContent === 'Recorded check', null, WAIT);
+    const offered = await tab.evaluate(() => ({
+        row: document.getElementById('sourceRow')?.hidden === false,
+        selected: document.querySelector('[data-sheet-source].selected')?.getAttribute('data-sheet-source'),
+        box: document.getElementById('recordingBox')?.hidden,
+        video: window.sheetDebug.recordingVideo()
+    }));
+    report.check(`a sheet made from a YouTube video offers it, the piano still chosen, nothing loaded from YouTube (${youtubeRequests} requests)`,
+        offered.row && offered.selected === 'piano' && offered.box === true && offered.video === 'abcdefghijk' && youtubeRequests === 0);
+    await tab.click('[data-step-key="keyShift"][data-step-delta="1"]');
+    const pianoKey = await tab.evaluate(() => window.sheetDebug.keyRoot());
+    await tab.click('[data-sheet-source="recording"]');
+    await tab.waitForFunction(() => (window.__yt?.calls || []).some(call => call[0] === 'seekTo'), null, WAIT);
+    const locked = await tab.evaluate(() => {
+        const disabled = (/** @type {string} */ selector) => (/** @type {HTMLButtonElement | HTMLInputElement} */ (document.querySelector(selector))).disabled;
+        return {
+            calls: window.__yt.calls,
+            box: document.getElementById('recordingBox')?.hidden,
+            keyRoot: window.sheetDebug.keyRoot(),
+            saved: window.sheetDebug.transposition(),
+            keyValue: document.getElementById('keyShiftValue')?.textContent,
+            locked: ['[data-step-key="keyShift"][data-step-delta="1"]', '[data-step-key="keyShift"][data-step-delta="-1"]',
+                '[data-step-key="speedPct"][data-step-delta="1"]', '[data-step-key="speedPct"][data-step-delta="-1"]',
+                '#playMelodyToggle', '#playHarmonyToggle', '#playPianoToggle', '#countInToggle', '#fitRangeBtn'].filter(selector => !disabled(selector)),
+            note: document.querySelector('#sourceNote .sheet-notice-text')?.textContent || '',
+            undashed: ['playMelodyToggle', 'playHarmonyToggle', 'playPianoToggle', 'countInToggle']
+                .filter(id => getComputedStyle(/** @type {HTMLElement} */ (document.getElementById(id)?.closest('.display-toggle'))).borderStyle !== 'dashed')
+        };
+    });
+    report.check(`choosing the recording loads the player for its video at -6 dB and cues the first bar (${JSON.stringify(locked.calls)})`,
+        locked.box === false && JSON.stringify(locked.calls[0]) === '["new","abcdefghijk"]'
+        && locked.calls.some(call => call[0] === 'setVolume' && call[1] === 50)
+        && locked.calls.some(call => call[0] === 'seekTo' && call[1] === 1));
+    report.check(`the recording locks the key: the sheet shows the written key (root ${locked.keyRoot}, was ${pianoKey}), the saved shift stays`,
+        pianoKey === 1 && locked.keyRoot === 0 && locked.keyValue === '0' && locked.saved?.keySemitones === 1);
+    report.check(`key, speed, the piano's switches and fit-to-range are off while the recording plays (still on: ${locked.locked.join(', ') || 'none'})`,
+        locked.locked.length === 0 && locked.note.includes('score follows'));
+    report.check(`the switches that are off show it: a dashed outline (not dashed: ${locked.undashed.join(', ') || 'none'})`, locked.undashed.length === 0);
+    const tracePlayFrom = await tab.evaluate(() => window.__trace.length);
+    await tab.click('#playBtn');
+    await tab.waitForFunction(() => window.sheetDebug.playing() && window.sheetDebug.positionTick() > 110, null, WAIT);
+    const following = await tab.evaluate(from => ({
+        seconds: window.__yt.player.getCurrentTime(),
+        tick: window.sheetDebug.positionTick(),
+        label: document.querySelector('#playBtn .button-text')?.textContent,
+        cursor: Array.from(document.querySelectorAll('.sheet-cursor')).some(el => !(/** @type {HTMLElement} */ (el)).hidden),
+        voices: window.__trace.slice(from).filter(entry => entry.type === 'voice-start').length
+    }), tracePlayFrom);
+    // Bars are two seconds (96 ticks) from 1 s, so the tick is (seconds - 1) * 48.
+    const expectedTick = (following.seconds - 1) * 48;
+    report.check(`the cursor goes where the recording is (${following.seconds.toFixed(2)} s: tick ${following.tick.toFixed(1)}, expected ${expectedTick.toFixed(1)})`,
+        Math.abs(following.tick - expectedTick) <= 12 && following.cursor && following.label === 'Pause');
+    report.check(`Sheet's piano stays silent while the recording plays (${following.voices} voices)`, following.voices === 0);
+    const lastSystem = tab.locator('.sheet-system').last();
+    const box = await lastSystem.boundingBox();
+    if (!box) throw new Error('no sheet system to click');
+    await tab.mouse.click(box.x + box.width - 20, box.y + 30);
+    const sought = await tab.evaluate(() => {
+        const seeks = window.__yt.calls.filter(call => call[0] === 'seekTo');
+        return { seconds: Number(seeks[seeks.length - 1][1]), tick: window.sheetDebug.positionTick() };
+    });
+    report.check(`a click on the score moves the recording to that bar's seconds (tick ${sought.tick} -> ${sought.seconds} s)`,
+        sought.tick >= 192 && Math.abs(sought.seconds - (1 + sought.tick / 48)) < 0.01);
+    await tab.evaluate(() => window.__yt.player.pauseVideo());
+    await tab.waitForFunction(() => !window.sheetDebug.playing(), null, WAIT);
+    report.check('pausing from the video\'s own controls pauses the sheet',
+        await tab.evaluate(() => document.querySelector('#playBtn .button-text')?.textContent === 'Play'));
+    await tab.evaluate(() => window.__yt.player.playVideo());
+    await tab.waitForFunction(() => window.sheetDebug.playing(), null, WAIT);
+    report.check('playing from the video\'s own controls plays the sheet', true);
+    await tab.click('#stopBtn');
+    const stoppedRecording = await tab.evaluate(() => {
+        const seeks = window.__yt.calls.filter(call => call[0] === 'seekTo');
+        return { playing: window.sheetDebug.playing(), tick: window.sheetDebug.positionTick(), seek: seeks[seeks.length - 1][1], state: window.__yt.player.state };
+    });
+    report.check(`Stop pauses the recording and puts it back at the first bar (${JSON.stringify(stoppedRecording)})`,
+        !stoppedRecording.playing && stoppedRecording.tick === 0 && stoppedRecording.seek === 1 && stoppedRecording.state === 2);
+    await tab.evaluate(() => window.__yt.player.opts.events.onError({ data: 150 }));
+    await tab.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === false, null, WAIT);
+    const refused = await tab.evaluate(() => ({
+        text: document.querySelector('#sheetNotice .sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('#sheetNotice .sheet-notice-fix')).map(button => button.textContent)
+    }));
+    report.check(`a video that may not play elsewhere says so, with fixes (${refused.fixes.join(', ')})`,
+        refused.text.includes('does not allow it to play on other sites')
+        && refused.fixes.includes('Play the piano instead') && refused.fixes.includes('Open it on YouTube'));
+    await tab.evaluate(installGrayTextScan);
+    const recordingGray = await tab.evaluate(() => window.__scanGrayText());
+    report.check(`no gray text with the recording, its note and a notice showing (${recordingGray.length})`, recordingGray.length === 0);
+    recordingGray.slice(0, 5).forEach(item => report.errors.push(`gray text (recording): ${JSON.stringify(item)}`));
+    await tab.click('#sheetNotice .sheet-notice-fix:has-text("Play the piano instead")');
+    const backToPiano = await tab.evaluate(() => ({
+        source: window.sheetDebug.source(),
+        keyRoot: window.sheetDebug.keyRoot(),
+        box: document.getElementById('recordingBox')?.hidden,
+        notice: document.getElementById('sheetNotice')?.hidden,
+        keyUp: (/** @type {HTMLButtonElement} */ (document.querySelector('[data-step-key="keyShift"][data-step-delta="1"]'))).disabled
+    }));
+    report.check(`the fix returns to the piano in the saved key (root ${backToPiano.keyRoot}) with the key unlocked`,
+        backToPiano.source === 'piano' && backToPiano.keyRoot === pianoKey && backToPiano.box === true
+        && backToPiano.notice === true && backToPiano.keyUp === false);
+    await tab.unroute('https://www.youtube.com/iframe_api');
+
+    // The player API cannot load (offline, or blocked): a notice with a retry that works.
+    const blockedCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+    let youtubeReachable = false;
+    await blockedCtx.route('https://www.youtube.com/iframe_api', route => (youtubeReachable
+        ? route.fulfill({ contentType: 'text/javascript', body: FAKE_YOUTUBE_API })
+        : route.abort('internetdisconnected')));
+    const blocked = await blockedCtx.newPage();
+    await blocked.goto(`${BASE_URL}/sheet.html`, { waitUntil: 'domcontentloaded' });
+    await blocked.waitForFunction(() => Boolean(window.sheetDebug), null, WAIT);
+    await blocked.evaluate(raw => window.sheetDebug.openRaw(raw), recordedSheet());
+    await blocked.waitForFunction(() => document.getElementById('songTitle')?.textContent === 'Recorded check', null, WAIT);
+    await blocked.click('[data-sheet-source="recording"]');
+    await blocked.waitForFunction(() => document.getElementById('sheetNotice')?.hidden === false, null, WAIT);
+    const unloaded = await blocked.evaluate(() => ({
+        text: document.querySelector('#sheetNotice .sheet-notice-text')?.textContent || '',
+        fixes: Array.from(document.querySelectorAll('#sheetNotice .sheet-notice-fix')).map(button => button.textContent)
+    }));
+    report.check(`when the YouTube player cannot load, the notice says so with fixes (${unloaded.fixes.join(', ')})`,
+        unloaded.text.includes('did not load') && unloaded.fixes.includes('Try again') && unloaded.fixes.includes('Play the piano instead'));
+    youtubeReachable = true;
+    await blocked.click('#sheetNotice .sheet-notice-fix:has-text("Try again")');
+    await blocked.waitForFunction(() => (window.__yt?.calls || []).some(call => call[0] === 'seekTo'), null, WAIT);
+    report.check('Try again loads the player once YouTube is reachable, and clears the notice',
+        await blocked.evaluate(() => document.getElementById('sheetNotice')?.hidden === true && window.sheetDebug.source() === 'recording'));
+    await blockedCtx.close();
+
+    await tab.click('#exampleBtn');
+    await tab.waitForFunction(() => window.sheetDebug.shownLevel() === 'L3' && document.getElementById('sourceRow')?.hidden === true, null, WAIT);
 
     //-------DISPLAY RULES, PRINT, PHONE-------
     await tab.evaluate(installGrayTextScan);

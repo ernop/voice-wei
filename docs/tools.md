@@ -382,8 +382,16 @@ the next visit.
   low voice singing a high melody), leaving the piano where it is. A low
   melody is written with an "8" under the treble clef (sung an octave
   lower than written).
+- **Harmony.** On L2 and L3 a second part is drawn on its own staff under
+  the melody, the words between the two, for practicing two-part
+  singing. **Harmony** chooses **below** (the default), **above** or
+  **off**. The part stays within an octave of the melody and inside My
+  low / My high, and is written afresh for each key, octave and range.
+  When no part fits, a line beside the buttons says why, with **Try
+  above** (or below) and **Harmony off**.
 - **Play.** Play sounds the piano: **melody** plays the sung line,
-  **piano** plays the chords (L1, L2) or the piano part (L3).
+  **harmony** plays the harmony part, **piano** plays the chords (L1, L2)
+  or the piano part (L3).
   **count-in** gives one bar of clicks first. **Speed** slows or speeds
   the written tempo. A red cursor and orange noteheads (yellow words on
   L1) follow what is sounding; **follow** scrolls to keep it in view.
@@ -391,6 +399,17 @@ the next visit.
   start; Pause stays. While the piano sounds load, Play reads
   **Starting**; Stop or another press cancels it. A change while playing
   is heard at once: held notes sound again in the new key or speed.
+- **Following the recording.** A sheet made from a YouTube video (sent
+  from Lyrics Overlay) shows **Play: piano / recording**. **recording**
+  plays the video in a small player above the sheet, and the cursor and
+  the sung line follow it bar by bar; Play, Pause, Stop and clicking a bar
+  move the video, and its own controls move the sheet. The recording sets
+  the key and speed, so the sheet shows the key as written and **Key**,
+  **Speed**, **fit my range** and the play switches are off until
+  **piano** is chosen again. A video YouTube will not play here (removed,
+  private, or not allowed on other sites) or a player that does not load
+  shows a notice with **Play the piano instead**, **Open it on YouTube**
+  or **Try again**.
 - **Listen.** With the microphone on, the readout shows the sung note,
   the melody note at the cursor, and how far off the singing is (cents
   within a semitone, whole semitones beyond, so a wrong octave reads

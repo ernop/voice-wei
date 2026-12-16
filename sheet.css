@@ -122,8 +122,40 @@
 }
 
 .sheet-level-note {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
     color: #fff;
     font-size: 0.9rem;
+}
+
+.sheet-level-note[hidden] {
+    display: none;
+}
+
+.sheet-row-label {
+    min-width: 4.5em;
+    color: #fff;
+    font-weight: 600;
+}
+
+/* The recording (decision 6): small, beside the score it drives. */
+.sheet-recording {
+    width: 240px;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+}
+
+.sheet-recording[hidden] {
+    display: none;
+}
+
+.sheet-recording iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
 }
 
 /* The paper: black on white, like the printout. */
@@ -315,6 +347,7 @@
     .sheet-transport,
     .sheet-notice,
     .sheet-level-row,
+    .sheet-recording,
     .sheet-controls,
     .page-footer,
     .sheet-cursor,

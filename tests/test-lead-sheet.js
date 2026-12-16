@@ -1,9 +1,10 @@
 // @ts-check
 // The shared lead-sheet document (docs/architecture.md, "The lead-sheet
-// document"): the root copy is lyrics-overlay's shared/lead-sheet.js,
-// unedited (lead-sheet.sha256); the checked-in fixture passes it at every
-// level; its pitch range is the piano sampler's; and pages load it only as
-// an ES module. No browser and no network.
+// document"): the root copies of lyrics-overlay's shared/lead-sheet.js and
+// shared/harmony.js are unedited (lead-sheet.sha256, harmony.sha256); the
+// checked-in fixture passes the validator at every level; its pitch range
+// is the piano sampler's; and pages load both only as ES modules. No
+// browser and no network.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -12,7 +13,11 @@ const { createReporter } = require('./helpers');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = 'lead-sheet.js';
-const CHECKSUMS = 'lead-sheet.sha256';
+/** lyrics-overlay's shared files copied here unedited, each with its checksum file. */
+const COPIES = Object.freeze([
+    { file: 'lead-sheet.js', checksums: 'lead-sheet.sha256', copyScript: 'scripts/copy-lead-sheet-into.sh .' },
+    { file: 'harmony.js', checksums: 'harmony.sha256', copyScript: 'cp <lyrics-overlay>/shared/harmony.js . && sha256sum harmony.js > harmony.sha256' }
+]);
 const FIXTURE = path.join(__dirname, 'fixtures', 'lead-sheet', 'lantern-road-l3.json');
 
 /** @param {string} relative */
@@ -28,15 +33,17 @@ function clone(sheet) {
 (async () => {
     const report = createReporter('shared lead-sheet document');
 
-    //-------COPY-------
-    const source = read(FILE);
-    const digest = crypto.createHash('sha256').update(source.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
-    const listed = read(CHECKSUMS).trim().split(/\s+\*?/);
-    const same = listed[1] === FILE && listed[0] === digest;
-    report.check(`${FILE} is lyrics-overlay's file, unedited`, same);
-    if (!same) {
-        report.errors.push(`${FILE} differs from ${CHECKSUMS}: change shared/lead-sheet.js in lyrics-overlay, then run its scripts/copy-lead-sheet-into.sh here`);
+    //-------COPIES-------
+    for (const copy of COPIES) {
+        const digest = crypto.createHash('sha256').update(read(copy.file).replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+        const listed = read(copy.checksums).trim().split(/\s+\*?/);
+        const same = listed[1] === copy.file && listed[0] === digest;
+        report.check(`${copy.file} is lyrics-overlay's file, unedited`, same);
+        if (!same) {
+            report.errors.push(`${copy.file} differs from ${copy.checksums}: change shared/${copy.file} in lyrics-overlay, then copy it here (${copy.copyScript})`);
+        }
     }
+    const source = read(FILE);
 
     // A data: URL loads the exact bytes as an ES module without making
     // package.json "type": "module" (every other Node file here is CommonJS).
@@ -94,15 +101,15 @@ function clone(sheet) {
     unknownField.transposeSemitones = 2;
     refuses('an unknown top-level field is refused (transposition is a view setting)', unknownField, /transposeSemitones|field/);
 
-    //-------PAGES LOAD IT AS A MODULE-------
-    // The file uses `export`; a classic <script src> would throw a SyntaxError.
+    //-------PAGES LOAD THEM AS MODULES-------
+    // The files use `export`; a classic <script src> would throw a SyntaxError.
     const pages = fs.readdirSync(ROOT).filter(name => name.endsWith('.html'));
-    const classic = pages.filter(page => {
-        const tags = read(page).match(/<script\b[^>]*\bsrc="lead-sheet\.js[?"][^>]*>/g) || [];
-        return tags.some(tag => !/\btype="module"/.test(tag));
-    });
-    report.check('no page loads lead-sheet.js as a classic script', classic.length === 0);
-    classic.forEach(page => report.errors.push(`${page} loads lead-sheet.js without type="module"; import it from a module script instead`));
+    for (const copy of COPIES) {
+        const pattern = new RegExp(`<script\\b[^>]*\\bsrc="${copy.file.replace('.', '\\.')}[?"][^>]*>`, 'g');
+        const classic = pages.filter(page => (read(page).match(pattern) || []).some(tag => !/\btype="module"/.test(tag)));
+        report.check(`no page loads ${copy.file} as a classic script`, classic.length === 0);
+        classic.forEach(page => report.errors.push(`${page} loads ${copy.file} without type="module"; import it from a module script instead`));
+    }
 
     report.finish();
 })();

@@ -3,7 +3,8 @@
 // SHEET VIEW
 // Draws one lead sheet at one level: L1 as chords over words (HTML
 // lines), L2 as the vocal staff with chords above and lyrics below, L3
-// adding the piano grand staff. Staves are VexFlow SVG, one per system
+// adding the piano grand staff, and the harmony practice part on a staff
+// of its own under the lyrics. Staves are VexFlow SVG, one per system
 // (a line of bars); chord symbols, lyrics and section labels are HTML
 // laid over each system so they center, scale and print as text. The
 // view also owns the play cursor, the sounding-note highlight and the
@@ -13,8 +14,8 @@
 
 import { chordSymbol } from './lead-sheet.js';
 import {
-    barTimeline, timelineEndTick, notateSheet, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, seekBarStartTick,
-    beatFraction
+    barTimeline, timelineEndTick, notateSheet, notateLine, drawnBars, chordSpans, sheetLines, packSystems, xAtTick, seekBarStartTick,
+    beamRuns
 } from './sheet-model.js';
 
 /** VexFlow staff line spacing (px, unscaled) and half of it. */
@@ -56,6 +57,9 @@ const TRACE_BREAK_TICKS = 18;
  * }} SystemLayout
  * @typedef {{ startTick: number, endTick: number, element: Element }} SoundingMark
  * @typedef {{ tick: number, midi: number }} TraceSample
+ * @typedef {import('./sheet-model.js').HarmonyNote} HarmonyNote
+ * @typedef {{ scale: number, width: number, harmony: HarmonyNote[] | null }} SheetLayout `harmony`:
+ *   the practice part to draw under the melody (L2 and L3), or none
  */
 
 /**
@@ -85,24 +89,74 @@ export function createSheetView(config) {
     let drawnList = [];
 
     /**
+     * @typedef {{
+     *   sheet: LeadSheet, timeline: TimelineBar[], scale: number,
+     *   keyFrame: { rootMidi: number, scaleType: string },
+     *   systems: SystemLayout[], marks: SoundingMark[], drawnList: DrawnBar[],
+     *   container: HTMLElement
+     * }} RenderDraft
+     */
+
+    /**
+     * Renders a candidate sheet offscreen into a temporary container without
+     * mutating the live display or view state. Returns a commit callback that
+     * swaps the rendered nodes and state into place atomically; if rendering
+     * throws, the previous display and state remain untouched.
+     * @param {LeadSheet} nextShown transposed and reduced to the level shown
+     * @param {SheetLayout} layout
+     * @returns {() => void}
+     */
+    function prepare(nextShown, layout) {
+        const nextTimeline = barTimeline(nextShown);
+        const firstKey = nextTimeline[0].key;
+        const staging = document.createElement('div');
+        staging.className = host.className;
+        staging.dataset.level = nextShown.level;
+        // VexFlow measures SVG text with getBBox(), which requires the SVG to
+        // be laid out in the document; hide it offscreen until commit().
+        staging.style.cssText = `position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:${Math.ceil(layout.width)}px;`;
+        /** @type {RenderDraft} */
+        const draft = {
+            sheet: nextShown,
+            timeline: nextTimeline,
+            scale: layout.scale,
+            keyFrame: { rootMidi: 60 + firstKey.root, scaleType: firstKey.type },
+            systems: [],
+            marks: [],
+            drawnList: [],
+            container: staging
+        };
+        /** @type {ChildNode[]} */
+        let nodes = [];
+        (host.parentElement || document.body).appendChild(staging);
+        try {
+            if (nextShown.level === 'L1') renderWords(draft);
+            else renderStaves(draft, layout.width / layout.scale, layout.harmony);
+            nodes = Array.from(staging.childNodes);
+        } finally {
+            staging.remove();
+        }
+        return () => {
+            sheet = draft.sheet;
+            timeline = draft.timeline;
+            scale = draft.scale;
+            keyFrame = draft.keyFrame;
+            systems = draft.systems;
+            marks = draft.marks;
+            lit = [];
+            drawnList = draft.drawnList;
+            host.dataset.level = draft.sheet.level;
+            host.replaceChildren(...nodes);
+            drawTrace();
+        };
+    }
+
+    /**
      * @param {LeadSheet} shown transposed and reduced to the level shown
-     * @param {{ scale: number, width: number }} layout
+     * @param {SheetLayout} layout
      */
     function render(shown, layout) {
-        sheet = shown;
-        timeline = barTimeline(shown);
-        scale = layout.scale;
-        const firstKey = timeline[0].key;
-        keyFrame = { rootMidi: 60 + firstKey.root, scaleType: firstKey.type };
-        host.textContent = '';
-        systems = [];
-        marks = [];
-        lit = [];
-        drawnList = [];
-        host.dataset.level = shown.level;
-        if (shown.level === 'L1') renderWords(shown);
-        else renderStaves(shown, layout.width / scale);
-        drawTrace();
+        prepare(shown, layout)();
     }
 
     //-------------------------------------------------------------------
@@ -131,11 +185,11 @@ export function createSheetView(config) {
     // L1: chords over words
     //-------------------------------------------------------------------
 
-    /** @param {LeadSheet} shown */
-    function renderWords(shown) {
+    /** @param {RenderDraft} draft */
+    function renderWords(draft) {
         const wrap = document.createElement('div');
         wrap.className = 'sheet-words';
-        for (const line of sheetLines(shown, timeline)) {
+        for (const line of sheetLines(draft.sheet, draft.timeline)) {
             if (line.section) {
                 const label = document.createElement('div');
                 label.className = 'sheet-section-label';
@@ -147,11 +201,11 @@ export function createSheetView(config) {
             if (line.kind === 'lyrics') {
                 line.items.forEach((item, index) => {
                     const next = line.items[index + 1];
-                    const cell = wordCell(item.chords.map(placed => chordName(placed.chord, barAt(placed.tick))).join(' '),
+                    const cell = wordCell(item.chords.map(placed => chordName(placed.chord, barAt(draft.timeline, placed.tick))).join(' '),
                         item.text + (item.hyphenToNext ? '-' : ''), item.tick);
                     if (item.hyphenToNext) cell.classList.add('sheet-joined');
                     row.appendChild(cell);
-                    marks.push({ startTick: item.tick, endTick: next ? next.tick : line.endTick, element: cell });
+                    draft.marks.push({ startTick: item.tick, endTick: next ? next.tick : line.endTick, element: cell });
                 });
             } else {
                 line.bars.forEach(bar => {
@@ -160,13 +214,13 @@ export function createSheetView(config) {
                     barLine.textContent = '|';
                     row.appendChild(barLine);
                     const names = bar.chords.length
-                        ? bar.chords.map(placed => chordName(placed.chord, barAt(placed.tick)))
-                        : bar.sounding ? [chordName(bar.sounding, barAt(bar.startTick))] : [];
+                        ? bar.chords.map(placed => chordName(placed.chord, barAt(draft.timeline, placed.tick)))
+                        : bar.sounding ? [chordName(bar.sounding, barAt(draft.timeline, bar.startTick))] : [];
                     const cell = wordCell(names.join(' '), '', bar.startTick);
                     cell.classList.add('sheet-chord-bar');
                     row.appendChild(cell);
-                    const timelineBar = barAt(bar.startTick);
-                    marks.push({ startTick: bar.startTick, endTick: timelineBar.startTick + timelineBar.ticks, element: cell });
+                    const timelineBar = barAt(draft.timeline, bar.startTick);
+                    draft.marks.push({ startTick: bar.startTick, endTick: timelineBar.startTick + timelineBar.ticks, element: cell });
                 });
                 const closing = document.createElement('span');
                 closing.className = 'sheet-barline';
@@ -175,8 +229,8 @@ export function createSheetView(config) {
             }
             wrap.appendChild(row);
         }
-        wrap.style.fontSize = `${Math.round(scale * 100)}%`;
-        host.appendChild(wrap);
+        wrap.style.fontSize = `${Math.round(draft.scale * 100)}%`;
+        draft.container.appendChild(wrap);
     }
 
     /** @param {string} chordText @param {string} text @param {number} tick */
@@ -196,10 +250,10 @@ export function createSheetView(config) {
         return cell;
     }
 
-    /** @param {number} tick */
-    function barAt(tick) {
-        let found = timeline[0];
-        for (const bar of timeline) {
+    /** @param {TimelineBar[]} bars @param {number} tick */
+    function barAt(bars, tick) {
+        let found = bars[0];
+        for (const bar of bars) {
             if (bar.startTick <= tick) found = bar;
             else break;
         }
@@ -211,30 +265,34 @@ export function createSheetView(config) {
     //-------------------------------------------------------------------
 
     /**
-     * @param {LeadSheet} shown
+     * @param {RenderDraft} draft
      * @param {number} lineWidth unscaled
+     * @param {HarmonyNote[] | null} harmonyNotes
      */
-    function renderStaves(shown, lineWidth) {
+    function renderStaves(draft, lineWidth, harmonyNotes) {
         const VF = Vex.Flow;
+        const shown = draft.sheet;
         const piano = shown.level === 'L3';
-        const melodyMidis = shown.melody.map(note => note.midi);
-        // Low (men's) melodies are written an octave up under a treble-8vb clef.
-        const sortedMelody = [...melodyMidis].sort((a, b) => a - b);
-        const median = sortedMelody[Math.floor(sortedMelody.length / 2)];
-        const vocalShift = median < 60 ? 12 : 0;
-        const { vocal, right, left } = notateSheet(shown, timeline);
-        const syllables = new Map(shown.lyrics.map(syllable => [startOf(syllable), syllable]));
-        const spans = chordSpans(shown, timeline);
+        const vocalShift = writtenShift(shown.melody.map(note => note.midi));
+        const { vocal, right, left } = notateSheet(shown, draft.timeline);
+        // The part sings on the melody's rhythm, so it is writable wherever the
+        // melody is, and silent in every bar the melody is (drawnBars needs no part).
+        const harmony = harmonyNotes ? notateLine(harmonyNotes.map(note => ({
+            id: note.id, startTick: startOf(draft.timeline, note), durationTicks: note.durationTicks, midis: [note.midi]
+        })), draft.timeline, 'rest', 'harmony') : null;
+        const harmonyShift = harmonyNotes ? writtenShift(harmonyNotes.map(note => note.midi)) : 0;
+        const syllables = new Map(shown.lyrics.map(syllable => [startOf(draft.timeline, syllable), syllable]));
+        const spans = chordSpans(shown, draft.timeline);
 
-        const drawn = drawnBars(shown, timeline, { vocal, right, left });
-        drawnList = drawn;
+        const drawn = drawnBars(shown, draft.timeline, { vocal, right, left });
+        draft.drawnList = drawn;
         const barWidths = drawn.map(bar => ({
             number: bar.number,
             minWidth: bar.barCount > 1
-                ? multiRestMinWidth(bar, spans, bar.number === timeline[0].number)
-                : barMinWidth(bar, vocal, right, left, syllables, spans)
+                ? multiRestMinWidth(bar, spans, bar.number === draft.timeline[0].number)
+                : barMinWidth(bar, [vocal, ...(harmony ? [harmony] : []), ...right, ...left], vocal, syllables, spans)
         }));
-        const keyWidth = Math.abs(keyAccidentalCount(timeline[0].key)) * 10;
+        const keyWidth = Math.abs(keyAccidentalCount(draft.timeline[0].key)) * 10;
         const opening = 44 + keyWidth + BRACE_ROOM * (piano ? 1 : 0);
         const available = lineWidth - SYSTEM_SIDE_PAD * 2;
         const groups = packSystems(barWidths, available, opening + 30);
@@ -244,16 +302,27 @@ export function createSheetView(config) {
         const held = { syllable: /** @type {import('./sheet-model.js').SheetSyllable | null} */ (null) };
         groups.forEach((numbers, index) => {
             const bars = numbers.map(number => /** @type {DrawnBar} */ (drawn.find(bar => bar.number === number)));
-            renderSystem({
-                VF, bars, first: index === 0, last: index === groups.length - 1, piano, vocal, right, left,
-                vocalShift, syllables, spans, lineWidth, available, opening, barWidths, tieFrom, held
+            renderSystem(draft, {
+                VF, bars, first: index === 0, last: index === groups.length - 1, piano, vocal, harmony, right, left,
+                vocalShift, harmonyShift, syllables, spans, lineWidth, available, opening, barWidths, tieFrom, held
             });
         });
     }
 
-    /** @param {{ bar: number, tick: number }} position */
-    function startOf(position) {
-        return /** @type {TimelineBar} */ (timeline.find(bar => bar.number === position.bar)).startTick + position.tick;
+    /**
+     * Sung lines are written an octave up under a treble-8vb clef when low (a
+     * man's melody, or a part under it): by the median, as lyrics-overlay does.
+     * @param {number[]} midis
+     */
+    function writtenShift(midis) {
+        if (!midis.length) return 0;
+        const sorted = [...midis].sort((a, b) => a - b);
+        return sorted[Math.floor(sorted.length / 2)] < 60 ? 12 : 0;
+    }
+
+    /** @param {TimelineBar[]} bars @param {{ bar: number, tick: number }} position */
+    function startOf(bars, position) {
+        return /** @type {TimelineBar} */ (bars.find(bar => bar.number === position.bar)).startTick + position.tick;
     }
 
     /** @param {{ root: number, type: string }} key sharps positive, flats negative */
@@ -283,13 +352,12 @@ export function createSheetView(config) {
      * uses, with estimated glyph widths (VexFlow measures them only once
      * the notes exist).
      * @param {TimelineBar} bar
-     * @param {Map<number, NotationToken[]>} vocal
-     * @param {Array<Map<number, NotationToken[]>>} right
-     * @param {Array<Map<number, NotationToken[]>>} left
+     * @param {Array<Map<number, NotationToken[]>>} lines every staff line drawn
+     * @param {Map<number, NotationToken[]>} vocal the sung line (lyrics sit under it)
      * @param {Map<number, import('./sheet-model.js').SheetSyllable>} syllables
      * @param {Array<{ chord: import('./sheet-model.js').SheetChord, startTick: number }>} spans
      */
-    function barMinWidth(bar, vocal, right, left, syllables, spans) {
+    function barMinWidth(bar, lines, vocal, syllables, spans) {
         /** @type {Map<number, number>} start tick -> estimated glyph width */
         const glyphs = new Map();
         /** @param {NotationToken[] | undefined} tokens */
@@ -298,9 +366,7 @@ export function createSheetView(config) {
             const width = 14 + token.value.dots * 6 + (token.kind === 'note' ? 6 : 0);
             glyphs.set(token.startTick, Math.max(glyphs.get(token.startTick) || 0, width));
         });
-        add(vocal.get(bar.number));
-        right.forEach(layer => add(layer.get(bar.number)));
-        left.forEach(layer => add(layer.get(bar.number)));
+        lines.forEach(line => add(line.get(bar.number)));
         const columns = [...glyphs.entries()].sort((a, b) => a[0] - b[0])
             .map(([tick, glyph]) => columnAt(tick, glyph, vocal.get(bar.number) || [], syllables, spans, bar));
         const spacing = spaceColumns(columns, bar.startTick + bar.ticks);
@@ -389,18 +455,21 @@ export function createSheetView(config) {
     }
 
     /**
+     * @param {RenderDraft} draft
      * @param {{
      *   VF: any, bars: DrawnBar[], first: boolean, last: boolean, piano: boolean,
-     *   vocal: Map<number, NotationToken[]>, right: Array<Map<number, NotationToken[]>>, left: Array<Map<number, NotationToken[]>>,
-     *   vocalShift: number, syllables: Map<number, import('./sheet-model.js').SheetSyllable>,
+     *   vocal: Map<number, NotationToken[]>, harmony: Map<number, NotationToken[]> | null,
+     *   right: Array<Map<number, NotationToken[]>>, left: Array<Map<number, NotationToken[]>>,
+     *   vocalShift: number, harmonyShift: number, syllables: Map<number, import('./sheet-model.js').SheetSyllable>,
      *   spans: Array<{ chord: import('./sheet-model.js').SheetChord, startTick: number, endTick: number }>,
      *   lineWidth: number, available: number, opening: number,
      *   barWidths: Array<{ number: number, minWidth: number }>, tieFrom: Map<string, any>,
      *   held: { syllable: import('./sheet-model.js').SheetSyllable | null }
      * }} args
      */
-    function renderSystem(args) {
+    function renderSystem(draft, args) {
         const { VF, bars, piano, vocalShift } = args;
+        const renderScale = draft.scale;
         const systemStart = bars[0].startTick;
         const lastBar = bars[bars.length - 1];
         const systemEnd = lastBar.startTick + lastBar.ticks;
@@ -411,12 +480,14 @@ export function createSheetView(config) {
         const vocalSteps = collectSteps(args.vocal, bars, vocalShift, keyFrameRoot, scaleType);
         const rightSteps = args.right.flatMap(layer => collectSteps(layer, bars, 0, keyFrameRoot, scaleType));
         const leftSteps = args.left.flatMap(layer => collectSteps(layer, bars, 0, keyFrameRoot, scaleType));
-        const hasSection = sheet !== null && sheet.sections.some(section => bars.some(bar => bar.number === section.bar));
+        const hasSection = draft.sheet.sections.some(section => bars.some(bar => bar.number === section.bar));
         let y = hasSection ? SECTION_ROW : 4;
         const chordBaseline = y + CHORD_ROW - 6;
         y += CHORD_ROW;
+        /** @param {Map<number, NotationToken[]>} line */
+        const lineHasTuplets = line => bars.some(bar => (line.get(bar.number) || []).some(token => token.value.tuplet));
         // Tuplet brackets sit above the stems, between the staff and the chord row.
-        const hasTuplets = bars.some(bar => (args.vocal.get(bar.number) || []).some(token => token.value.tuplet));
+        const hasTuplets = lineHasTuplets(args.vocal);
         const hasMultiRest = bars.some(bar => bar.barCount > 1);
         // Tuplet brackets and multi-bar rest counts share the band above the staff.
         const band = Math.max(hasTuplets ? TUPLET_ROOM : 0, hasMultiRest ? MULTI_REST_ROOM : 0);
@@ -424,6 +495,14 @@ export function createSheetView(config) {
         const vocalBottom = vocalTop + 4 * LINE_SPACE;
         const lyricTop = vocalBottom + below(vocalSteps, TREBLE_BOTTOM_STEP, 10);
         y = lyricTop + LYRIC_ROW;
+        // The harmony part: its own staff under the lyrics, which sit between the two.
+        let harmonyTop = 0;
+        if (args.harmony) {
+            const harmonySteps = collectSteps(args.harmony, bars, args.harmonyShift, keyFrameRoot, scaleType);
+            // Its tuplet brackets sit above its stems, under the lyrics; it shows no multi-bar rest count.
+            harmonyTop = y + above(harmonySteps, TREBLE_BOTTOM_STEP + STAFF_STEPS, 6) + (lineHasTuplets(args.harmony) ? TUPLET_ROOM : 0);
+            y = harmonyTop + 4 * LINE_SPACE + below(harmonySteps, TREBLE_BOTTOM_STEP, 10);
+        }
         let trebleTop = 0;
         let bassTop = 0;
         if (piano) {
@@ -436,16 +515,16 @@ export function createSheetView(config) {
 
         const element = document.createElement('div');
         element.className = 'sheet-system';
-        element.style.height = `${Math.ceil(height * scale)}px`;
+        element.style.height = `${Math.ceil(height * renderScale)}px`;
         const svgHost = document.createElement('div');
         svgHost.className = 'sheet-system-svg';
         element.appendChild(svgHost);
-        host.appendChild(element);
+        draft.container.appendChild(element);
 
         const renderer = new VF.Renderer(svgHost, VF.Renderer.Backends.SVG);
-        renderer.resize(Math.ceil(args.lineWidth * scale), Math.ceil(height * scale));
+        renderer.resize(Math.ceil(args.lineWidth * renderScale), Math.ceil(height * renderScale));
         const context = renderer.getContext();
-        context.scale(scale, scale);
+        context.scale(renderScale, renderScale);
 
         // Bar widths: opening on the first bar, the rest stretched to the line.
         const mins = bars.map(bar => /** @type {{ minWidth: number }} */ (args.barWidths.find(entry => entry.number === bar.number)).minWidth);
@@ -477,10 +556,11 @@ export function createSheetView(config) {
                 return stave;
             };
             const vocalStave = makeStave(vocalTop, 'treble', vocalShift ? '8vb' : undefined);
+            const harmonyStave = args.harmony ? makeStave(harmonyTop, 'treble', args.harmonyShift ? '8vb' : undefined) : null;
             const trebleStave = piano ? makeStave(trebleTop, 'treble', undefined) : null;
             const bassStave = piano ? makeStave(bassTop, 'bass', undefined) : null;
             if (opening) vocalStave.setMeasure(bar.number);
-            const staves = [vocalStave, trebleStave, bassStave].filter(Boolean);
+            const staves = [vocalStave, harmonyStave, trebleStave, bassStave].filter(Boolean);
             const noteStart = Math.max(...staves.map(stave => stave.getNoteStartX()));
             staves.forEach(stave => stave.setNoteStartX(noteStart));
             staves.forEach(stave => stave.setContext(context).draw());
@@ -493,7 +573,7 @@ export function createSheetView(config) {
                 staves.forEach(stave => new VF.MultiMeasureRest(bar.barCount, {
                     number_of_measures: bar.barCount,
                     number_glyph_point: MULTI_REST_NUMBER_POINT,
-                    show_number: stave !== bassStave
+                    show_number: stave === vocalStave || stave === trebleStave
                 }).setStave(stave).setContext(context).draw());
                 // Record the collapsed vocal rest so lyric extenders close before it.
                 for (const token of args.vocal.get(bar.number) || []) {
@@ -507,6 +587,9 @@ export function createSheetView(config) {
 
             /** @type {Array<{ stave: any, clef: string, shift: number, layers: Array<NotationToken[]>, kind: string }>} */
             const parts = [{ stave: vocalStave, clef: 'treble', shift: vocalShift, layers: [args.vocal.get(bar.number) || []], kind: 'vocal' }];
+            if (args.harmony) {
+                parts.push({ stave: harmonyStave, clef: 'treble', shift: args.harmonyShift, layers: [args.harmony.get(bar.number) || []], kind: 'harmony' });
+            }
             if (piano) {
                 parts.push({ stave: trebleStave, clef: 'treble', shift: 0, layers: args.right.map(layer => layer.get(bar.number) || []), kind: 'piano' });
                 parts.push({ stave: bassStave, clef: 'bass', shift: 0, layers: args.left.map(layer => layer.get(bar.number) || []), kind: 'piano' });
@@ -526,8 +609,19 @@ export function createSheetView(config) {
                     voice.setMode(VF.Voice.Mode.SOFT);
                     voice.addTickables(notes.map(entry => entry.note));
                     const tuplets = makeTuplets(VF, notes);
-                    const beams = VF.Beam.generateBeams(notes.filter(entry => entry.token.kind === 'note').map(entry => entry.note),
-                        { groups: beamGroups(VF, bar.meter), maintain_stem_directions: part.layers.length > 1 });
+                    const autoStem = part.layers.length === 1;
+                    const beams = beamRuns(bar, tokens).map(indices => new VF.Beam(indices.map(index => notes[index].note), autoStem));
+                    for (const tuplet of tuplets) {
+                        const firstNote = tuplet.notes && tuplet.notes[0];
+                        // Sung staves keep tuplets above, in the band reserved there: the
+                        // lyrics sit right under the melody. The piano puts them on the stem side.
+                        if (part.kind !== 'piano') tuplet.setTupletLocation(VF.Tuplet.LOCATION_TOP);
+                        else if (firstNote && firstNote.stem_direction !== undefined) {
+                            tuplet.setTupletLocation(firstNote.stem_direction === VF.Stem.DOWN
+                                ? VF.Tuplet.LOCATION_BOTTOM : VF.Tuplet.LOCATION_TOP);
+                        }
+                        if (tuplet.notes) tuplet.setBracketed(tuplet.notes.some((/** @type {any} */ note) => !note.beam));
+                    }
                     partVoices.push(voice);
                     drawn.push({ voice, stave: part.stave, beams, tuplets, notes, kind: part.kind });
                 });
@@ -545,7 +639,11 @@ export function createSheetView(config) {
                     beam.setContext(context).draw();
                     context.closeGroup();
                 });
-                entry.tuplets.forEach(tuplet => tuplet.setContext(context).draw());
+                entry.tuplets.forEach(tuplet => {
+                    context.openGroup('tuplet');
+                    tuplet.setContext(context).draw();
+                    context.closeGroup();
+                });
                 for (const { note, token } of entry.notes) {
                     if (token.kind !== 'note') continue;
                     const key = `${entry.kind}:${token.eventId}`;
@@ -592,62 +690,61 @@ export function createSheetView(config) {
         // Text layers: sections, chords, lyrics.
         const textLayer = document.createElement('div');
         textLayer.className = 'sheet-system-text';
-        textLayer.style.fontSize = `${Math.round(scale * 100)}%`;
-        if (sheet) {
-            for (const section of sheet.sections) {
-                const bar = bars.find(candidate => candidate.number === section.bar);
-                if (!bar) continue;
-                placeText(textLayer, 'sheet-section-label', section.label, tickToX(bar.startTick), SECTION_ROW - 5, 'left');
-            }
+        textLayer.style.fontSize = `${Math.round(renderScale * 100)}%`;
+        for (const section of draft.sheet.sections) {
+            const bar = bars.find(candidate => candidate.number === section.bar);
+            if (!bar) continue;
+            placeText(textLayer, 'sheet-section-label', section.label, tickToX(bar.startTick), SECTION_ROW - 5, 'left', renderScale);
         }
         for (const span of args.spans) {
             if (span.startTick < systemStart || span.startTick >= systemEnd) continue;
-            const label = placeText(textLayer, 'sheet-chord', chordName(span.chord, barAt(span.startTick)), tickToX(span.startTick), chordBaseline, 'left');
+            const label = placeText(textLayer, 'sheet-chord', chordName(span.chord, barAt(draft.timeline, span.startTick)), tickToX(span.startTick), chordBaseline, 'left', renderScale);
             label.dataset.tick = String(span.startTick);
             pendingMarks.push({ startTick: span.startTick, endTick: span.endTick, element: label, kind: 'chord' });
         }
         lyricsToPlace.forEach(entry => {
-            placeText(textLayer, 'sheet-lyric', lyricText(entry.syllable), entry.x, lyricTop + LYRIC_ROW - 6, 'center');
+            placeText(textLayer, 'sheet-lyric', lyricText(entry.syllable), entry.x, lyricTop + LYRIC_ROW - 6, 'center', renderScale);
         });
         for (const extender of extenderLines(sung, args.syllables, args.held)) {
             const line = document.createElement('span');
             line.className = 'sheet-extender';
-            line.style.left = `${extender.fromX * scale}px`;
-            line.style.top = `${(lyricTop + LYRIC_ROW - 7) * scale}px`;
-            line.style.width = `${(extender.toX - extender.fromX) * scale}px`;
+            line.style.left = `${extender.fromX * renderScale}px`;
+            line.style.top = `${(lyricTop + LYRIC_ROW - 7) * renderScale}px`;
+            line.style.width = `${(extender.toX - extender.fromX) * renderScale}px`;
             textLayer.appendChild(line);
         }
         element.appendChild(textLayer);
 
         const canvas = document.createElement('canvas');
         canvas.className = 'sheet-trace';
-        canvas.width = Math.ceil(args.lineWidth * scale * devicePixelRatio);
-        canvas.height = Math.ceil(height * scale * devicePixelRatio);
-        canvas.style.width = `${Math.ceil(args.lineWidth * scale)}px`;
-        canvas.style.height = `${Math.ceil(height * scale)}px`;
+        canvas.width = Math.ceil(args.lineWidth * renderScale * devicePixelRatio);
+        canvas.height = Math.ceil(height * renderScale * devicePixelRatio);
+        canvas.style.width = `${Math.ceil(args.lineWidth * renderScale)}px`;
+        canvas.style.height = `${Math.ceil(height * renderScale)}px`;
         element.appendChild(canvas);
 
         const cursor = document.createElement('div');
         cursor.className = 'sheet-cursor';
         cursor.hidden = true;
-        cursor.style.height = `${Math.ceil(height * scale)}px`;
+        cursor.style.height = `${Math.ceil(height * renderScale)}px`;
         element.appendChild(cursor);
 
+        const systemTimeline = draft.timeline;
         element.addEventListener('click', event => {
             const rect = element.getBoundingClientRect();
-            const unscaledX = (event.clientX - rect.left) / scale;
-            config.onSeek(seekBarStartTick(timeline, dedup, systemEnd, unscaledX));
+            const unscaledX = (event.clientX - rect.left) / renderScale;
+            config.onSeek(seekBarStartTick(systemTimeline, dedup, systemEnd, unscaledX));
         });
 
         const vocalBottomLine = vocalBottom;
-        systems.push({
+        draft.systems.push({
             element, canvas, cursor,
             startTick: systemStart, endTick: systemEnd, ticks: dedup,
             vocalStepToY: step => vocalBottomLine - (step - TREBLE_BOTTOM_STEP) * HALF_SPACE,
             writtenShift: vocalShift,
             height, width: args.lineWidth
         });
-        pendingMarks.forEach(mark => { if (mark.element) marks.push({ startTick: mark.startTick, endTick: mark.endTick, element: mark.element }); });
+        pendingMarks.forEach(mark => { if (mark.element) draft.marks.push({ startTick: mark.startTick, endTick: mark.endTick, element: mark.element }); });
     }
 
     /**
@@ -735,13 +832,14 @@ export function createSheetView(config) {
     /**
      * @param {HTMLElement} layer @param {string} className @param {string} text
      * @param {number} x @param {number} baseline @param {'left' | 'center'} align
+     * @param {number} renderScale
      */
-    function placeText(layer, className, text, x, baseline, align) {
+    function placeText(layer, className, text, x, baseline, align, renderScale) {
         const label = document.createElement('span');
         label.className = `${className} sheet-text-${align}`;
         label.textContent = text;
-        label.style.left = `${x * scale}px`;
-        label.style.top = `${baseline * scale}px`;
+        label.style.left = `${x * renderScale}px`;
+        label.style.top = `${baseline * renderScale}px`;
         layer.appendChild(label);
         return label;
     }
@@ -828,12 +926,6 @@ export function createSheetView(config) {
         }
         flush();
         return tuplets;
-    }
-
-    /** Beam by beat from sheet-model, so beams and notation never disagree. @param {any} VF @param {{ numerator: number, denominator: number }} meter */
-    function beamGroups(VF, meter) {
-        const beat = beatFraction(meter);
-        return [new VF.Fraction(beat.numerator, beat.denominator)];
     }
 
     /** @param {any} note */
@@ -923,6 +1015,7 @@ export function createSheetView(config) {
     }
 
     return {
+        prepare,
         render,
         setPosition,
         setTrace,

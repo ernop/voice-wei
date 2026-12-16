@@ -286,6 +286,7 @@ them are enforced by ast-grep lint guards (see `.ast-grep/rules/`).
 | `telemetry.js` | Flat asynchronous client telemetry: auto-captures page open/hide, delegated UI clicks/changes, `dev-error-monitor.js` runtime errors, and per-tool goal/failure outcomes; batches to `proxy.php?telemetry=1` | yes (never blocks/throws; scrubs secrets; lazy `SettingsStore` client id; HTTPS or opt-in send only) |
 | `stage-store.js` | Exclusive IndexedDB database (`voice-wei-stage`), Stage prefs, portable library JSON/Classic import, and `VWS1` sync client for `stage.html` | yes (indexedDB.open guard; `tests/test-syntax.js`) |
 | `stage-services.js` | Keyless YouTube search/ranking, YouTube channel/playlist listing, LRCLIB synced-lyrics parser/countdown frame builder, webpage extraction, and multi-provider AI calls for `stage.html` | yes (llm-fetch guard) |
+| `youtube-iframe-api.js` | Loading YouTube's IFrame Player API once per page: resolves with `YT`, rejects (retryable) when the script fails or never reports ready. Sheet uses it; Stage (`stage-app.js`) and Player (`player.html`) still load the API their own way | - |
 
 ### The shared media player
 
@@ -325,6 +326,13 @@ section owns how voice-wei holds and consumes it.
   player, the copy is plain JSDoc that passes this repo's typecheck as is,
   so it is typechecked directly: no exclusion and no `types/*.d.ts` mirror
   (a second description of the same types could drift).
+- **The harmony copy.** `harmony.js` is lyrics-overlay's
+  `shared/harmony.js` unedited (`harmonize`: parts for a sheet's melody),
+  with `harmony.sha256`, checked by the same test. It imports
+  `./lead-sheet.js`, so take both copies from the same lyrics-overlay
+  commit: `cp <lyrics-overlay>/shared/harmony.js . && sha256sum harmony.js
+  > harmony.sha256`, then `npm test`. Like `lead-sheet.js` it is an ES
+  module and is typechecked directly.
 - **It is an ES module.** It uses `export` (the same bytes run in GJS and
   Node), so a page imports it from a module; a classic `<script src>`
   would throw. `tests/test-lead-sheet.js` fails if any page loads it as a
@@ -341,12 +349,13 @@ section owns how voice-wei holds and consumes it.
 The page that reads, plays and sings a lead sheet. It is the repo's only
 module page: classic shared libraries load first (piano-core,
 pitch-detect-core, music-constants, notation-spelling, practice-controls,
-settings-store), then `sheet-app.js` as `<script type="module">`, which
-imports three modules:
+settings-store, youtube-iframe-api), then `sheet-app.js` as
+`<script type="module">`, which imports three modules (and through them
+the `lead-sheet.js` and `harmony.js` copies):
 
 | Module | Owns |
 |--------|------|
-| `sheet-model.js` | Pure derivations: timeline, tempo map, transposition, notation tokens, playback events, L1 lines, line breaking |
+| `sheet-model.js` | Pure derivations: timeline, tempo map, transposition, notation tokens, playback events, L1 lines, line breaking, the harmony practice part, the recording clock |
 | `sheet-view.js` | Drawing: VexFlow staves, text layer, cursor, highlight, sung trace |
 | `sheet-app.js` | State, controls, file loading, transport, microphone, print |
 
@@ -375,14 +384,25 @@ imports three modules:
 
   Every bar's tokens sum exactly to the bar (tested on
   both sheets). `notateSheet` produces every staff line a level draws
-  (vocal line, each hand's layers); the view draws exactly that. A length
+  (vocal line, each hand's layers); the view draws exactly that. Beaming
+  also comes from the model (`beamGroupTicks` / `beamRuns`): counting beats
+  (`beatTicks`, for rests and compound-note splitting) and engraving beam
+  groups are separate policies (so `3/8` counts by eighths while beaming
+  its three eighths together), and `beamRuns` groups notes by their true
+  position in the bar (`positionInBar`), honoring rests, spacers and pickup
+  offsets. A length
   no written value reaches (1, 2 or 5 ticks) throws `NotationError` naming
   the bar, beat and part: the sheet is off the notation grid, and nothing
   rounds it. `writableLevel(sheet)` runs `notateSheet` per level once when
   a sheet opens, so such a sheet opens only up to the highest level it can
   draw, with the reason beside the level buttons (L1 is words and chord
-  names, always drawable). A render failure is then a page fault, shown
-  with an "L1" fix. Accompaniment hands split into layers: events with the
+  names, always drawable). Every action that changes what is drawn
+  (opening, level, key, melody octave, harmony, range, play source, size)
+  derives the shown sheet, its timeline and its harmony part together
+  (`deriveDisplay`), and the draw stages offscreen (`view.prepare`)
+  before committing browser storage, page state or the visible DOM, so a
+  render failure leaves the previous sheet intact and offers an "L1"
+  recovery fix. Accompaniment hands split into layers: events with the
   same start and length merge into one chord; an event overlapping every
   layer opens a new one (a held bass under moving chords).
 - **Spacing.** VexFlow spaces by glyphs and durations only, so lyrics and
@@ -411,7 +431,9 @@ imports three modules:
   Size and print as text. A word-final syllable sung over more than one note (a
   melisma or a tie) gets an extender line to its last note, continued
   across a system break. Low melodies (median below C4) are written an
-  octave up under a treble clef with an 8 below.
+  octave up under a treble clef with an 8 below. Tuplet numbers sit
+  above sung staves, in a band reserved there, because the lyrics sit
+  right under the melody; on the piano they go on the stem side.
 - **Transposition = key shift + melody octave.** The document stays
   concert pitch (it refuses unknown fields). The view's key shift
   (-6..+6) moves notes, chord roots and basses and the key; the melody
@@ -422,10 +444,11 @@ imports three modules:
   alone fits), then the melody nearest mid-range.
 - **Timing.** Positions are bar + tick (`TICKS_PER_QUARTER = 24`);
   `tempoMap` converts ticks to seconds under the tempo changes at a speed.
-  Bar seconds of a recording are not used yet (following a recording is a
-  later step).
+  A recording's bar seconds are a second clock, used only while following
+  the recording (below).
 - **Playback.** `playbackEvents` plays the shown (transposed, reduced)
-  sheet: the melody, and the piano part on L3 or each chord on L1/L2
+  sheet: the melody, the harmony part when one is drawn, and the piano
+  part on L3 or each chord on L1/L2
   (`chordVoicing`: bass 36-47, chord 55-66, struck again at each barline).
   The transport works like Staff's: a frame loop hands notes over ahead
   by a margin plus the device latency through
@@ -440,6 +463,40 @@ imports three modules:
   request number that Stop, Pause and opening a sheet advance, so a Play
   still waiting can never start after them (the button reads "Starting"
   meanwhile, and pressing it again cancels).
+- **Harmony practice part** (Ernest, decision 5, 2026-12-14: the same
+  two-part practice as Lyrics Overlay). `practicePart(shown, direction,
+  range)` writes one part for the shown sheet with the harmony copy's
+  `harmonize`, below or above the melody: never more than an octave from
+  it, never crossing it, and inside the singer's range (My low / My
+  high). The part is regenerated on every redraw (level, key, melody
+  octave, range) and never saved or edited. Fewer than 7 semitones of room
+  between that window and the range, or a part that would rest
+  throughout, is `no-room`; any other refusal from `harmonize` is
+  `refused` with its message; both show beside the Harmony buttons with
+  one-tap fixes (the other direction, Off) while the sheet still draws.
+  The part sings on the melody's rhythm, so it is notated like the melody
+  (`notateLine`, the same clef rule) and drawn on its own staff under the
+  lyrics, sharing the melody's columns, beams, tuplet band and multi-bar
+  rests (no count on its staff). L1 has no staves, so no part. The
+  readout and sung trace stay on the melody.
+- **Following the recording** (Ernest, decision 6, 2026-12-14, option B).
+  A sheet whose source is a YouTube video (`recordingClock`: null for
+  any other source) offers Play: piano / recording. Choosing the recording
+  loads the player API (`youtube-iframe-api.js`) and a 240x135 player in
+  the stage, at `AudioVolume.MEDIA_PERCENT`. The recording's playing time,
+  run on between the API's reports, maps to a tick through the bars'
+  start and end seconds (linear inside a bar; before the first bar is
+  tick 0; a gap between bars waits at the next bar's start), which moves
+  the cursor, highlight and sung trace (samples count only inside the
+  bars). Play, Pause, Stop and a click on the score drive the video
+  (`seekTo` the bar's seconds); the video's own controls drive the sheet.
+  The recording cannot change pitch or speed, so while it is chosen the
+  sheet shows the written key (the saved key shift stays for the piano),
+  and Key, Speed, fit my range and the piano's part switches are disabled.
+  Sheet's piano never sounds meanwhile (`restartTransport` throws if
+  called). Player errors (2, 5, 100, 101, 150) and a failed API load show a
+  notice with fixes (play the piano, open on YouTube, try again). The
+  choice is not saved: opening a sheet starts on the piano.
 - **Sung trace.** `NotationSpelling.continuousStaffStep` (shared with the
   Staff page's scroll view, which used to hold its own copy) maps a
   continuous sung MIDI value to the key-spelled staff step; the trace
@@ -495,7 +552,7 @@ sender.
    - a protocol mismatch (formatted safely without invoking `toString` on untrusted objects);
    - a document the format refuses;
    - browser storage quota failure (leaves the previous open sheet and display intact);
-   - a rendering failure or unexpected import error (still answers `{ok: false, error}` when the sender window is live).
+   - a rendering failure or unexpected import error (candidate renders offscreen before committing storage, state or display, so a render failure rolls back cleanly and still answers `{ok: false, error}` when the sender window is live; URL cleanup and error-notice rendering are isolated so neither can prevent the reply).
 
    Each refusal or import failure logs a warning/error and records telemetry
    `sheet.import.error` with a code (`no-opener`, `timeout`, `origin`,
@@ -506,11 +563,14 @@ sender.
    overwrite manual recovery.
 
 `tests/test-sheet-page.js` plays the overlay with a routed page at
-`http://127.0.0.1:8792`. It checks the handshake, schema refusal and its
-reply, wrong-origin rejection and URL cleanup, no-opener and closed-opener
-notices, timeout, protocol rejection (including `{toString: null}`), null
-`event.source`, storage quota failure, render failure, re-import while
-starting, and manual recovery during an outstanding import wait.
+`http://127.0.0.1:8792` (and `http://localhost:8792`). It checks the handshake,
+schema refusal and its reply, wrong-origin rejection and URL cleanup, no-opener
+and closed-opener notices, timeout, protocol rejection (including
+`{toString: null}`), null `event.source`, storage quota failure, render failure
+with full rollback and L1 recovery, exception-safe acknowledgement when
+`history.replaceState` / telemetry / notice rendering throw, re-import while
+starting, manual recovery during an outstanding import wait, and VexFlow
+beaming in `3/8`, `6/16`, `6/8` rest-led bars, and `6/8` pickups.
 
 How the other modules line up with the document (audit 2026-12-09):
 

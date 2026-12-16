@@ -7,9 +7,9 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Sheet - Voice-Wei</title>
-    <link rel="stylesheet" href="style.css?v=405">
-    <link rel="stylesheet" href="practice-controls.css?v=405">
-    <link rel="stylesheet" href="sheet.css?v=405">
+    <link rel="stylesheet" href="style.css?v=406">
+    <link rel="stylesheet" href="practice-controls.css?v=406">
+    <link rel="stylesheet" href="sheet.css?v=406">
 </head>
 
 <body data-page="sheet">
@@ -50,6 +50,22 @@
                     <button class="vf-btn" type="button" data-sheet-level="L2" title="The sung melody on a staff, chords above, words below">L2 melody</button>
                     <button class="vf-btn" type="button" data-sheet-level="L3" title="The melody plus a simple piano part">L3 piano</button>
                     <span class="sheet-level-note" id="levelNote" hidden></span>
+                </div>
+                <div class="segment-row sheet-level-row" role="group" aria-label="Harmony part">
+                    <span class="sheet-row-label">Harmony</span>
+                    <button class="vf-btn" type="button" data-sheet-harmony="off" title="Only the melody">off</button>
+                    <button class="vf-btn" type="button" data-sheet-harmony="below" title="A second part under the melody, on its own staff">below</button>
+                    <button class="vf-btn" type="button" data-sheet-harmony="above" title="A second part over the melody, on its own staff">above</button>
+                    <span class="sheet-level-note" id="harmonyNote" hidden></span>
+                </div>
+                <div class="segment-row sheet-level-row" id="sourceRow" role="group" aria-label="What plays" hidden>
+                    <span class="sheet-row-label">Play</span>
+                    <button class="vf-btn" type="button" data-sheet-source="piano" title="Sheet's piano plays the parts switched on below">piano</button>
+                    <button class="vf-btn" type="button" data-sheet-source="recording" title="The recording the sheet was made from plays, and the score follows it">recording</button>
+                    <span class="sheet-level-note" id="sourceNote" hidden></span>
+                </div>
+                <div class="sheet-recording" id="recordingBox" hidden>
+                    <div id="recordingMount"></div>
                 </div>
                 <div class="sheet-host" id="sheetHost" aria-label="Lead sheet"></div>
             </section>
@@ -98,6 +114,10 @@
                             <input type="checkbox" id="playMelodyToggle">
                             <span>melody</span>
                         </label>
+                        <label class="display-toggle" title="The piano plays the harmony part">
+                            <input type="checkbox" id="playHarmonyToggle">
+                            <span>harmony</span>
+                        </label>
                         <label class="display-toggle" title="The piano plays the chords (L1, L2) or the piano part (L3)">
                             <input type="checkbox" id="playPianoToggle">
                             <span>piano</span>
@@ -132,7 +152,7 @@
                     <div class="vf-row">
                         <button class="vf-btn" id="openBtn" type="button" title="Open a lead-sheet file (.json); you can also drop one on the page">open file</button>
                         <input type="file" id="sheetFileInput" accept=".json,application/json" hidden>
-                        <button class="vf-btn" id="exampleBtn" type="button" data-example-url="sheet-example.json?v=405"
+                        <button class="vf-btn" id="exampleBtn" type="button" data-example-url="sheet-example.json?v=406"
                             title="Open the example song">load example</button>
                     </div>
                 </section>
@@ -147,31 +167,33 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/vexflow/3.0.9/vexflow-min.js"></script>
-    <script src="dev-error-monitor.js?v=405"></script>
-    <script src="fuseki-stats.js?v=405"></script>
-    <script src="usage-stats.js?v=405"></script>
-    <script src="app-version.js?v=405"></script>
-    <script src="telemetry.js?v=405"></script>
-    <script src="storage-keys.js?v=405"></script>
-    <script src="audio-volume.js?v=405"></script>
-    <script src="shared-header.js?v=405"></script>
-    <script src="music-constants.js?v=405"></script>
-    <script src="notation-spelling.js?v=405"></script>
-    <script src="piano-core.js?v=405"></script>
-    <script src="pitch-detect-core.js?v=405"></script>
-    <script src="practice-controls.js?v=405"></script>
-    <script src="settings-store.js?v=405"></script>
-    <!-- Module imports carry the release version too (bump-version.sh rewrites ?v=405 here). -->
+    <script src="dev-error-monitor.js?v=406"></script>
+    <script src="fuseki-stats.js?v=406"></script>
+    <script src="usage-stats.js?v=406"></script>
+    <script src="app-version.js?v=406"></script>
+    <script src="telemetry.js?v=406"></script>
+    <script src="storage-keys.js?v=406"></script>
+    <script src="audio-volume.js?v=406"></script>
+    <script src="shared-header.js?v=406"></script>
+    <script src="music-constants.js?v=406"></script>
+    <script src="notation-spelling.js?v=406"></script>
+    <script src="piano-core.js?v=406"></script>
+    <script src="pitch-detect-core.js?v=406"></script>
+    <script src="practice-controls.js?v=406"></script>
+    <script src="settings-store.js?v=406"></script>
+    <script src="youtube-iframe-api.js?v=406"></script>
+    <!-- Module imports carry the release version too (bump-version.sh rewrites ?v=406 here). -->
     <script type="importmap">
     {
         "imports": {
-            "./lead-sheet.js": "./lead-sheet.js?v=405",
-            "./sheet-model.js": "./sheet-model.js?v=405",
-            "./sheet-view.js": "./sheet-view.js?v=405"
+            "./lead-sheet.js": "./lead-sheet.js?v=406",
+            "./harmony.js": "./harmony.js?v=406",
+            "./sheet-model.js": "./sheet-model.js?v=406",
+            "./sheet-view.js": "./sheet-view.js?v=406"
         }
     }
     </script>
-    <script type="module" src="sheet-app.js?v=405"></script>
+    <script type="module" src="sheet-app.js?v=406"></script>
 </body>
 
 </html>

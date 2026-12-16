@@ -237,14 +237,23 @@ and trace in page mode; Start after a load re-runs the same sheet.
 | Setting | Default | Values | Behavior |
 |---------|---------|--------|----------|
 | level | L3 | L1, L2, L3; capped at the open sheet's own level | live-restart (redraw; if playing, the transport restarts at the same tick) |
-| rangeLow | 45 (A2) | MIDI 36..84, below rangeHigh | used by fit my range and when a sheet opens |
-| rangeHigh | 65 (F4) | MIDI 36..84, above rangeLow | used by fit my range and when a sheet opens |
+| rangeLow | 45 (A2) | MIDI 36..84, below rangeHigh | used by fit my range and when a sheet opens; bounds the harmony part (redraw, and live-restart if playing) |
+| rangeHigh | 65 (F4) | MIDI 36..84, above rangeLow | used by fit my range and when a sheet opens; bounds the harmony part (redraw, and live-restart if playing) |
+| harmony | below | off, below, above; drawn on L2 and L3 only | live-restart (the part is written again and redrawn) |
 | speedPct | 100 | 50, 60, 70, 80, 90, 100, 110, 120, 130, 150 | live-restart |
 | playMelody | true | toggle; disabled at L1 (no melody shown) | live-restart |
+| playHarmony | true | toggle; disabled when no harmony part is drawn | live-restart |
 | playPiano | true | toggle: chords on L1/L2, the piano part on L3 | live-restart |
 | countIn | true | toggle: one bar of clicks before playing | next Play |
 | sizePct | 100 | 70, 85, 100, 120, 140, 170, 200 | redraw |
 | follow | true | toggle: scroll the sounding line into view | immediate |
+
+Play: piano / recording (not saved; every sheet opens on piano) is offered
+only for a sheet made from a YouTube video. Choosing it stops what plays
+and redraws in the written key; while it is chosen Key, Speed, fit my
+range and the melody / harmony / piano / count-in switches are disabled,
+and Melody (octave) still applies when the written key keeps every note on
+the piano.
 
 Per open sheet (`sheet-document`, saved with the document):
 

@@ -144,7 +144,10 @@ interface Window {
         playing: () => boolean;
         pianoLoaded: () => boolean;
         positionTick: () => number;
-        events: () => Array<{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'piano' }>;
+        events: () => Array<{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'harmony' | 'piano' }>;
+        harmony: () => { notes: number } | { reason: string } | null;
+        source: () => 'piano' | 'recording';
+        recordingVideo: () => string | null;
         traceCount: () => number;
         openRaw: (raw: unknown) => boolean;
     };

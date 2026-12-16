@@ -9,7 +9,8 @@
 // docs/architecture.md, "The lead-sheet document".
 //-----------------------------------------------------------------------
 
-import { CHORD_QUALITIES, LEVELS, TICKS_PER_QUARTER, reduceToLevel, ticksPerBar } from './lead-sheet.js';
+import { CHORD_QUALITIES, LEVELS, TICKS_PER_QUARTER, barTimeline as recordingTimeline, reduceToLevel, secondsAtTick, ticksPerBar } from './lead-sheet.js';
+import { PART_RESTS_THROUGHOUT, harmonize, isHarmonyError } from './harmony.js';
 
 /**
  * @typedef {{ numerator: number, denominator: number }} SheetMeter
@@ -462,16 +463,82 @@ export function beatTicks(meter) {
 }
 
 /**
- * One beat as a fraction of a whole note (`numerator / denominator`),
- * matching `beatTicks`: 1/4 in 4/4, 3/8 in 6/8, 3/16 in 6/16, etc.
- * Used by VexFlow beam grouping so beams always agree with the model.
+ * Engraving beam-group width in ticks, separate from `beatTicks` (counting
+ * beats for rest and compound-note splitting). `/8` and `/16` meters whose
+ * numerator is a multiple of 3 (including `3/8` and `3/16`) beam in threes;
+ * other `/8` and `/16` meters beam in pairs (or the whole 1-unit bar);
+ * `/4` and `/2` meters beam by the beat.
  * @param {SheetMeter} meter
- * @returns {{ numerator: number, denominator: number }}
  */
-export function beatFraction(meter) {
-    return isCompound(meter)
-        ? { numerator: 3, denominator: meter.denominator }
-        : { numerator: 1, denominator: meter.denominator };
+export function beamGroupTicks(meter) {
+    const unit = 96 / meter.denominator;
+    if (meter.denominator >= 8 && meter.numerator % 3 === 0) return unit * 3;
+    if (meter.denominator >= 8) return Math.min(meter.numerator, 2) * unit;
+    return unit;
+}
+
+/** @param {NotationToken} token */
+function isBeamableToken(token) {
+    return token.kind === 'note'
+        && (token.value.duration === '8' || token.value.duration === '16' || token.value.duration === '32');
+}
+
+/**
+ * Metric beam groups for one bar's tokens (arrays of token indices). Uses
+ * each token's true position in the bar (honoring rests, spacers and pickup
+ * offsets) and `beamGroupTicks(bar.meter)`.
+ * @param {TimelineBar} bar
+ * @param {NotationToken[]} tokens
+ * @returns {number[][]}
+ */
+export function beamRuns(bar, tokens) {
+    const groupTicks = beamGroupTicks(bar.meter);
+    /** @type {number[][]} */
+    const runs = [];
+    /** @type {number[]} */
+    let current = [];
+    let currentGroup = -1;
+    let tupletTicks = 0;
+    const flush = () => {
+        if (current.length > 1) runs.push(current);
+        current = [];
+        currentGroup = -1;
+        tupletTicks = 0;
+    };
+    tokens.forEach((token, index) => {
+        if (!isBeamableToken(token)) {
+            flush();
+            return;
+        }
+        const startPos = positionInBar(bar, token.startTick);
+        const endPos = startPos + token.ticks;
+        const startGroup = Math.floor(startPos / groupTicks);
+        const endGroup = Math.floor((endPos - 1) / groupTicks);
+        if (token.value.tuplet) {
+            // Keep a consecutive triplet beamed on its own (never merged with
+            // non-tuplet notes, so the tuplet numeral always matches its beam).
+            if (tupletTicks === 0 && current.length > 0) flush();
+            current.push(index);
+            tupletTicks += token.ticks;
+            const tupletSpan = token.value.duration === '16' ? 12 : 24;
+            if (tupletTicks % tupletSpan === 0 && current.length >= 3) flush();
+            return;
+        }
+        if (tupletTicks > 0) flush();
+        if (endGroup !== startGroup) {
+            // A non-tuplet note crossing a beam-group boundary stays unbeamed
+            // so the beam never hides the beat.
+            flush();
+            return;
+        }
+        if (startGroup !== currentGroup) {
+            flush();
+            currentGroup = startGroup;
+        }
+        current.push(index);
+    });
+    flush();
+    return runs;
 }
 
 /** @param {SheetMeter} meter */
@@ -832,17 +899,18 @@ export function chordSpans(sheet, timeline) {
 //-------------------------------------------------------------------
 
 /**
- * @typedef {{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'piano' }} PlaybackEvent
+ * @typedef {{ startTick: number, durationTicks: number, midis: number[], part: 'melody' | 'harmony' | 'piano' }} PlaybackEvent
  */
 
 /**
  * What the piano plays, in start order. The melody part plays the sung
- * line; the piano part plays the accompaniment when the sheet (at its
+ * line; the harmony part plays the notes given (the practice part, or
+ * none); the piano part plays the accompaniment when the sheet (at its
  * shown level) has one, and otherwise each chord, struck again at every
  * barline it lasts across.
  * @param {LeadSheet} sheet transposed and reduced to the shown level
  * @param {TimelineBar[]} timeline
- * @param {{ melody: boolean, piano: boolean }} parts
+ * @param {{ melody: boolean, harmony: HarmonyNote[], piano: boolean }} parts
  * @returns {PlaybackEvent[]}
  */
 export function playbackEvents(sheet, timeline, parts) {
@@ -852,6 +920,9 @@ export function playbackEvents(sheet, timeline, parts) {
         for (const note of sheet.melody) {
             events.push({ startTick: absoluteTick(timeline, note), durationTicks: note.durationTicks, midis: [note.midi], part: 'melody' });
         }
+    }
+    for (const note of parts.harmony) {
+        events.push({ startTick: absoluteTick(timeline, note), durationTicks: note.durationTicks, midis: [note.midi], part: 'harmony' });
     }
     if (parts.piano && sheet.accompaniment.length) {
         for (const event of sheet.accompaniment) {
@@ -927,6 +998,9 @@ export function sheetLines(sheet, timeline) {
     }
     if (current.length) lyricGroups.push({ startTick: current[0].at, syllables: current });
 
+    const sectionStarts = sheet.sections.map(section => ({ label: section.label, tick: barStartTick(timeline, section.bar) }));
+    const sectionTicks = new Set(sectionStarts.map(section => section.tick));
+
     /** @type {Array<{ kind: 'lyrics', startTick: number, endTick: number, syllables: Array<SheetSyllable & { at: number }> }
      *   | { kind: 'chords', startTick: number, endTick: number }>} */
     const ranges = [];
@@ -936,18 +1010,24 @@ export function sheetLines(sheet, timeline) {
         const nextStart = index + 1 < lyricGroups.length ? lyricGroups[index + 1].startTick : end;
         const lastBar = barAtTick(timeline, lastSyllable);
         let lineEnd = Math.min(nextStart, lastBar.startTick + lastBar.ticks);
-        // A lead-in chord just before the line belongs to it.
+        // A lead-in chord just before the line belongs to it unless it spans a full bar
+        // (by either bar's meter) or crosses into a later section.
+        const groupBarTicks = barAtTick(timeline, group.startTick).ticks;
         const leadIn = chords.filter(span => span.startTick >= cursor && span.startTick < group.startTick
-            && group.startTick - span.startTick < barAtTick(timeline, group.startTick).ticks);
+            && group.startTick - span.startTick < Math.min(barAtTick(timeline, span.startTick).ticks, groupBarTicks)
+            && !sectionStarts.some(sec => sec.tick > span.startTick && sec.tick <= group.startTick));
         const lineStart = leadIn.length ? leadIn[0].startTick : group.startTick;
         if (lineStart > cursor) ranges.push({ kind: 'chords', startTick: cursor, endTick: lineStart });
-        if (index + 1 === lyricGroups.length && !chords.some(span => span.startTick >= lineEnd)) lineEnd = end;
+        if (index + 1 === lyricGroups.length
+            && !chords.some(span => span.startTick >= lineEnd)
+            && !sectionStarts.some(sec => sec.tick >= lineEnd)) {
+            lineEnd = end;
+        }
         ranges.push({ kind: 'lyrics', startTick: lineStart, endTick: lineEnd, syllables: group.syllables });
         cursor = lineEnd;
     });
     if (cursor < end) ranges.push({ kind: 'chords', startTick: cursor, endTick: end });
 
-    const sectionStarts = sheet.sections.map(section => ({ label: section.label, tick: barStartTick(timeline, section.bar) }));
     let sectionIndex = 0;
     // A section label heads the first line that reaches its bar; when
     // two start within one line, the later one names it.
@@ -984,8 +1064,17 @@ export function sheetLines(sheet, timeline) {
             continue;
         }
         const bars = timeline.filter(bar => bar.startTick + bar.ticks > range.startTick && bar.startTick < range.endTick);
-        for (let i = 0; i < bars.length; i += CHORD_LINE_BARS) {
-            const chunk = bars.slice(i, i + CHORD_LINE_BARS);
+        /** @type {TimelineBar[][]} */
+        const chunks = [];
+        for (const bar of bars) {
+            const curChunk = chunks[chunks.length - 1];
+            if (!curChunk || curChunk.length >= CHORD_LINE_BARS || sectionTicks.has(bar.startTick)) {
+                chunks.push([bar]);
+            } else {
+                curChunk.push(bar);
+            }
+        }
+        for (const chunk of chunks) {
             const chunkStart = Math.max(range.startTick, chunk[0].startTick);
             const last = chunk[chunk.length - 1];
             const chunkEnd = Math.min(range.endTick, last.startTick + last.ticks);
@@ -1096,4 +1185,109 @@ export function packSystems(bars, lineWidth, openingWidth) {
     }
     if (current.length) systems.push(current);
     return systems;
+}
+
+//-------------------------------------------------------------------
+// Harmony practice part (decision 5, 2026-12-14)
+//-------------------------------------------------------------------
+
+/**
+ * @typedef {'off' | 'below' | 'above'} HarmonyDirection
+ * @typedef {{ id: string, melodyId: string, bar: number, tick: number, durationTicks: number, midi: number }} HarmonyNote
+ * @typedef {{ ok: true, notes: HarmonyNote[] }
+ *   | { ok: false, reason: 'no-room', low: number, high: number }
+ *   | { ok: false, reason: 'refused', message: string }} PracticePart
+ */
+
+/** harmony.js refuses a part range narrower than a fifth. */
+const PART_MIN_RANGE = 7;
+
+/**
+ * The practice part Lyrics Overlay also draws (lyrics-overlay
+ * docs/product.md, "Harmony is for practice"; its engraver's
+ * `harmonyPart`): one part on the melody's rhythm, below or above it,
+ * kept within an octave of the melody's range on its side and inside the
+ * singer's range, written by harmony.js. A part that cannot be written is
+ * a result, not an error: the sheet is drawn without it and says why.
+ * @param {LeadSheet} sheet transposed and reduced to L2 or L3
+ * @param {'below' | 'above'} direction
+ * @param {{ lowMidi: number, highMidi: number }} range the singer's
+ * @returns {PracticePart}
+ */
+export function practicePart(sheet, direction, range) {
+    if (!sheet.melody.length) throw new Error('practicePart: the sheet has no melody (an L1 sheet)');
+    const pitches = sheet.melody.map(note => note.midi);
+    const low = Math.min(...pitches);
+    const high = Math.max(...pitches);
+    const near = direction === 'below'
+        ? { low: Math.max(MIDI_MIN, low - 12), high: high - 1 }
+        : { low: low + 1, high: Math.min(MIDI_MAX, high + 12) };
+    const allowed = { low: Math.max(near.low, range.lowMidi), high: Math.min(near.high, range.highMidi) };
+    /** @type {PracticePart} */
+    const noRoom = { ok: false, reason: 'no-room', low: allowed.low, high: allowed.high };
+    if (allowed.high - allowed.low < PART_MIN_RANGE) return noRoom;
+    const part = { name: 'Harmony', low: allowed.low, high: allowed.high };
+    const melody = { name: 'Melody', melody: /** @type {true} */ (true) };
+    const voices = direction === 'below' ? [melody, part] : [part, melody];
+    try {
+        return { ok: true, notes: harmonize(sheet, { voices }).parts[0].notes };
+    } catch (err) {
+        if (!isHarmonyError(err)) throw err;
+        if (/** @type {{ code: unknown }} */ (err).code === PART_RESTS_THROUGHOUT) return noRoom;
+        return { ok: false, reason: 'refused', message: err instanceof Error ? err.message : String(err) };
+    }
+}
+
+//-------------------------------------------------------------------
+// Following the recording (decision 6, 2026-12-14)
+//-------------------------------------------------------------------
+
+/**
+ * @typedef {{
+ *   videoId: string,
+ *   tickAtSeconds: (seconds: number) => number,
+ *   secondsAtTick: (tick: number) => number,
+ *   startSeconds: number, endSeconds: number
+ * }} RecordingClock
+ */
+
+/**
+ * Maps the YouTube recording a sheet was made from to its ticks through
+ * each bar's recording seconds (linear inside a bar), or null when the
+ * sheet has no YouTube source. The validator requires seconds on every
+ * bar of an audio-timed sheet, so a YouTube sheet always has them.
+ * Before the first bar the clock reads the sheet's first tick; between
+ * two bars (a gap the producer left), the next bar's first tick; after
+ * the last bar, the end.
+ * @param {LeadSheet} sheet
+ * @returns {RecordingClock | null}
+ */
+export function recordingClock(sheet) {
+    if (sheet.source.kind !== 'youtube') return null;
+    const bars = recordingTimeline(sheet);
+    const first = bars[0];
+    const last = bars[bars.length - 1];
+    const endTick = last.startTick + last.ticks;
+    return {
+        videoId: String(sheet.source.videoId),
+        startSeconds: /** @type {number} */ (first.startSeconds),
+        endSeconds: /** @type {number} */ (last.endSeconds),
+        secondsAtTick: tick => secondsAtTick(bars, Math.max(0, Math.min(tick, endTick))),
+        tickAtSeconds: seconds => {
+            // The last bar starting at or before `seconds` (bars are in time order).
+            let low = 0;
+            let high = bars.length - 1;
+            if (seconds < /** @type {number} */ (first.startSeconds)) return 0;
+            while (low < high) {
+                const mid = (low + high + 1) >> 1;
+                if (/** @type {number} */ (bars[mid].startSeconds) <= seconds) low = mid;
+                else high = mid - 1;
+            }
+            const bar = bars[low];
+            const start = /** @type {number} */ (bar.startSeconds);
+            const end = /** @type {number} */ (bar.endSeconds);
+            if (seconds >= end) return bar.startTick + bar.ticks;
+            return bar.startTick + bar.ticks * (seconds - start) / (end - start);
+        }
+    };
 }

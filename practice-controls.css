@@ -501,6 +501,20 @@ body:has(.pitch-test-dock) {
     box-shadow: 0 0 8px rgba(74, 222, 128, 0.3);
 }
 
+/* Disabled reads as an empty dashed outline, like a disabled stepper; a
+   switch that is on keeps its green edge so its setting still shows. */
+.display-toggle:has(input:disabled) {
+    border-style: dashed;
+    border-color: rgba(255, 255, 255, 0.45);
+    background: transparent;
+    box-shadow: none;
+    cursor: not-allowed;
+}
+
+.display-toggle:has(input:checked:disabled) {
+    border-color: rgba(74, 222, 128, 0.6);
+}
+
 .display-toggle span {
     font-weight: 500;
 }
