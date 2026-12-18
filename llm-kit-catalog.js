@@ -7,8 +7,10 @@ const LlmKitCatalog = (function () {
 
     const DATA = Object.freeze({
   "schema_version": 1,
-  "updated_at": "2026-12-13",
+  "updated_at": "2026-12-18",
   "defaults": {
+    "best_text_agent": "gpt-6.3-astra",
+    "everyday_text_agent": "gpt-6.2-sol",
     "openai_flagship": "gpt-6.3-astra",
     "openai_everyday": "gpt-6.2-sol",
     "anthropic_flagship": "claude-opus-5-5",
@@ -409,6 +411,16 @@ const LlmKitCatalog = (function () {
         return /** @type {Record<string, string>} */ (DATA.defaults)[key] || '';
     }
 
+    /** @param {string} [provider] @param {string} [tier] */
+    function bestTextAgent(provider, tier) {
+        const t = (tier || 'flagship').trim().toLowerCase();
+        if (!provider) {
+            const key = t === 'everyday' ? 'everyday_text_agent' : (t === 'flagship' ? 'best_text_agent' : '');
+            return key ? defaultId(key) : '';
+        }
+        return defaultId(`${provider.trim().toLowerCase()}_${t}`);
+    }
+
     /** @param {string} modelId */
     function supportsReasoning(modelId) {
         const entry = byId(modelId);
@@ -423,6 +435,7 @@ const LlmKitCatalog = (function () {
         byId,
         forRole,
         defaultId,
+        bestTextAgent,
         supportsReasoning
     });
 })();
