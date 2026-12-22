@@ -7,13 +7,13 @@ const LlmKitCatalog = (function () {
 
     const DATA = Object.freeze({
   "schema_version": 1,
-  "updated_at": "2026-12-18",
+  "updated_at": "2026-12-22",
   "defaults": {
     "best_text_agent": "gpt-6.3-astra",
     "everyday_text_agent": "gpt-6.2-sol",
     "openai_flagship": "gpt-6.3-astra",
     "openai_everyday": "gpt-6.2-sol",
-    "anthropic_flagship": "claude-opus-5-5",
+    "anthropic_flagship": "claude-opus-5-6",
     "anthropic_everyday": "claude-sonnet-5-5",
     "google_flagship": "gemini-4-neon",
     "xai_flagship": "grok-4.7",
@@ -226,6 +226,21 @@ const LlmKitCatalog = (function () {
       "roles": [
         "matthoom",
         "miic_manager"
+      ]
+    },
+    {
+      "id": "claude-opus-5-6",
+      "label": "Claude Opus 5.6",
+      "provider": "anthropic",
+      "tier": "flagship",
+      "status": "current",
+      "supportsReasoning": true,
+      "defaultEffort": "medium",
+      "roles": [
+        "movie_searcher",
+        "matthoom",
+        "miic_manager",
+        "overseer_studio"
       ]
     },
     {
